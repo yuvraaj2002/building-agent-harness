@@ -7,6 +7,7 @@ import typer
 from harness.enums import RoleEnum
 from harness.providers import FakeModel
 from harness.runtime import advance
+from harness.tools import ToolRegistry, build_default_registry
 from harness.types import Message, Session
 
 app = typer.Typer(help="Local coding agent harness.")
@@ -26,10 +27,15 @@ def _print_produced(messages: list[Message]) -> None:
             typer.echo(f"tool: {message.content}")
 
 
-def _handle_user_turn(session: Session, model: FakeModel, text: str) -> None:
+def _handle_user_turn(
+    session: Session,
+    model: FakeModel,
+    registry: ToolRegistry,
+    text: str,
+) -> None:
     session.messages.append(Message(role=RoleEnum.USER, content=text))
     typer.echo(f"[{len(session.messages)}] user: {text}")
-    produced = advance(session, model)
+    produced = advance(session, model, registry)
     _print_produced(produced)
 
 
@@ -43,11 +49,13 @@ def run(
     """Interactive session: keep entering messages until Ctrl+C."""
     session = Session(id=str(uuid4()), messages=[])
     model = FakeModel()
+    registry = build_default_registry()
     typer.echo(f"session: {session.id}")
+    typer.echo(f"tools: {', '.join(registry.names())}")
     typer.echo("Interactive mode — empty line ignored, Ctrl+C or Ctrl+D to end.")
 
     if task is not None and task.strip():
-        _handle_user_turn(session, model, task.strip())
+        _handle_user_turn(session, model, registry, task.strip())
 
     try:
         while True:
@@ -59,7 +67,7 @@ def run(
             text = line.strip()
             if not text:
                 continue
-            _handle_user_turn(session, model, text)
+            _handle_user_turn(session, model, registry, text)
     except KeyboardInterrupt:
         typer.echo("")
 

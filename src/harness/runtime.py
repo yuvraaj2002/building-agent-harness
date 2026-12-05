@@ -1,18 +1,7 @@
 from harness.enums import RoleEnum
 from harness.providers import FakeModel
-from harness.types import Message, Session, ToolCall, ToolResult
-
-
-def stub_execute(tool_call: ToolCall) -> ToolResult:
-    """Temporary in-loop tool execution until a real tool registry exists."""
-    if tool_call.name == "echo":
-        text = str(tool_call.arguments.get("text", ""))
-        return ToolResult(tool_call_id=tool_call.id, result=f"ok: {text}")
-
-    return ToolResult(
-        tool_call_id=tool_call.id,
-        error=f"unknown tool '{tool_call.name}'",
-    )
+from harness.tools import ToolRegistry
+from harness.types import Message, Session, ToolResult
 
 
 def tool_result_to_message(tool_result: ToolResult) -> Message:
@@ -24,8 +13,12 @@ def tool_result_to_message(tool_result: ToolResult) -> Message:
     return Message(role=RoleEnum.TOOL, content=content)
 
 
-def advance(session: Session, model: FakeModel) -> list[Message]:
-    """Call the model and stub-run tool calls until the model returns a final reply.
+def advance(
+    session: Session,
+    model: FakeModel,
+    registry: ToolRegistry,
+) -> list[Message]:
+    """Call the model and run tool calls until the model returns a final reply.
 
     Returns the new messages appended during this advance (assistant / tool / final).
     """
@@ -40,7 +33,7 @@ def advance(session: Session, model: FakeModel) -> list[Message]:
             break
 
         for tool_call in response.tool_calls:
-            tool_result = stub_execute(tool_call)
+            tool_result = registry.execute(tool_call)
             tool_message = tool_result_to_message(tool_result)
             session.messages.append(tool_message)
             produced.append(tool_message)
