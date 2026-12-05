@@ -1,6 +1,4 @@
-def main():
-    print("Hello from building-agent-harness!")
-
+from harness.cli import app
 
 if __name__ == "__main__":
-    main()
+    app()

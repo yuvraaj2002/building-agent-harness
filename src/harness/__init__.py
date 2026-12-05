@@ -1,3 +1,4 @@
-from harness.types import Message, Role, ToolCall, ToolResult
+from harness.enums import RoleEnum
+from harness.types import Message, Session, ToolCall, ToolResult
 
-__all__ = ["Message", "Role", "ToolCall", "ToolResult"]
+__all__ = ["Message", "RoleEnum", "Session", "ToolCall", "ToolResult"]
