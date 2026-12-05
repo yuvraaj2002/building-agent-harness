@@ -1,0 +1,21 @@
+from pydantic import BaseModel, Field, model_validator
+
+
+class ToolResult(BaseModel):
+    """Outcome of executing a ToolCall — success payload and/or an error."""
+
+    tool_call_id: str = Field(description="Must match the ToolCall.id this result belongs to.")
+    result: object | None = Field(
+        default=None,
+        description="Typed or serializable tool output on success.",
+    )
+    error: str | None = Field(
+        default=None,
+        description="Human-readable failure reason when execution did not succeed.",
+    )
+
+    @model_validator(mode="after")
+    def require_result_or_error(self) -> "ToolResult":
+        if self.result is None and self.error is None:
+            raise ValueError("ToolResult requires at least one of result or error")
+        return self
