@@ -45,3 +45,6 @@ Thumbs.db
 .traces/
 *.sqlite
 *.db
+
+# Local Grok project skills / config
+.grok/
