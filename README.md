@@ -1,5 +1,7 @@
 # Building Agent Harness
 
+![Building Agent Harness banner](./assets/banner.png)
+
 Build a local, terminal-based coding agent harness from scratch — the runtime that turns a language model into an agent that can take actions, manage context, recover from errors, and verify its work.
 
 This is a research and engineering project: study each subsystem, implement it, measure the effect of each design choice, and keep the underlying LLM interchangeable.
