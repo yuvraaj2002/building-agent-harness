@@ -1,0 +1,42 @@
+// Mirrors the Python contracts in src/harness/types so the UI can later
+// consume real sessions without reshaping them.
+
+export type Role = 'system' | 'user' | 'assistant' | 'tool'
+
+export interface ToolCall {
+  id: string
+  name: string
+  arguments: Record<string, unknown>
+}
+
+export interface ToolResult {
+  tool_call_id: string
+  result?: unknown
+  error?: string
+}
+
+export interface Message {
+  id: string
+  role: Role
+  content: string
+  tool_calls?: ToolCall[]
+  tool_result?: ToolResult
+  created_at: number
+  duration_ms?: number
+  streaming?: boolean
+}
+
+export interface Session {
+  id: string
+  title: string
+  model: string
+  messages: Message[]
+  updated_at: number
+}
+
+export type RunPhase = 'thinking' | 'tool' | 'streaming'
+
+export interface RunState {
+  phase: RunPhase
+  step: number
+}

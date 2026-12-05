@@ -1,0 +1,90 @@
+.md {
+  color: var(--text-soft);
+  font-size: var(--text-md);
+  line-height: 1.72;
+  overflow-wrap: anywhere;
+}
+
+.md > * + * {
+  margin-top: 0.8em;
+}
+
+.md strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.md ul,
+.md ol {
+  margin-bottom: 0;
+  padding-left: 1.25em;
+}
+
+.md li + li {
+  margin-top: 0.3em;
+}
+
+.md li::marker {
+  color: var(--copper);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+}
+
+.inlineCode {
+  font-size: 0.84em;
+  padding: 0.12em 0.4em;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--code-key);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.codeBlock {
+  margin-left: 0;
+  margin-right: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--code-bg);
+  overflow: hidden;
+}
+
+.codeHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 4px 14px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.codeBlock pre {
+  margin: 0;
+  padding: 14px 16px 16px;
+  overflow-x: auto;
+  font-size: 0.8125rem;
+  line-height: 1.7;
+  color: var(--text);
+}
+
+.md[data-streaming] > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 0.48em;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.16em;
+  background: var(--copper);
+  border-radius: 1px;
+  animation: caret 0.9s steps(1) infinite;
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}

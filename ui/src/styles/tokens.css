@@ -1,0 +1,131 @@
+/* Design tokens. Night is the banner's forge palette (green-black, teal glass,
+   copper rules). Day is a cool mineral paper with deep teal ink, so neither
+   theme is a simple inversion of the other. */
+
+:root {
+  --font-display: 'Instrument Serif', 'Iowan Old Style', 'Palatino Linotype', serif;
+  --font-ui: 'Sora', 'Avenir Next', 'Segoe UI Variable', sans-serif;
+  --font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, 'SF Mono', monospace;
+
+  --text-2xs: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.0625rem;
+
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+
+  --sidebar-w: 284px;
+  --topbar-h: 60px;
+  --column: 760px;
+
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 140ms;
+  --dur: 240ms;
+  --dur-slow: 420ms;
+}
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #0b1210;
+  --bg-sidebar: #0e1714;
+  --bg-elevated: #121c19;
+  --surface: #131e1b;
+  --surface-2: #182622;
+  --surface-hover: rgba(214, 236, 226, 0.045);
+  --surface-active: rgba(214, 236, 226, 0.075);
+
+  --border: rgba(170, 222, 204, 0.085);
+  --border-strong: rgba(170, 222, 204, 0.16);
+
+  --text: #ebe5d8;
+  --text-soft: #c9c6bb;
+  --text-muted: #87978f;
+  --text-faint: #5b6c65;
+
+  --teal: #4dc4a7;
+  --teal-strong: #7ee0c6;
+  --teal-soft: rgba(77, 196, 167, 0.11);
+  --teal-line: rgba(77, 196, 167, 0.28);
+
+  --copper: #d9935b;
+  --copper-strong: #efb07a;
+  --copper-soft: rgba(217, 147, 91, 0.13);
+  --copper-ink: #1a0f07;
+
+  --error: #f07c6b;
+  --error-soft: rgba(240, 124, 107, 0.1);
+  --error-line: rgba(240, 124, 107, 0.34);
+
+  --code-bg: #0e1815;
+  --code-key: #7ed8c1;
+  --code-str: #e6c39a;
+  --code-num: #f0a77c;
+  --code-lit: #9fb8f0;
+  --code-punc: #6f8279;
+
+  --rail: rgba(170, 222, 204, 0.12);
+  --user-bubble: #1b2a26;
+  --scrim: rgba(4, 8, 7, 0.62);
+  --shadow-composer: 0 18px 50px -24px rgba(0, 0, 0, 0.7), 0 2px 8px -4px rgba(0, 0, 0, 0.5);
+  --shadow-pop: 0 24px 60px -30px rgba(0, 0, 0, 0.8);
+
+  --ambient: radial-gradient(1100px 620px at 88% -12%, rgba(77, 196, 167, 0.075), transparent 62%),
+    radial-gradient(900px 560px at -8% 108%, rgba(217, 147, 91, 0.06), transparent 60%);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #f2f5f2;
+  --bg-sidebar: #e7ece8;
+  --bg-elevated: #fbfcfb;
+  --surface: #ffffff;
+  --surface-2: #edf2ee;
+  --surface-hover: rgba(18, 52, 45, 0.045);
+  --surface-active: rgba(18, 52, 45, 0.075);
+
+  --border: rgba(20, 50, 44, 0.1);
+  --border-strong: rgba(20, 50, 44, 0.18);
+
+  --text: #12201c;
+  --text-soft: #2d3c37;
+  --text-muted: #5f6f69;
+  --text-faint: #93a19b;
+
+  --teal: #0c7a66;
+  --teal-strong: #075d4e;
+  --teal-soft: rgba(12, 122, 102, 0.085);
+  --teal-line: rgba(12, 122, 102, 0.3);
+
+  --copper: #b0602c;
+  --copper-strong: #8f4a1c;
+  --copper-soft: rgba(176, 96, 44, 0.1);
+  --copper-ink: #fff8f1;
+
+  --error: #b8392a;
+  --error-soft: rgba(184, 57, 42, 0.07);
+  --error-line: rgba(184, 57, 42, 0.32);
+
+  --code-bg: #f4f7f5;
+  --code-key: #0b6e5c;
+  --code-str: #9a4f1e;
+  --code-num: #b4441f;
+  --code-lit: #2f55a8;
+  --code-punc: #8a9893;
+
+  --rail: rgba(20, 50, 44, 0.13);
+  --user-bubble: #e2eae5;
+  --scrim: rgba(18, 32, 28, 0.32);
+  --shadow-composer: 0 16px 40px -22px rgba(18, 52, 45, 0.28), 0 1px 3px rgba(18, 52, 45, 0.08);
+  --shadow-pop: 0 24px 60px -30px rgba(18, 52, 45, 0.35);
+
+  --ambient: radial-gradient(1000px 560px at 92% -10%, rgba(12, 122, 102, 0.07), transparent 60%),
+    radial-gradient(800px 520px at -10% 110%, rgba(176, 96, 44, 0.05), transparent 60%);
+}
