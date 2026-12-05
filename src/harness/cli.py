@@ -5,14 +5,32 @@ from uuid import uuid4
 import typer
 
 from harness.enums import RoleEnum
+from harness.providers import FakeModel
+from harness.runtime import advance
 from harness.types import Message, Session
 
 app = typer.Typer(help="Local coding agent harness.")
 
 
-def _append_user_message(session: Session, text: str) -> None:
+def _print_produced(messages: list[Message]) -> None:
+    for message in messages:
+        if message.role == RoleEnum.ASSISTANT:
+            if message.tool_calls:
+                names = ", ".join(
+                    f"{call.name}({call.arguments})" for call in message.tool_calls
+                )
+                typer.echo(f"assistant: tool_calls → {names}")
+            if message.content:
+                typer.echo(f"assistant: {message.content}")
+        elif message.role == RoleEnum.TOOL:
+            typer.echo(f"tool: {message.content}")
+
+
+def _handle_user_turn(session: Session, model: FakeModel, text: str) -> None:
     session.messages.append(Message(role=RoleEnum.USER, content=text))
     typer.echo(f"[{len(session.messages)}] user: {text}")
+    produced = advance(session, model)
+    _print_produced(produced)
 
 
 @app.command()
@@ -24,11 +42,12 @@ def run(
 ) -> None:
     """Interactive session: keep entering messages until Ctrl+C."""
     session = Session(id=str(uuid4()), messages=[])
+    model = FakeModel()
     typer.echo(f"session: {session.id}")
     typer.echo("Interactive mode — empty line ignored, Ctrl+C or Ctrl+D to end.")
 
     if task is not None and task.strip():
-        _append_user_message(session, task.strip())
+        _handle_user_turn(session, model, task.strip())
 
     try:
         while True:
@@ -40,7 +59,7 @@ def run(
             text = line.strip()
             if not text:
                 continue
-            _append_user_message(session, text)
+            _handle_user_turn(session, model, text)
     except KeyboardInterrupt:
         typer.echo("")
 
