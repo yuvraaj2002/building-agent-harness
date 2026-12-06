@@ -1,4 +1,5 @@
 from importlib.metadata import version as package_version
+from pathlib import Path
 from typing import Annotated, Optional
 from uuid import uuid4
 
@@ -40,12 +41,22 @@ def run(
         Optional[str],
         typer.Argument(help="Optional first task. Omit to start an empty interactive session."),
     ] = None,
+    repo: Annotated[
+        Optional[Path],
+        typer.Option("--repo", help="Workspace root for list_files / read_file tools."),
+    ] = None,
 ) -> None:
     """Interactive session: keep entering messages until Ctrl+C."""
     session = Session(id=str(uuid4()), messages=[])
-    registry = build_default_registry()
+    workspace = repo.resolve() if repo is not None else None
+    if workspace is not None and not workspace.is_dir():
+        raise typer.BadParameter(f"not a directory: {workspace}", param_hint="--repo")
+
+    registry = build_default_registry(workspace=workspace)
     runtime = AgentRuntime(model=FakeModel(), registry=registry)
     typer.echo(f"session: {session.id}")
+    if workspace is not None:
+        typer.echo(f"repo: {workspace}")
     typer.echo(f"tools: {', '.join(registry.names())}")
     typer.echo("Interactive mode — empty line ignored, Ctrl+C or Ctrl+D to end.")
 

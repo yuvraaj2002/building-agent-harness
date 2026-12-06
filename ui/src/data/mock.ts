@@ -1,7 +1,7 @@
 import type { Message, Session } from '../types'
 
 export const MODEL_NAME = 'fake-model'
-export const REGISTERED_TOOLS = ['echo']
+export const REGISTERED_TOOLS = ['list_files', 'read_file']
 
 let counter = 0
 export function uid(prefix = 'm'): string {
@@ -48,31 +48,34 @@ export function createMockSessions(): Session[] {
   const minute = 60_000
   const hour = 60 * minute
 
-  const echoStart = now - 45 * minute
-  const echo: Session = {
-    id: 'demo-echo',
-    title: 'Echo through the harness loop',
+  const listStart = now - 45 * minute
+  const listFiles: Session = {
+    id: 'demo-list-files',
+    title: 'List workspace files',
     model: MODEL_NAME,
-    updated_at: echoStart + 1_900,
-    messages: build(echoStart, [
-      { at: 0, role: 'user', content: 'Say hello to the harness.' },
+    updated_at: listStart + 1_900,
+    messages: build(listStart, [
+      { at: 0, role: 'user', content: 'What files are in the workspace?' },
       {
         at: 420,
         role: 'assistant',
         content: '',
-        tool_calls: [{ id: 'call_1', name: 'echo', arguments: { text: 'Say hello to the harness.' } }],
+        tool_calls: [{ id: 'call_1', name: 'list_files', arguments: { path: '.' } }],
       },
       {
         at: 431,
         role: 'tool',
-        content: 'ok: Say hello to the harness.',
-        tool_result: { tool_call_id: 'call_1', result: 'ok: Say hello to the harness.' },
+        content: 'README.md, calculator.py, test_calculator.py',
+        tool_result: {
+          tool_call_id: 'call_1',
+          result: ['README.md', 'calculator.py', 'test_calculator.py'],
+        },
         duration_ms: 3,
       },
       {
         at: 1_900,
         role: 'assistant',
-        content: 'Finished. Tool reported: ok: Say hello to the harness.',
+        content: 'Finished. Tool reported: README.md, calculator.py, test_calculator.py',
       },
     ]),
   }
@@ -221,16 +224,16 @@ export function createMockSessions(): Session[] {
         at: 2_300,
         role: 'assistant',
         content:
-          "The registry only exposes `echo`, so `write_file` was refused before anything touched disk. That's the contract: the model proposes, the runtime validates.\n\nHere's the summary inline instead:\n\n1. The user message enters the session.\n2. The model proposes a tool call.\n3. The registry executes it and returns a `ToolResult`.\n4. The result goes back as a `tool` message and the model answers.",
+          "The registry only exposes `list_files` and `read_file`, so `write_file` was refused before anything touched disk. That's the contract: the model proposes, the runtime validates.\n\nHere's the summary inline instead:\n\n1. The user message enters the session.\n2. The model proposes a tool call.\n3. The registry executes it and returns a `ToolResult`.\n4. The result goes back as a `tool` message and the model answers.",
       },
     ]),
   }
 
-  return [echo, calculator, unknown]
+  return [listFiles, calculator, unknown]
 }
 
 export const SUGGESTIONS: { label: string; prompt: string }[] = [
-  { label: 'echo', prompt: 'Say hello to the harness.' },
+  { label: 'list', prompt: 'What files are in the workspace?' },
   { label: 'loop', prompt: 'The model proposes. The runtime validates.' },
   { label: 'policy', prompt: 'Try an unregistered tool: write notes.md' },
 ]

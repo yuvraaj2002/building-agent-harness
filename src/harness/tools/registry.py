@@ -1,4 +1,7 @@
-from harness.tools.echo import ECHO_PARAMETERS, echo
+from pathlib import Path
+
+from harness.tools.list_files import LIST_FILES_PARAMETERS, make_list_files
+from harness.tools.read_file import READ_FILE_PARAMETERS, make_read_file
 from harness.types import ToolCall, ToolResult, ToolSpec
 
 
@@ -37,15 +40,30 @@ class ToolRegistry:
         return ToolResult(tool_call_id=tool_call.id, result=result)
 
 
-def build_default_registry() -> ToolRegistry:
-    """Registry with the built-in tools needed for the fake-model loop."""
+def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
+    """Empty registry, or read-only file tools when a workspace is provided."""
     registry = ToolRegistry()
-    registry.register(
-        ToolSpec(
-            name="echo",
-            description="Echo text back to the caller.",
-            parameters=ECHO_PARAMETERS,
-            handler=echo,
+
+    if workspace is not None:
+        root = workspace.resolve()
+        if not root.is_dir():
+            raise ValueError(f"workspace is not a directory: {root}")
+
+        registry.register(
+            ToolSpec(
+                name="list_files",
+                description="List files and directories under a workspace-relative path.",
+                parameters=LIST_FILES_PARAMETERS,
+                handler=make_list_files(root),
+            )
         )
-    )
+        registry.register(
+            ToolSpec(
+                name="read_file",
+                description="Read a UTF-8 text file under the workspace (bounded size).",
+                parameters=READ_FILE_PARAMETERS,
+                handler=make_read_file(root),
+            )
+        )
+
     return registry

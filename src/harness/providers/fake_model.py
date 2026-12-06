@@ -6,7 +6,7 @@ class FakeModel:
     """Deterministic stand-in for an LLM.
 
     Script:
-    - After a user message → propose one ``echo`` tool call.
+    - After a user message → propose ``list_files`` on ``.``.
     - After a tool message → return a final assistant answer.
     - Otherwise → short no-op assistant reply.
     """
@@ -24,8 +24,8 @@ class FakeModel:
                 tool_calls=[
                     ToolCall(
                         id="call_1",
-                        name="echo",
-                        arguments={"text": last.content},
+                        name="list_files",
+                        arguments={"path": "."},
                     )
                 ],
             )

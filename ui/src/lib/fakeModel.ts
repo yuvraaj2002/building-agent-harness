@@ -31,15 +31,25 @@ export function scriptFor(text: string, nextCallNumber: number): ScriptStep[] {
     ]
   }
 
-  const echoed = `ok: ${text}`
+  const listing = ['README.md', 'calculator.py', 'test_calculator.py']
   return [
     {
       kind: 'assistant',
       delay: 620,
       content: '',
-      tool_calls: [{ id: callId, name: 'echo', arguments: { text } }],
+      tool_calls: [{ id: callId, name: 'list_files', arguments: { path: '.' } }],
     },
-    { kind: 'tool', delay: 420, result: { tool_call_id: callId, result: echoed }, duration_ms: 2 + (text.length % 5) },
-    { kind: 'assistant', delay: 520, stream: true, content: `Finished. Tool reported: ${echoed}` },
+    {
+      kind: 'tool',
+      delay: 420,
+      result: { tool_call_id: callId, result: listing },
+      duration_ms: 2 + (text.length % 5),
+    },
+    {
+      kind: 'assistant',
+      delay: 520,
+      stream: true,
+      content: `Finished. Tool reported: ${listing.join(', ')}`,
+    },
   ]
 }
