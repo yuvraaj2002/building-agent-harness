@@ -1,41 +1,40 @@
 from harness.enums import RoleEnum
 from harness.providers import FakeModel
 from harness.tools import ToolRegistry
-from harness.types import Message, Session, ToolResult
+from harness.types import Message, Session
 
 
-def tool_result_to_message(tool_result: ToolResult) -> Message:
-    """Turn a ToolResult into the tool-role message the model sees next."""
-    if tool_result.error is not None:
-        content = tool_result.error
-    else:
-        content = str(tool_result.result)
-    return Message(role=RoleEnum.TOOL, content=content)
+class AgentRuntime:
+    """Engine that drives one agent turn: model ↔ tools until a final reply."""
 
+    def __init__(self, model: FakeModel, registry: ToolRegistry) -> None:
+        self.model = model
+        self.registry = registry
 
-def advance(
-    session: Session,
-    model: FakeModel,
-    registry: ToolRegistry,
-) -> list[Message]:
-    """Call the model and run tool calls until the model returns a final reply.
+    def advance(self, session: Session) -> list[Message]:
+        """Call the model and run tool calls until the model returns a final reply.
 
-    Returns the new messages appended during this advance (assistant / tool / final).
-    """
-    produced: list[Message] = []
+        Returns the new messages appended during this advance (assistant / tool / final).
+        """
+        produced: list[Message] = []
 
-    while True:
-        response = model.generate(session.messages)
-        session.messages.append(response)
-        produced.append(response)
+        while True:
+            response = self.model.generate(session.messages)
+            session.messages.append(response)
+            produced.append(response)
 
-        if not response.tool_calls:
-            break
+            if not response.tool_calls:
+                break
 
-        for tool_call in response.tool_calls:
-            tool_result = registry.execute(tool_call)
-            tool_message = tool_result_to_message(tool_result)
-            session.messages.append(tool_message)
-            produced.append(tool_message)
+            for tool_call in response.tool_calls:
+                tool_result = self.registry.execute(tool_call)
+                content = (
+                    tool_result.error
+                    if tool_result.error is not None
+                    else str(tool_result.result)
+                )
+                tool_message = Message(role=RoleEnum.TOOL, content=content)
+                session.messages.append(tool_message)
+                produced.append(tool_message)
 
-    return produced
+        return produced
