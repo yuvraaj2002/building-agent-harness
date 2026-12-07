@@ -1,48 +1,50 @@
 // Mirrors the Python contracts in src/harness/types so the UI can later
 // consume real sessions without reshaping them.
 
-export type Role = 'system' | 'user' | 'assistant' | 'tool'
+export type Role = "system" | "user" | "assistant" | "tool";
 
 export interface ToolCall {
-  id: string
-  name: string
-  arguments: Record<string, unknown>
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
 }
 
 export interface ToolResult {
-  tool_call_id: string
-  result?: unknown
-  error?: string
+  tool_call_id: string;
+  result?: unknown;
+  error?: string;
 }
 
 export interface Message {
-  id: string
-  role: Role
-  content: string
-  tool_calls?: ToolCall[]
-  skipped_tool_calls?: ToolCall[]
-  stop_reason?: string | null
-  tool_result?: ToolResult
+  id: string;
+  role: Role;
+  content: string;
+  tool_calls?: ToolCall[];
+  skipped_tool_calls?: ToolCall[];
+  stop_reason?: string | null;
+  steps_used?: number | null;
+  tool_result?: ToolResult;
   /** Model thinking for this assistant turn (UI-only; not in API Session yet). */
-  thinking?: string
-  created_at: number
-  duration_ms?: number
-  streaming?: boolean
+  thinking?: string;
+  created_at: number;
+  duration_ms?: number;
+  streaming?: boolean;
 }
 
 export interface Session {
-  id: string
-  title: string
-  model: string
-  messages: Message[]
-  updated_at: number
+  id: string;
+  title: string;
+  model: string;
+  workspace?: string;
+  messages: Message[];
+  updated_at: number;
 }
 
-export type RunPhase = 'thinking' | 'tool' | 'streaming'
+export type RunPhase = "thinking" | "tool" | "streaming";
 
 export interface RunState {
-  phase: RunPhase
-  step: number
+  phase: RunPhase;
+  step: number;
   /** Live model thinking text streamed via SSE deltas. */
-  thinking?: string
+  thinking?: string;
 }

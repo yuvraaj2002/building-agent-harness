@@ -1,421 +1,388 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { createSession, getSession, postMessageStream } from '../api/client'
-import { mapApiSession, optimisticUserMessage, stripLeakedThinking } from '../api/map'
-import { DEFAULT_MODEL, uid } from '../data/mock'
-import type { Message, RunState, Session, ToolCall, ToolResult } from '../types'
-import type { SseEvent } from '../api/types'
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createSession, getSession, postMessageStream } from "../api/client";
+import {
+  mapApiSession,
+  optimisticUserMessage,
+  stripLeakedThinking,
+} from "../api/map";
+import { readPreferences, uid } from "../config";
+import type { Message, RunState, Session, ToolCall } from "../types";
+import type { SseEvent } from "../api/types";
 
-function deriveTitle(text: string): string {
-  const line = text.replace(/\s+/g, ' ').trim()
-  return line.length > 44 ? `${line.slice(0, 43).trimEnd()}…` : line
+interface SessionOptions {
+  repo: string;
+  model: string;
 }
-
-/** Re-attach client-only thinking after GET /sessions replaces the transcript. */
-function mergeAssistantThinking(previous: Message[], next: Message[]): Message[] {
-  const prior = previous.filter((m) => m.role === 'assistant' && m.thinking?.trim()).map((m) => m.thinking!.trim())
-  if (prior.length === 0) return next
-  let i = 0
-  return next.map((message) => {
-    if (message.role !== 'assistant') return message
-    const thinking = prior[i++]
-    return thinking ? { ...message, thinking } : message
-  })
+interface RunOptions {
+  maxSteps: number;
+  maxRunSeconds: number;
 }
-
-export function useHarness(repo: string) {
-  const [sessions, setSessions] = useState<Session[]>([])
-  const [activeId, setActiveId] = useState('')
-  const [runs, setRuns] = useState<Record<string, RunState | undefined>>({})
-  const [bootError, setBootError] = useState<string | null>(null)
-  const [booting, setBooting] = useState(true)
-  const [sendError, setSendError] = useState<string | null>(null)
-
-  const repoRef = useRef(repo)
-  repoRef.current = repo
-  const abortRef = useRef<AbortController | null>(null)
-  const sessionsRef = useRef(sessions)
-  sessionsRef.current = sessions
-  const activeIdRef = useRef(activeId)
-  activeIdRef.current = activeId
-  const runsRef = useRef(runs)
-  runsRef.current = runs
-
-  const setRun = useCallback((sid: string, run: RunState | undefined) => {
-    setRuns((prev) => ({ ...prev, [sid]: run }))
-  }, [])
-
-  const replaceSession = useCallback((next: Session) => {
-    setSessions((prev) => {
-      const idx = prev.findIndex((s) => s.id === next.id)
-      if (idx < 0) return [next, ...prev]
-      const copy = [...prev]
-      copy[idx] = next
-      return copy
-    })
-  }, [])
-
-  const appendMessages = useCallback((sid: string, messages: Message[], patch?: Partial<Session>) => {
-    setSessions((prev) =>
-      prev.map((s) =>
-        s.id === sid
-          ? {
-              ...s,
-              ...patch,
-              messages: [...s.messages, ...messages],
-              updated_at: messages[messages.length - 1]?.created_at ?? Date.now(),
-            }
-          : s,
-      ),
-    )
-  }, [])
-
-  const createRemoteSession = useCallback(async (): Promise<Session> => {
-    const api = await createSession({
-      repo: repoRef.current,
-      model: DEFAULT_MODEL,
-    })
-    return mapApiSession(api)
-  }, [])
-
-  // Strict Mode runs effect → cleanup → effect on the same instance. Do not gate with a
-  // sticky bootOnce ref or the second pass skips boot and leaves booting=true forever.
-  useEffect(() => {
-    let alive = true
-    setBooting(true)
-    ;(async () => {
-      try {
-        const session = await createRemoteSession()
-        if (!alive) return
-        setSessions([session])
-        setActiveId(session.id)
-        setBootError(null)
-      } catch (err) {
-        if (alive) {
-          setBootError(err instanceof Error ? err.message : String(err))
-        }
-      } finally {
-        if (alive) setBooting(false)
-      }
-    })()
-    return () => {
-      alive = false
-    }
-  }, [createRemoteSession])
-
-  const takeThinking = useCallback((sid: string): string | undefined => {
-    const text = runsRef.current[sid]?.thinking?.trim()
-    if (!text) return undefined
-    setRuns((prev) => {
-      const cur = prev[sid]
-      if (!cur) return prev
-      return { ...prev, [sid]: { ...cur, thinking: undefined } }
-    })
-    return text
-  }, [])
-
-  const applySseEvent = useCallback(
-    (sid: string, event: SseEvent) => {
-      const now = Date.now()
-      if (event.event === 'budget_exhausted') {
-        appendMessages(sid, [{
-          id: uid('budget'),
-          role: 'assistant',
-          stop_reason: 'budget_exhausted',
-          content: String(event.data.message ?? 'Stopped: model step limit reached. Requested tools were not executed.'),
-          created_at: now,
-        }])
-        return
-      }
-      if (event.event === 'thinking') {
-        setRuns((prev) => {
-          const cur = prev[sid]
-          const delta = event.data.delta
-          const thinking =
-            delta != null
-              ? `${cur?.thinking ?? ''}${String(delta)}`
-              : String(event.data.text ?? cur?.thinking ?? '')
-          return {
-            ...prev,
-            [sid]: { phase: 'thinking', step: cur?.step ?? 1, thinking },
-          }
-        })
-        return
-      }
-      if (event.event === 'tool_call') {
-        const pinnedThinking = takeThinking(sid)
-        setRuns((prev) => {
-          const cur = prev[sid]
-          return {
-            ...prev,
-            [sid]: { phase: 'tool', step: cur?.step ?? 1, thinking: cur?.thinking },
-          }
-        })
-        const call: ToolCall = {
-          id: String(event.data.id ?? uid('c')),
-          name: String(event.data.name ?? 'tool'),
-          arguments: (event.data.arguments as Record<string, unknown>) ?? {},
-        }
-        setSessions((prev) =>
-          prev.map((s) => {
-            if (s.id !== sid) return s
-            const messages = [...s.messages]
-            const last = messages[messages.length - 1]
-            if (last?.role === 'assistant' && (last.tool_calls?.length ?? 0) > 0 && !last.content) {
-              messages[messages.length - 1] = {
-                ...last,
-                thinking: last.thinking ?? pinnedThinking,
-                tool_calls: [...(last.tool_calls ?? []), call],
-              }
-            } else {
-              messages.push({
-                id: uid('a'),
-                role: 'assistant',
-                content: '',
-                thinking: pinnedThinking,
-                tool_calls: [call],
-                created_at: now,
-              })
-            }
-            return { ...s, messages, updated_at: now }
-          }),
-        )
-        return
-      }
-      if (event.event === 'tool_result') {
-        const tool_result: ToolResult = {
-          tool_call_id: String(event.data.tool_call_id ?? ''),
-          result: event.data.result,
-          error: event.data.error != null ? String(event.data.error) : undefined,
-        }
-        const content =
-          tool_result.error != null
-            ? tool_result.error
-            : typeof tool_result.result === 'string'
-              ? tool_result.result
-              : JSON.stringify(tool_result.result)
-        appendMessages(sid, [
-          {
-            id: uid('t'),
-            role: 'tool',
-            content,
-            tool_result,
-            created_at: now,
-          },
-        ])
-        return
-      }
-      if (event.event === 'assistant') {
-        const delta = event.data.delta
-        if (delta != null) {
-          const chunk = String(delta)
-          const pinnedThinking = takeThinking(sid)
-          setRuns((prev) => {
-            const cur = prev[sid]
-            return {
-              ...prev,
-              [sid]: { phase: 'streaming', step: cur?.step ?? 1, thinking: cur?.thinking },
-            }
-          })
-          setSessions((prev) =>
-            prev.map((s) => {
-              if (s.id !== sid) return s
-              const messages = [...s.messages]
-              const last = messages[messages.length - 1]
-              if (last?.role === 'assistant' && last.streaming && !last.tool_calls?.length) {
-                messages[messages.length - 1] = {
-                  ...last,
-                  content: last.content + chunk,
-                  thinking: last.thinking ?? pinnedThinking,
-                }
-              } else {
-                messages.push({
-                  id: uid('a'),
-                  role: 'assistant',
-                  content: chunk,
-                  thinking: pinnedThinking,
-                  streaming: true,
-                  created_at: now,
-                })
-              }
-              return { ...s, messages, updated_at: now }
-            }),
+const HISTORY_KEY = "harness.chats.v2";
+const ACTIVE_KEY = "harness.active-chat.v2";
+function readHistory(): { id: string; title: string }[] {
+  try {
+    const saved: unknown = JSON.parse(
+      localStorage.getItem(HISTORY_KEY) || "[]",
+    );
+    return Array.isArray(saved)
+      ? saved
+          .filter(
+            (s) => typeof s?.id === "string" && typeof s?.title === "string",
           )
-          return
-        }
+          .slice(0, 50)
+      : [];
+  } catch {
+    return [];
+  }
+}
 
-        const content = stripLeakedThinking(String(event.data.content ?? ''))
-        const pinnedThinking = takeThinking(sid)
-        setRuns((prev) => {
-          const cur = prev[sid]
-          return {
-            ...prev,
-            [sid]: { phase: 'streaming', step: cur?.step ?? 1, thinking: cur?.thinking },
+export function useHarness() {
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [activeId, setActiveId] = useState("");
+  const [runs, setRuns] = useState<Record<string, RunState | undefined>>({});
+  const [booting, setBooting] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const controllers = useRef(new Map<string, AbortController>());
+  const thinking = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    let alive = true;
+    const saved = readHistory();
+    void (async () => {
+      try {
+        const loaded = await Promise.allSettled(
+          saved.map(async (s) =>
+            mapApiSession(await getSession(s.id), s.title),
+          ),
+        );
+        let chats = loaded.flatMap((result) =>
+          result.status === "fulfilled" ? [result.value] : [],
+        );
+        if (!chats.length) {
+          const prefs = readPreferences();
+          chats = [
+            mapApiSession(
+              await createSession({ repo: prefs.repo, model: prefs.model }),
+            ),
+          ];
+        }
+        if (alive) {
+          let remembered = "";
+          try {
+            remembered = localStorage.getItem(ACTIVE_KEY) || "";
+          } catch {
+            /* optional */
           }
-        })
-        setSessions((prev) =>
-          prev.map((s) => {
-            if (s.id !== sid) return s
-            const messages = [...s.messages]
-            const last = messages[messages.length - 1]
-            if (last?.role === 'assistant' && (last.streaming || (!last.tool_calls?.length && last.content))) {
-              messages[messages.length - 1] = {
-                ...last,
-                content,
-                thinking: last.thinking ?? pinnedThinking,
-                streaming: false,
+          setSessions(chats);
+          setActiveId(
+            chats.find((chat) => chat.id === remembered)?.id || chats[0].id,
+          );
+          setError(null);
+        }
+      } catch (err) {
+        if (alive) setError(String(err instanceof Error ? err.message : err));
+      } finally {
+        if (alive) setBooting(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!sessions.length) return;
+    try {
+      localStorage.setItem(
+        HISTORY_KEY,
+        JSON.stringify(sessions.map(({ id, title }) => ({ id, title }))),
+      );
+    } catch {
+      /* Browsing without storage still supports live sessions. */
+    }
+  }, [sessions]);
+
+  useEffect(() => {
+    if (activeId) {
+      try {
+        localStorage.setItem(ACTIVE_KEY, activeId);
+      } catch {
+        /* optional */
+      }
+    }
+  }, [activeId]);
+
+  const updateMessages = useCallback(
+    (sid: string, update: (messages: Message[]) => Message[]) => {
+      setSessions((previous) =>
+        previous.map((session) =>
+          session.id === sid
+            ? {
+                ...session,
+                messages: update(session.messages),
+                updated_at: Date.now(),
               }
-            } else {
-              messages.push({
-                id: uid('a'),
-                role: 'assistant',
-                content,
-                thinking: pinnedThinking,
-                created_at: now,
-              })
-            }
-            return { ...s, messages, updated_at: now }
-          }),
-        )
+            : session,
+        ),
+      );
+    },
+    [],
+  );
+  const append = useCallback(
+    (sid: string, message: Message) =>
+      updateMessages(sid, (messages) => [...messages, message]),
+    [updateMessages],
+  );
+
+  const applyEvent = useCallback(
+    (sid: string, event: SseEvent) => {
+      const data = event.data;
+      if (event.event === "thinking") {
+        const text =
+          (thinking.current.get(sid) || "") +
+          String(data.delta ?? data.text ?? "");
+        thinking.current.set(sid, text);
+        setRuns((previous) => ({
+          ...previous,
+          [sid]: {
+            phase: "thinking",
+            step: previous[sid]?.step ?? 1,
+            thinking: text,
+          },
+        }));
+        return;
+      }
+      const takeThinking = () => {
+        const text = thinking.current.get(sid);
+        thinking.current.delete(sid);
+        return text || undefined;
+      };
+      if (event.event === "tool_call") {
+        const trace = takeThinking();
+        setRuns((previous) => ({
+          ...previous,
+          [sid]: { phase: "tool", step: previous[sid]?.step ?? 1 },
+        }));
+        const call: ToolCall = {
+          id: String(data.id),
+          name: String(data.name),
+          arguments: data.arguments as Record<string, unknown>,
+        };
+        updateMessages(sid, (messages) => {
+          const last = messages.at(-1);
+          if (
+            last?.role === "assistant" &&
+            !last.content &&
+            last.tool_calls?.length
+          ) {
+            return [
+              ...messages.slice(0, -1),
+              {
+                ...last,
+                tool_calls: [...last.tool_calls, call],
+                thinking: last.thinking ?? trace,
+              },
+            ];
+          }
+          return [
+            ...messages,
+            {
+              id: uid(),
+              role: "assistant",
+              content: "",
+              tool_calls: [call],
+              thinking: trace,
+              created_at: Date.now(),
+            },
+          ];
+        });
+        return;
+      }
+      if (event.event === "tool_result") {
+        const failed = data.error != null;
+        const content = failed
+          ? String(data.error)
+          : typeof data.result === "string"
+            ? data.result
+            : (JSON.stringify(data.result) ?? "");
+        append(sid, {
+          id: uid(),
+          role: "tool",
+          content,
+          created_at: Date.now(),
+          tool_result: {
+            tool_call_id: String(data.tool_call_id),
+            result: data.result,
+            error: failed ? String(data.error) : undefined,
+          },
+        });
+        return;
+      }
+      if (event.event === "assistant") {
+        const trace = takeThinking();
+        const isDelta = data.delta != null;
+        setRuns((previous) => ({
+          ...previous,
+          [sid]: { phase: "streaming", step: previous[sid]?.step ?? 1 },
+        }));
+        updateMessages(sid, (messages) => {
+          const last = messages.at(-1);
+          const canMerge =
+            last?.role === "assistant" &&
+            !last.tool_calls?.length &&
+            last.streaming;
+          const content = isDelta
+            ? (canMerge ? last.content : "") + String(data.delta)
+            : stripLeakedThinking(String(data.content ?? ""));
+          const message: Message = {
+            id: canMerge ? last.id : uid(),
+            role: "assistant",
+            content,
+            thinking: (canMerge ? last.thinking : undefined) ?? trace,
+            streaming: isDelta,
+            created_at: canMerge ? last.created_at : Date.now(),
+          };
+          return canMerge
+            ? [...messages.slice(0, -1), message]
+            : [...messages, message];
+        });
+        return;
+      }
+      if (event.event === "budget_exhausted" || event.event === "run_timeout") {
+        thinking.current.delete(sid);
+        append(sid, {
+          id: uid(),
+          role: "assistant",
+          content: String(data.message),
+          stop_reason: event.event,
+          steps_used: Number(data.steps_used),
+          created_at: Date.now(),
+        });
+      }
+      if (event.event === "error") {
+        append(sid, {
+          id: uid(),
+          role: "system",
+          content: String(data.message ?? "The run failed."),
+          created_at: Date.now(),
+        });
       }
     },
-    [appendMessages, takeThinking],
-  )
+    [append, updateMessages],
+  );
+
+  const newSession = useCallback(async (options: SessionOptions) => {
+    setError(null);
+    try {
+      const session = mapApiSession(await createSession(options));
+      setSessions((previous) => [session, ...previous]);
+      setActiveId(session.id);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }, []);
 
   const send = useCallback(
-    async (raw: string) => {
-      const text = raw.trim()
-      if (!text) return
-
-      const sid = activeIdRef.current
-      const session = sessionsRef.current.find((s) => s.id === sid) ?? sessionsRef.current[0]
-      if (!session) {
-        setSendError('No session yet — wait for Connecting to finish, or click New session.')
-        return
-      }
-      if (runsRef.current[session.id]) return
-
-      setSendError(null)
-      const userMsg = optimisticUserMessage(text)
-      appendMessages(
-        session.id,
-        [userMsg],
-        session.messages.length === 0 ? { title: deriveTitle(text) } : undefined,
-      )
-      if (activeIdRef.current !== session.id) setActiveId(session.id)
-      setRun(session.id, { phase: 'thinking', step: 1 })
-
-      const ac = new AbortController()
-      abortRef.current = ac
-
+    async (raw: string, options: RunOptions) => {
+      const text = raw.trim();
+      const session = sessions.find((s) => s.id === activeId);
+      if (!text || !session || controllers.current.has(session.id)) return;
+      const sid = session.id;
+      const controller = new AbortController();
+      controllers.current.set(sid, controller);
+      thinking.current.delete(sid);
+      setError(null);
+      if (!session.messages.length)
+        setSessions((previous) =>
+          previous.map((s) =>
+            s.id === sid ? { ...s, title: text.slice(0, 46) } : s,
+          ),
+        );
+      append(sid, optimisticUserMessage(text));
+      setRuns((previous) => ({
+        ...previous,
+        [sid]: { phase: "thinking", step: 1 },
+      }));
+      const streamed: SseEvent[] = [];
       try {
-        await postMessageStream(session.id, text, {
-          signal: ac.signal,
+        await postMessageStream(sid, text, {
+          signal: controller.signal,
+          ...options,
           onEvent: (event) => {
-            if (event.event === 'error') {
-              appendMessages(session.id, [
-                {
-                  id: uid('sys'),
-                  role: 'system',
-                  content: `Error: ${String(event.data.message ?? 'run failed')}`,
-                  created_at: Date.now(),
-                },
-              ])
-              return
-            }
-            if (event.event === 'done' || event.event === 'run_started') return
-            applySseEvent(session.id, event)
+            streamed.push(event);
+            applyEvent(sid, event);
           },
-        })
-        try {
-          const api = await getSession(session.id)
-          const title =
-            session.messages.length === 0 ? deriveTitle(text) : session.title
-          const mapped = mapApiSession(api, title === 'New session' ? deriveTitle(text) : title)
-          const previous = sessionsRef.current.find((s) => s.id === session.id)?.messages ?? []
-          replaceSession({
-            ...mapped,
-            messages: mergeAssistantThinking(previous, mapped.messages),
-          })
-        } catch {
-          /* keep streamed transcript */
-        }
+        });
+        // Hydrate persisted budget metadata and actual results; retain thinking,
+        // which the current API does not persist.
+        const api = await getSession(sid);
+        const mapped = mapApiSession(
+          api,
+          session.messages.length ? session.title : text.slice(0, 46),
+        );
+        setSessions((previous) =>
+          previous.map((s) => {
+            if (s.id !== sid) return s;
+            const traces = s.messages
+              .filter((m) => m.role === "assistant" && !m.stop_reason)
+              .map((m) => m.thinking);
+            let index = 0;
+            const messages = mapped.messages.map((m) =>
+              m.role === "assistant" && !m.stop_reason
+                ? { ...m, thinking: traces[index++] }
+                : m,
+            );
+            // Provider/stream failures are not necessarily part of the persisted history.
+            for (const event of streamed.filter((e) => e.event === "error"))
+              messages.push({
+                id: uid(),
+                role: "system",
+                content: String(event.data.message),
+                created_at: Date.now(),
+              });
+            return { ...mapped, messages };
+          }),
+        );
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        if (ac.signal.aborted) {
-          appendMessages(session.id, [
-            {
-              id: uid('sys'),
-              role: 'system',
-              content: 'Run stopped (client aborted stream). Server cancel is not wired yet.',
-              created_at: Date.now(),
-            },
-          ])
-        } else {
-          setSendError(message)
-          appendMessages(session.id, [
-            {
-              id: uid('sys'),
-              role: 'system',
-              content: `Error: ${message}`,
-              created_at: Date.now(),
-            },
-          ])
-        }
+        const message = controller.signal.aborted
+          ? "Stream disconnected. The server may still be working until its run deadline."
+          : err instanceof Error
+            ? err.message
+            : String(err);
+        append(sid, {
+          id: uid(),
+          role: "system",
+          content: message,
+          created_at: Date.now(),
+        });
       } finally {
-        if (abortRef.current === ac) abortRef.current = null
-        setRun(session.id, undefined)
+        controllers.current.delete(sid);
+        thinking.current.delete(sid);
+        setRuns((previous) => ({ ...previous, [sid]: undefined }));
+        updateMessages(sid, (messages) =>
+          messages.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+        );
       }
     },
-    [appendMessages, applySseEvent, replaceSession, setRun],
-  )
+    [activeId, sessions, append, applyEvent, updateMessages],
+  );
 
-  const stop = useCallback(() => {
-    abortRef.current?.abort()
-  }, [])
-
-  const newSession = useCallback(async () => {
-    const empty = sessionsRef.current.find((s) => s.messages.length === 0)
-    if (empty) {
-      setActiveId(empty.id)
-      return
-    }
-    try {
-      const session = await createRemoteSession()
-      setSessions((prev) => [session, ...prev])
-      setActiveId(session.id)
-      setBootError(null)
-      setSendError(null)
-    } catch (err) {
-      setBootError(err instanceof Error ? err.message : String(err))
-    }
-  }, [createRemoteSession])
-
-  const resetForWorkspace = useCallback(async () => {
-    try {
-      const session = await createRemoteSession()
-      setSessions((prev) => [session, ...prev])
-      setActiveId(session.id)
-      setBootError(null)
-      setSendError(null)
-    } catch (err) {
-      setBootError(err instanceof Error ? err.message : String(err))
-    }
-  }, [createRemoteSession])
-
-  const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
-
+  const disconnect = useCallback(() => {
+    controllers.current.get(activeId)?.abort();
+  }, [activeId]);
   return {
     sessions,
-    activeSession,
-    activeRun: activeSession ? runs[activeSession.id] : undefined,
+    activeSession: sessions.find((s) => s.id === activeId),
     runs,
+    activeRun: runs[activeId],
     booting,
-    bootError,
-    sendError,
+    error,
+    dismissError: () => setError(null),
     selectSession: setActiveId,
     newSession,
-    resetForWorkspace,
     send,
-    stop,
-  }
+    disconnect,
+  };
 }

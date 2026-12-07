@@ -28,6 +28,7 @@ class Message(BaseModel):
         description="Proposals not executed because the model step budget was exhausted.",
     )
     stop_reason: str | None = None
+    steps_used: int | None = Field(default=None, ge=0, description="Model calls used when a run stops at a budget.")
     created_at: datetime = Field(
         default_factory=_utc_now,
         description="UTC time this message was created.",

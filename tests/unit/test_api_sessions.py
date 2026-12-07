@@ -11,11 +11,11 @@ def test_create_session_persists_in_sqlite(tmp_path: Path, monkeypatch) -> None:
     app = create_app()
 
     with TestClient(app) as client:
-        response = client.post("/sessions", json={"model": "fake-model"})
+        response = client.post("/sessions", json={"model": "qwen3:4b"})
         assert response.status_code == 201
         body = response.json()
         assert body["id"]
-        assert body["model"] == "fake-model"
+        assert body["model"] == "qwen3:4b"
         assert body["messages"] == []
         assert body["input_tokens"] == 0
         assert body["output_tokens"] == 0
@@ -25,7 +25,7 @@ def test_create_session_persists_in_sqlite(tmp_path: Path, monkeypatch) -> None:
         fetched = client.get(f"/sessions/{body['id']}")
         assert fetched.status_code == 200
         assert fetched.json()["id"] == body["id"]
-        assert fetched.json()["model"] == "fake-model"
+        assert fetched.json()["model"] == "qwen3:4b"
 
 
 def test_create_session_with_repo(tmp_path: Path, monkeypatch) -> None:

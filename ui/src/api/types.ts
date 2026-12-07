@@ -1,46 +1,48 @@
 /** Wire shapes from docs/API_Documentation.md (Python Session / Message). */
 
-export type ApiRole = 'system' | 'user' | 'assistant' | 'tool'
+export type ApiRole = "system" | "user" | "assistant" | "tool";
 
 export interface ApiToolCall {
-  id: string
-  name: string
-  arguments: Record<string, unknown>
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
 }
 
 export interface ApiMessage {
-  role: ApiRole
-  content: string
-  name?: string | null
-  tool_calls?: ApiToolCall[]
-  skipped_tool_calls?: ApiToolCall[]
-  stop_reason?: string | null
-  created_at: string
+  role: ApiRole;
+  content: string;
+  name?: string | null;
+  tool_calls?: ApiToolCall[];
+  skipped_tool_calls?: ApiToolCall[];
+  stop_reason?: string | null;
+  steps_used?: number | null;
+  created_at: string;
 }
 
 export interface ApiSession {
-  id: string
-  messages: ApiMessage[]
-  created_at: string
-  updated_at: string
-  model: string | null
-  workspace: string | null
-  input_tokens: number
-  output_tokens: number
-  total_tokens: number
+  id: string;
+  messages: ApiMessage[];
+  created_at: string;
+  updated_at: string;
+  model: string | null;
+  workspace: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
 }
 
 export type SseEventName =
-  | 'run_started'
-  | 'budget_exhausted'
-  | 'thinking'
-  | 'tool_call'
-  | 'tool_result'
-  | 'assistant'
-  | 'done'
-  | 'error'
+  | "run_started"
+  | "budget_exhausted"
+  | "run_timeout"
+  | "thinking"
+  | "tool_call"
+  | "tool_result"
+  | "assistant"
+  | "done"
+  | "error";
 
 export interface SseEvent {
-  event: SseEventName | string
-  data: Record<string, unknown>
+  event: SseEventName | string;
+  data: Record<string, unknown>;
 }

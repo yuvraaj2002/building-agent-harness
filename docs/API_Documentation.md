@@ -62,7 +62,7 @@ Create a new session and persist it in SQLite.
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `repo` | string \| null | no | Workspace root path for file tools. Must exist as a directory if set. |
-| `model` | string \| null | no | Label stored on the session (e.g. `qwen3:4b`, `fake-model`). |
+| `model` | string \| null | no | Label stored on the session (e.g. `qwen3:4b`). |
 
 **Response `201`** — full `Session` object:
 
@@ -160,11 +160,10 @@ Uses `session.model`:
 
 | `session.model` | Backend |
 |-----------------|---------|
-| `fake` or `fake-model` | `FakeModel` |
 | omitted / `""` | `OllamaModel` with default `qwen3:4b` |
 | any other string (e.g. `qwen3:4b`) | `OllamaModel` (`OLLAMA_HOST`, default `http://localhost:11434`) |
 
-UI default is `qwen3:4b` (`VITE_HARNESS_MODEL` to override; set to `fake-model` for stub runs).
+UI default is `qwen3:4b` (`VITE_HARNESS_MODEL` to select another installed Ollama model).
 
 Workspace tools (`list_files`, `read_file`, `search_files`, `git_diff`) come from `session.workspace` (set via `repo` on create).
 
@@ -229,7 +228,7 @@ data: {"run_id":"…","status":"ok"}
 ```bash
 SID=$(curl -s -X POST http://127.0.0.1:8000/sessions \
   -H 'content-type: application/json' \
-  -d '{"repo":"fixtures/calculator","model":"fake-model"}' | jq -r .id)
+  -d '{"repo":"fixtures/calculator","model":"qwen3:4b"}' | jq -r .id)
 
 curl -N -X POST "http://127.0.0.1:8000/sessions/$SID/messages" \
   -H 'content-type: application/json' \
@@ -305,7 +304,41 @@ identical calls are a possible no-progress signal, with the caveat that workspac
 changes can make a repeated call useful.
 
 The default of 20 model steps is provisional; tune it from measured tasks.
-Follow-up work includes enforceable per-tool execution deadlines, an overall run
-deadline, cancellation of running work, and tool-count/batch limits. Stopping a
-wait is not equivalent to terminating the underlying tool. These limits and their
-values are not implemented or decided by this change.
+Follow-up work includes enforceable per-tool execution deadlines, cancellation
+of running work, and tool-count/batch limits. The overall run deadline is
+implemented below. Stopping a wait is not equivalent to terminating a tool.
+
+
+### Overall run deadline
+
+`POST /sessions/{id}/messages` also accepts `max_run_seconds`, a positive finite
+number of seconds (default **300**, provisional). For example:
+
+```json
+{"content": "Explain this repository", "max_steps": 20, "max_run_seconds": 60}
+```
+
+A single monotonic deadline starts when runtime execution begins, covers all
+model calls and tool executions together, and resets for each new user turn.
+Whichever budget is reached first stops the loop. Model/client setup, database
+persistence and network delivery overhead are outside this runtime budget.
+
+On expiry, the runtime stops waiting and emits `run_timeout`, followed by `done`
+with `status: "run_timeout"`. Its payload contains `reason: "max_run_seconds"`,
+`max_run_seconds`, `steps_used`, `message`, `skipped_tool_calls`, and
+`in_flight_tool_call` (or null). An assistant notice with
+`stop_reason: "run_timeout"` is persisted and displayed live and after reload.
+Unstarted proposals are recorded separately, without being executed. Late
+responses cannot append to the transcript, emit tokens, or launch further calls.
+
+**Cancellation boundary:** arbitrary synchronous Python functions cannot safely
+be killed by a deadline. A daemon operation thread allows orchestration/SSE to
+finish promptly even if a model or tool blocks. Token callbacks abort cooperative
+model streaming; this does not guarantee remote inference has stopped. An
+in-flight tool receives an `outcome_unknown` error observation; it may still
+finish and have effects. Its underlying thread is not forcibly terminated. The
+API retains the session's busy lock (409 on another message) and model client
+until that operation actually finishes. Do not blindly retry an uncertain action.
+A stuck operation can keep its session locked indefinitely. Hard cancellation
+requires an interruptible provider/tool or isolated process executor; per-tool
+timeouts and process termination remain follow-up work.

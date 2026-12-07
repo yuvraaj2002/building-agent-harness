@@ -1,110 +1,91 @@
-import type { ReactNode } from 'react'
-import { CopyButton } from './CopyButton'
-import styles from './Markdown.module.css'
-
-type Block =
-  | { kind: 'p'; text: string }
-  | { kind: 'code'; lang: string; text: string }
-  | { kind: 'ul' | 'ol'; items: string[] }
-
-const LIST_ITEM = /^\s*(?:([-*])|(\d+)\.)\s+(.*)$/
-
-function parseBlocks(source: string): Block[] {
-  const lines = source.split('\n')
-  const blocks: Block[] = []
-  let para: string[] = []
-
-  const flushPara = () => {
-    if (para.length) blocks.push({ kind: 'p', text: para.join(' ') })
-    para = []
-  }
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-
-    const fence = line.match(/^```(\w*)\s*$/)
-    if (fence) {
-      flushPara()
-      const body: string[] = []
-      i++
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) body.push(lines[i++])
-      blocks.push({ kind: 'code', lang: fence[1] || 'text', text: body.join('\n') })
-      continue
-    }
-
-    const item = line.match(LIST_ITEM)
-    if (item) {
-      flushPara()
-      const kind = item[1] ? 'ul' : 'ol'
-      const last = blocks[blocks.length - 1]
-      if (last && last.kind === kind) last.items.push(item[3])
-      else blocks.push({ kind, items: [item[3]] })
-      continue
-    }
-
-    if (!line.trim()) flushPara()
-    else para.push(line.trim())
-  }
-  flushPara()
-  return blocks
-}
+import type { ReactNode } from "react";
+import { Check, Copy } from "lucide-react";
+import { useState } from "react";
 
 function inline(text: string): ReactNode[] {
-  return text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((part, i) => {
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 1) {
-      return (
-        <code key={i} className={styles.inlineCode}>
-          {part.slice(1, -1)}
-        </code>
-      )
-    }
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return <strong key={i}>{part.slice(2, -2)}</strong>
-    }
-    return part
-  })
+  return text
+    .split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^\s)]+\))/g)
+    .map((part, i) => {
+      if (part.startsWith("`") && part.endsWith("`"))
+        return <code key={i}>{part.slice(1, -1)}</code>;
+      if (part.startsWith("**") && part.endsWith("**"))
+        return <strong key={i}>{part.slice(2, -2)}</strong>;
+      const link = part.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+      if (link)
+        return (
+          <a key={i} href={link[2]} target="_blank" rel="noopener noreferrer">
+            {link[1]}
+          </a>
+        );
+      return part;
+    });
 }
-
-export function Markdown({ source, streaming }: { source: string; streaming?: boolean }) {
-  const blocks = parseBlocks(source)
-
+function Code({ text, language }: { text: string; language: string }) {
+  const [copied, setCopied] = useState(false);
   return (
-    <div className={styles.md} data-streaming={streaming || undefined}>
-      {blocks.map((block, i) => {
-        switch (block.kind) {
-          case 'p':
-            return <p key={i}>{inline(block.text)}</p>
-          case 'ul':
-            return (
-              <ul key={i}>
-                {block.items.map((it, j) => (
-                  <li key={j}>{inline(it)}</li>
-                ))}
-              </ul>
-            )
-          case 'ol':
-            return (
-              <ol key={i}>
-                {block.items.map((it, j) => (
-                  <li key={j}>{inline(it)}</li>
-                ))}
-              </ol>
-            )
-          case 'code':
-            return (
-              <figure key={i} className={styles.codeBlock}>
-                <figcaption className={styles.codeHead}>
-                  <span>{block.lang}</span>
-                  <CopyButton text={block.text} label="Copy code" />
-                </figcaption>
-                <pre>
-                  <code>{block.text}</code>
-                </pre>
-              </figure>
-            )
-        }
-      })}
-      {streaming && blocks.length === 0 && <p />}
+    <div className="code-block">
+      <div className="code-label">
+        <span>{language || "text"}</span>
+        <button
+          type="button"
+          aria-label="Copy code"
+          onClick={() => {
+            void navigator.clipboard
+              .writeText(text)
+              .then(() => setCopied(true))
+              .catch(() => setCopied(false));
+          }}
+        >
+          {copied ? <Check size={13} /> : <Copy size={13} />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre>
+        <code>{text}</code>
+      </pre>
     </div>
-  )
+  );
+}
+export function Markdown({ source }: { source: string }) {
+  const lines = source.split("\n");
+  const blocks: ReactNode[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+    if (line.startsWith("```")) {
+      const language = line.slice(3).trim();
+      const body: string[] = [];
+      while (++i < lines.length && !lines[i].startsWith("```"))
+        body.push(lines[i]);
+      blocks.push(<Code key={i} text={body.join("\n")} language={language} />);
+    } else if (/^#{1,4}\s/.test(line)) {
+      blocks.push(<h3 key={i}>{inline(line.replace(/^#+\s/, ""))}</h3>);
+    } else if (/^\s*([-*]|\d+\.)\s/.test(line)) {
+      const ordered = /^\s*\d+\./.test(line);
+      const items: ReactNode[] = [];
+      do {
+        items.push(
+          <li key={i}>{inline(lines[i].replace(/^\s*([-*]|\d+\.)\s/, ""))}</li>,
+        );
+        i++;
+      } while (
+        i < lines.length &&
+        (ordered ? /^\s*\d+\.\s/.test(lines[i]) : /^\s*[-*]\s/.test(lines[i]))
+      );
+      i--;
+      blocks.push(
+        ordered ? <ol key={i}>{items}</ol> : <ul key={i}>{items}</ul>,
+      );
+    } else {
+      const paragraph = [line];
+      while (
+        i + 1 < lines.length &&
+        lines[i + 1].trim() &&
+        !/^(#|```|\s*[-*]\s|\s*\d+\.\s)/.test(lines[i + 1])
+      )
+        paragraph.push(lines[++i]);
+      blocks.push(<p key={i}>{inline(paragraph.join("\n"))}</p>);
+    }
+  }
+  return <div className="markdown">{blocks}</div>;
 }

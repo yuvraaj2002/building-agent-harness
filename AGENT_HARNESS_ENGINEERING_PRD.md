@@ -15,7 +15,7 @@ Build a local, terminal-based coding agent inspired by Codex and Claude Code, no
 
 - Learn → reason from first principles → implement → test → experiment → document.
 - Use Python 3.11+ and standard libraries where practical. Provider SDKs, tokenizers, test frameworks, and established isolation mechanisms are allowed. Do not use an agent orchestration framework for the core runtime.
-- Begin with a deterministic fake model, then one tool-capable LLM API, then a second provider. Local models are optional; no model training is required.
+- Use one tool-capable Ollama model, then add another provider when justified. Test model contracts with isolated response fixtures; no model training is required.
 - Every milestone must leave a runnable system, tests, a short concept note, and a reproducible experiment or demonstration.
 - Treat model output and repository content as untrusted. The model proposes; the runtime validates and enforces policy. Never expose unrestricted host shell access.
 - Keep the first version single-agent, single-user, local CLI. Add complexity only when measurements justify it.
@@ -122,12 +122,12 @@ Suggested pacing: 8–12 weeks part-time (estimate, not a deadline). Each milest
 **Build:**
 - [ ] Package and CLI skeleton; configuration and `.env.example` without secrets.
 - [ ] Typed `Message`, `ToolCall`, `ToolResult`, `Session`, `Usage`, `Outcome` records.
-- [ ] Fake scripted model and tiny calculator fixture repository.
+- [ ] Model-protocol test fixtures and tiny calculator fixture repository.
 - [ ] Unit-test harness and deterministic test fixtures.
 
 **Experiment:** compare a one-shot response to a scripted action-observation sequence; diagram which component owns each decision.
 
-**Done when:** a scripted session executes with no API key; tests pass; you can explain why a model cannot itself read a file or execute a command.
+**Done when:** isolated contract tests execute without a model server; tests pass; you can explain why a model cannot itself read a file or execute a command.
 
 ### M1 — Model adapter and execution loop
 
@@ -157,7 +157,7 @@ return budget_exhausted()
 
 **Experiment:** scripted cases for normal stop, repeated call, malformed response, timeout and cancellation.
 
-**Done when:** every fake-model case terminates in the expected state; one real model interaction works and reports usage when supplied.
+**Done when:** every model-response fixture case terminates in the expected state; one real model interaction works and reports usage when supplied.
 
 ### M2 — Tool engineering and read-only repository agent
 
@@ -298,7 +298,7 @@ building-agent-harness/
     config.py
     runtime.py
     budget.py
-    providers/          # adapter + fake model + real providers
+    providers/          # Ollama adapter + model protocol
     tools/              # registry, schemas, built-ins
     security/           # policies, approvals, sandbox backend
     context/            # builder, token budget, compaction
@@ -414,7 +414,7 @@ The architecture, milestone durations and numerical targets in this document are
 1. Create the repository and copy this file into its root.
 2. Initialize Python package, pytest and a tiny calculator fixture.
 3. Draw the lifecycle of one user message, model response, tool call and tool result.
-4. Implement typed message/tool records and a fake model returning one read-only tool call followed by a final answer.
+4. Implement typed message/tool records and test-only response fixtures returning one read-only tool call followed by a final answer.
 5. Write a test verifying that the tool result is added to the next model request and that the runtime stops at the configured maximum steps.
 6. Commit the first working slice and write your M0 learning note. Do not begin memory, MCP, multi-agent orchestration or UI before the basic loop is understood.
 

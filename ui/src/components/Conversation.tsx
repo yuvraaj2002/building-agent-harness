@@ -1,0 +1,258 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Check,
+  ChevronRight,
+  CircleAlert,
+  Copy,
+  FileSearch,
+  LoaderCircle,
+  SquareTerminal,
+  Timer,
+} from "lucide-react";
+import type { Message, RunState, Session, ToolCall } from "../types";
+import { groupTurns } from "../lib/transcript";
+import { Markdown } from "./Markdown";
+
+export function Mark({ small = false }: { small?: boolean }) {
+  return (
+    <svg
+      className={`brand-mark ${small ? "small" : ""}`}
+      viewBox="0 0 32 32"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M11 5 3.5 16 11 27M21 5 28.5 16 21 27M19 5l-6 22"
+        stroke="currentColor"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+function ToolTrace({
+  call,
+  result,
+  live,
+}: {
+  call: ToolCall;
+  result?: Message;
+  live: boolean;
+}) {
+  const failed = result?.tool_result?.error != null;
+  const Icon = call.name === "git_diff" ? SquareTerminal : FileSearch;
+  const subject =
+    typeof call.arguments.path === "string"
+      ? call.arguments.path
+      : typeof call.arguments.pattern === "string"
+        ? call.arguments.pattern
+        : "";
+  return (
+    <details className={`tool-trace ${failed ? "failed" : ""}`}>
+      <summary>
+        <Icon size={14} />
+        <span className="tool-name">{call.name.replaceAll("_", " ")}</span>
+        <span className="tool-subject">{subject}</span>
+        <span className="tool-outcome">
+          {failed ? (
+            <CircleAlert size={13} />
+          ) : result ? (
+            <Check size={13} />
+          ) : live ? (
+            <LoaderCircle size={13} className="spin" />
+          ) : (
+            <span>Interrupted</span>
+          )}
+        </span>
+        <ChevronRight size={12} className="detail-chevron" />
+      </summary>
+      <div className="tool-detail">
+        <span className="eyebrow">Arguments</span>
+        <pre>{JSON.stringify(call.arguments, null, 2)}</pre>
+        <span className="eyebrow">{failed ? "Error" : "Result"}</span>
+        <pre>
+          {result?.content ??
+            (live ? "Waiting for result…" : "No result received.")}
+        </pre>
+      </div>
+    </details>
+  );
+}
+function AssistantTurn({
+  messages,
+  run,
+  model,
+}: {
+  messages: Message[];
+  run?: RunState;
+  model: string;
+}) {
+  const results = messages.filter((m) => m.role === "tool");
+  const timedOut = messages.some((m) => m.stop_reason === "run_timeout");
+  const budget = messages.some((m) => m.stop_reason === "budget_exhausted");
+  const failed = results.some((m) => m.tool_result?.error);
+  const [copied, setCopied] = useState(false);
+  const text = messages
+    .filter((m) => m.role === "assistant" && m.content)
+    .map((m) => m.content)
+    .join("\n\n");
+  const pairedResults = new Map(
+    messages
+      .flatMap((message) =>
+        (message.tool_calls ?? []).map((call) => `${message.id}-${call.id}`),
+      )
+      .map((key, index) => [key, results[index]]),
+  );
+  return (
+    <section className="assistant-turn">
+      <div className="assistant-label">
+        <Mark small />
+        <span>Harness</span>
+        <span className="model-label">{model}</span>
+      </div>
+      <div className="assistant-body">
+        {messages
+          .filter((m) => m.role === "assistant")
+          .map((message) => (
+            <div key={message.id}>
+              {message.thinking && (
+                <details className="thinking-trace">
+                  <summary>
+                    <ChevronRight size={13} />
+                    Thought process
+                  </summary>
+                  <p>{message.thinking}</p>
+                </details>
+              )}
+              {message.tool_calls?.map((call) => {
+                const result = pairedResults.get(`${message.id}-${call.id}`);
+                return (
+                  <ToolTrace
+                    key={`${message.id}-${call.id}`}
+                    call={call}
+                    result={result}
+                    live={Boolean(run)}
+                  />
+                );
+              })}
+              {message.content && (
+                <div
+                  className={
+                    message.stop_reason ? "run-notice" : "response-text"
+                  }
+                >
+                  {message.stop_reason && <Timer size={15} />}
+                  <Markdown source={message.content} />
+                </div>
+              )}
+            </div>
+          ))}
+        {run && (
+          <div className="live-activity" role="status">
+            <span className="activity-orb" />
+            {run.phase === "tool"
+              ? "Exploring your workspace"
+              : run.phase === "streaming"
+                ? "Writing a response"
+                : "Thinking"}
+            <span className="animated-dots">…</span>
+            {run.thinking && (
+              <details className="live-thinking">
+                <summary>View thinking</summary>
+                <p>{run.thinking}</p>
+              </details>
+            )}
+          </div>
+        )}
+        {!run && (
+          <div className="turn-footer">
+            <span className={timedOut || budget || failed ? "warn-text" : ""}>
+              {timedOut
+                ? "Time limit reached"
+                : budget
+                  ? "Step limit reached"
+                  : failed
+                    ? "Finished with tool errors"
+                    : "Completed"}
+            </span>
+            {text && (
+              <button
+                className="icon-button"
+                aria-label="Copy response"
+                title="Copy response"
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(text)
+                    .then(() => setCopied(true))
+                    .catch(() => setCopied(false));
+                }}
+              >
+                {copied ? <Check size={13} /> : <Copy size={13} />}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+export function Conversation({
+  session,
+  run,
+}: {
+  session: Session;
+  run?: RunState;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const nearBottom = useRef(true);
+  const turns = groupTurns(session.messages);
+  useEffect(() => {
+    if (nearBottom.current)
+      container.current?.scrollTo({
+        top: container.current.scrollHeight,
+        behavior: "instant",
+      });
+  }, [session.messages, run]);
+  useEffect(() => {
+    nearBottom.current = true;
+    container.current?.scrollTo({ top: container.current.scrollHeight });
+  }, [session.id]);
+  return (
+    <div
+      className="conversation-scroll"
+      ref={container}
+      onScroll={() => {
+        const el = container.current;
+        if (el)
+          nearBottom.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+      }}
+    >
+      <div className="conversation-content">
+        {turns.map((turn, index) =>
+          turn.kind === "user" ? (
+            <div className="user-turn" key={turn.key}>
+              <div className="user-message">{turn.message.content}</div>
+            </div>
+          ) : turn.kind === "notice" ? (
+            <div role="alert" className="error-notice" key={turn.key}>
+              <CircleAlert size={15} />
+              <span>{turn.message.content}</span>
+            </div>
+          ) : (
+            <AssistantTurn
+              key={turn.key}
+              messages={turn.messages}
+              run={index === turns.length - 1 ? run : undefined}
+              model={session.model}
+            />
+          ),
+        )}
+        {run && turns.at(-1)?.kind !== "run" && (
+          <AssistantTurn messages={[]} run={run} model={session.model} />
+        )}
+      </div>
+    </div>
+  );
+}

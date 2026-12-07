@@ -27,7 +27,7 @@ class Session(BaseModel):
     )
     model: str | None = Field(
         default=None,
-        description="Model / provider label for this session (e.g. qwen3:4b or fake-model).",
+        description="Model / provider label for this session (e.g. qwen3:4b).",
     )
     workspace: str | None = Field(
         default=None,

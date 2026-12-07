@@ -94,7 +94,9 @@ def post_message(
     try:
         session.append_message(Message(role=RoleEnum.USER, content=text))
         store.save(session)
-        runtime, model, _registry = build_runtime_for_session(session, max_steps=body.max_steps)
+        runtime, model, _registry = build_runtime_for_session(
+            session, max_steps=body.max_steps, max_run_seconds=body.max_run_seconds,
+        )
     except Exception:
         store.end_run(session_id)
         raise
@@ -105,8 +107,8 @@ def post_message(
     outcome = {"status": "ok"}
 
     def on_event(event: RuntimeEvent) -> None:
-        if event.type == "budget_exhausted":
-            outcome["status"] = "budget_exhausted"
+        if event.type in {"budget_exhausted", "run_timeout"}:
+            outcome["status"] = event.type
         events.put(event)
 
     def run_advance() -> None:
@@ -140,9 +142,22 @@ def post_message(
             yield _sse("error", {"message": str(exc)})
             yield _sse("done", {"run_id": run_id, "status": "error"})
         finally:
-            store.end_run(session_id)
-            if isinstance(model, OllamaModel):
-                model.close()
+            def cleanup() -> None:
+                if worker.ident is not None:
+                    worker.join()
+                runtime.wait_for_idle()
+                try:
+                    if isinstance(model, OllamaModel):
+                        model.close()
+                finally:
+                    store.end_run(session_id)
+
+            # A deadline stops waiting, but cannot kill arbitrary Python tools.
+            # Retain the session lock/client until the actual operation finishes.
+            if not worker.is_alive() and runtime.is_idle():
+                cleanup()
+            else:
+                threading.Thread(target=cleanup, name=f"harness-cleanup-{run_id}", daemon=True).start()
 
     return StreamingResponse(
         event_stream(),
