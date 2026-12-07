@@ -45,6 +45,8 @@ export function mapApiMessages(apiMessages: ApiMessage[]): Message[] {
         skipped_tool_calls: m.skipped_tool_calls,
         stop_reason: m.stop_reason,
         steps_used: m.steps_used,
+        usage: m.usage,
+        run_usage: m.run_usage,
         created_at,
       });
       return;
@@ -94,6 +96,9 @@ export function mapApiSession(api: ApiSession, titleHint?: string): Session {
     model: api.model?.trim() || "qwen3:4b",
     messages,
     workspace: api.workspace ?? undefined,
+    input_tokens: api.input_tokens,
+    output_tokens: api.output_tokens,
+    total_tokens: api.total_tokens,
     updated_at: parseTime(api.updated_at),
   };
 }

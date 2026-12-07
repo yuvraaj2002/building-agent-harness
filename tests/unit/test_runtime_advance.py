@@ -289,3 +289,62 @@ def test_runtime_rejects_invalid_run_deadlines() -> None:
     for value in (0, -1, True, "2", float("inf"), float("nan")):
         with pytest.raises(ValueError, match="positive finite"):
             AgentRuntime(model_with_tool_reply(), build_default_registry(), max_run_seconds=value)
+
+
+def test_usage_sums_model_steps_and_resets_for_each_turn() -> None:
+    from harness.types import TokenUsage
+
+    model = Mock(spec=Model, generate=Mock(side_effect=[
+        Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="list_files", arguments={"path": "."})],
+                usage=TokenUsage(input_tokens=100, output_tokens=10)),
+        Message(role=RoleEnum.ASSISTANT, content="Done", usage=TokenUsage(input_tokens=140, output_tokens=20)),
+        Message(role=RoleEnum.ASSISTANT, content="Next turn", usage=TokenUsage(input_tokens=30, output_tokens=5)),
+    ]))
+    session = Session(id="usage", messages=[Message(role=RoleEnum.USER, content="files")], input_tokens=5, output_tokens=6)
+    runtime = AgentRuntime(model, build_default_registry(workspace=FIXTURE))
+    runtime.advance(session)
+    first_summary = session.messages[-1].run_usage
+    assert first_summary.input_tokens == 240
+    assert first_summary.output_tokens == 30
+    assert first_summary.total_tokens == 270
+    assert first_summary.complete
+    assert session.input_tokens == 245
+    assert session.output_tokens == 36
+    session.append_message(Message(role=RoleEnum.USER, content="next"))
+    runtime.advance(session)
+    assert runtime.last_run_usage.total_tokens == 35
+    assert first_summary.total_tokens == 270
+    assert session.input_tokens == 275
+    assert session.output_tokens == 41
+
+
+def test_budget_stop_includes_usage_of_unexecuted_tool_proposal() -> None:
+    from harness.types import TokenUsage
+
+    model = Mock(spec=Model, generate=Mock(return_value=Message(
+        role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="list_files", arguments={"path": "."})],
+        usage=TokenUsage(input_tokens=20, output_tokens=6),
+    )))
+    session = Session(id="budget-usage", messages=[Message(role=RoleEnum.USER, content="go")])
+    runtime = AgentRuntime(model, build_default_registry(), max_steps=1)
+    runtime.advance(session)
+    assert session.messages[-1].stop_reason == "budget_exhausted"
+    assert session.messages[-1].run_usage.total_tokens == 26
+    assert session.messages[-1].run_usage.complete
+    assert not any(message.role == RoleEnum.TOOL for message in session.messages)
+
+
+def test_unreported_model_usage_makes_turn_partial() -> None:
+    from harness.types import TokenUsage
+
+    model = Mock(spec=Model, generate=Mock(side_effect=[
+        Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="list_files", arguments={"path": "."})],
+                usage=TokenUsage(input_tokens=10, output_tokens=2)),
+        Message(role=RoleEnum.ASSISTANT, content="Usage not reported"),
+    ]))
+    session = Session(id="partial", messages=[Message(role=RoleEnum.USER, content="go")])
+    runtime = AgentRuntime(model, build_default_registry(workspace=FIXTURE))
+    runtime.advance(session)
+    assert runtime.last_run_usage.total_tokens == 12
+    assert runtime.last_run_usage.partial
+    assert not runtime.last_run_usage.complete

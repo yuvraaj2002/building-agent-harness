@@ -15,6 +15,14 @@ export interface ToolResult {
   error?: string;
 }
 
+export interface TokenUsage {
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  complete: boolean;
+  partial: boolean;
+}
+
 export interface Message {
   id: string;
   role: Role;
@@ -23,6 +31,8 @@ export interface Message {
   skipped_tool_calls?: ToolCall[];
   stop_reason?: string | null;
   steps_used?: number | null;
+  usage?: TokenUsage | null;
+  run_usage?: TokenUsage | null;
   tool_result?: ToolResult;
   /** Model thinking for this assistant turn (UI-only; not in API Session yet). */
   thinking?: string;
@@ -36,6 +46,9 @@ export interface Session {
   title: string;
   model: string;
   workspace?: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
   messages: Message[];
   updated_at: number;
 }

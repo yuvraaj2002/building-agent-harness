@@ -17,8 +17,11 @@ import {
   Settings2,
   SlidersHorizontal,
   Sun,
+  Trash2,
   X,
 } from "lucide-react";
+import { DeleteChatDialog } from "./components/DeleteChatDialog";
+import type { Session } from "./types";
 import { Composer } from "./components/Composer";
 import { Conversation, Mark } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
@@ -174,6 +177,7 @@ export default function App() {
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [modelChanging, setModelChanging] = useState(false);
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -226,6 +230,7 @@ export default function App() {
   };
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
+      if (settingsOpen || deleteTarget) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen(true);
@@ -248,7 +253,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [newSession, preferences]);
+  }, [newSession, preferences, settingsOpen, deleteTarget]);
   const submit = () => {
     if (!draft.trim() || busy || !session) return;
     void send(draft, preferences);
@@ -389,25 +394,37 @@ export default function App() {
           </div>
           <div className="chat-list">
             {visibleSessions.map((chat) => (
-              <button
-                key={chat.id}
-                className={`chat-item ${chat.id === session?.id ? "selected" : ""}`}
-                onClick={() => {
-                  harness.selectSession(chat.id);
-                  setDraft("");
-                  setNavOpen(false);
-                }}
-                aria-current={chat.id === session?.id ? "page" : undefined}
-              >
-                {runs[chat.id] ? (
-                  <span className="chat-live-dot" />
-                ) : (
-                  <MessageSquare size={14} />
-                )}
-                <span>
-                  {chat.title === "New session" ? "New chat" : chat.title}
-                </span>
-              </button>
+              <div className="chat-row" key={chat.id}>
+                <button
+                  className={`chat-item ${chat.id === session?.id ? "selected" : ""}`}
+                  onClick={() => {
+                    harness.selectSession(chat.id);
+                    setDraft("");
+                    setNavOpen(false);
+                  }}
+                  aria-current={chat.id === session?.id ? "page" : undefined}
+                >
+                  {runs[chat.id] ? (
+                    <span className="chat-live-dot" />
+                  ) : (
+                    <MessageSquare size={14} />
+                  )}
+                  <span>
+                    {chat.title === "New session" ? "New chat" : chat.title}
+                  </span>
+                </button>
+                <button
+                  className="icon-button chat-delete"
+                  aria-label={`Delete chat: ${chat.title === "New session" ? "New chat" : chat.title}`}
+                  title={
+                    runs[chat.id] ? "Wait for the run to finish" : "Delete chat"
+                  }
+                  disabled={Boolean(runs[chat.id]) || modelChanging}
+                  onClick={() => setDeleteTarget(chat)}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
             ))}
             {!sessions.length && (
               <p className="sidebar-empty">
@@ -572,6 +589,7 @@ export default function App() {
               busy={busy}
               disabled={booting || !session || modelChanging}
               model={currentModel}
+              session={session}
               repo={currentRepo}
               maxSteps={preferences.maxSteps}
               maxRunSeconds={preferences.maxRunSeconds}
@@ -604,6 +622,21 @@ export default function App() {
           </div>
         </div>
       </main>
+      {deleteTarget && (
+        <DeleteChatDialog
+          title={
+            deleteTarget.title === "New session"
+              ? "New chat"
+              : deleteTarget.title
+          }
+          onClose={() => setDeleteTarget(null)}
+          onDelete={async () => {
+            const deleted = await harness.removeSession(deleteTarget.id);
+            if (deleted && deleteTarget.id === session?.id) setDraft("");
+            return deleted;
+          }}
+        />
+      )}
       {settingsOpen && (
         <SettingsDialog
           preferences={{

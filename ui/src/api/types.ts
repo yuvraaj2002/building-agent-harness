@@ -1,3 +1,5 @@
+import type { TokenUsage } from "../types";
+
 /** Wire shapes from docs/API_Documentation.md (Python Session / Message). */
 
 export type ApiRole = "system" | "user" | "assistant" | "tool";
@@ -16,6 +18,8 @@ export interface ApiMessage {
   skipped_tool_calls?: ApiToolCall[];
   stop_reason?: string | null;
   steps_used?: number | null;
+  usage?: TokenUsage | null;
+  run_usage?: TokenUsage | null;
   created_at: string;
 }
 
@@ -45,4 +49,11 @@ export type SseEventName =
 export interface SseEvent {
   event: SseEventName | string;
   data: Record<string, unknown>;
+}
+
+export interface ModelContext {
+  model: string;
+  active_context_length: number | null;
+  model_context_length: number | null;
+  status: "loaded" | "not_loaded" | "unavailable";
 }

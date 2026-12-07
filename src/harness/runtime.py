@@ -10,7 +10,7 @@ from harness.enums import RoleEnum
 from harness.events import RuntimeEvent
 from harness.providers.model import Model
 from harness.tools import ToolRegistry
-from harness.types import Message, Session, ToolCall
+from harness.types import Message, Session, TokenUsage, ToolCall
 
 EventSink = Callable[[RuntimeEvent], None]
 T = TypeVar("T")
@@ -41,6 +41,7 @@ class AgentRuntime:
         self.model = model
         self.registry = registry
         self._workers: list[threading.Thread] = []
+        self.last_run_usage: TokenUsage | None = None
 
     def is_idle(self) -> bool:
         return not any(worker.is_alive() for worker in self._workers)
@@ -59,6 +60,8 @@ class AgentRuntime:
     ) -> list[Message]:
         """Bound model calls and wall-clock waiting; preserve incomplete actions."""
         produced: list[Message] = []
+        model_responses: list[Message] = []
+        self.last_run_usage = None
         deadline = time.monotonic() + self.max_run_seconds
         closed = threading.Event()
         event_lock = threading.Lock()
@@ -124,6 +127,12 @@ class AgentRuntime:
                     return self.model.generate(history, on_token=on_token)
 
                 response = bounded_call(generate)
+                model_responses.append(response)
+                if response.usage is not None:
+                    session.add_usage(
+                        input_tokens=response.usage.input_tokens or 0,
+                        output_tokens=response.usage.output_tokens or 0,
+                    )
                 append(response)
                 pending = list(response.tool_calls)
 
@@ -208,4 +217,19 @@ class AgentRuntime:
         finally:
             with event_lock:
                 closed.set()
+            input_counts = [m.usage.input_tokens for m in model_responses
+                            if m.usage is not None and m.usage.input_tokens is not None]
+            output_counts = [m.usage.output_tokens for m in model_responses
+                             if m.usage is not None and m.usage.output_tokens is not None]
+            self.last_run_usage = TokenUsage(
+                input_tokens=sum(input_counts) if input_counts else None,
+                output_tokens=sum(output_counts) if output_counts else None,
+                partial=(len(model_responses) < steps_used or not model_responses
+                         or any(m.usage is None or not m.usage.complete for m in model_responses)),
+            )
+            # Store the turn summary separately from individual model-call usage,
+            # so the UI can render it after reload without double counting.
+            target = next((m for m in reversed(produced) if m.role == RoleEnum.ASSISTANT), None)
+            if target is not None:
+                target.run_usage = self.last_run_usage
         return produced

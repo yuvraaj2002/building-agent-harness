@@ -32,7 +32,14 @@ model installed.
   The API has no list-sessions endpoint, so discovery is limited to this browser.
 - Streaming answers/thinking, expandable tool arguments/results, and copyable code.
 - Per-message model-step and time budgets, with distinct stop notices.
+- Composer context meter with the last measured input/output footprint against
+  the active Ollama allocation. Hover/focus shows details and cumulative session
+  usage separately; unmeasured/unloaded capacities stay unknown.
+- Provider-reported input/output/total tokens below each completed turn, summed
+  across its model calls. Partial and unavailable usage are labelled explicitly.
 - Workspace and model changes start a new chat; budget changes keep the current one.
+- Delete a chat using its sidebar trash action and confirmation dialog. Active
+  runs block deletion; deleting the last chat opens a fresh one.
 - Search chats with Cmd/Ctrl+K; new chat with Cmd/Ctrl+Shift+O.
 - Enter sends; Shift+Enter adds a line; IME composition does not submit.
 

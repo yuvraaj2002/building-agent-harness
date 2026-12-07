@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 from harness.enums import RoleEnum
 from harness.types.tool_call import ToolCall
+from harness.types.token_usage import TokenUsage
 
 
 def _utc_now() -> datetime:
@@ -27,6 +28,8 @@ class Message(BaseModel):
         default_factory=list,
         description="Proposals not executed because the model step budget was exhausted.",
     )
+    usage: TokenUsage | None = None
+    run_usage: TokenUsage | None = None
     stop_reason: str | None = None
     steps_used: int | None = Field(default=None, ge=0, description="Model calls used when a run stops at a budget.")
     created_at: datetime = Field(

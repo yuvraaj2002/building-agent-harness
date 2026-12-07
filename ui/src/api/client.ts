@@ -1,5 +1,5 @@
 import { readSseStream } from "./sse";
-import type { ApiSession, SseEvent } from "./types";
+import type { ApiSession, ModelContext, SseEvent } from "./types";
 
 /** Vite proxies `/api` → FastAPI; override with VITE_API_BASE for direct hits. */
 const API_BASE =
@@ -38,6 +38,20 @@ export async function getSession(sessionId: string): Promise<ApiSession> {
   const response = await fetch(`${API_BASE}/sessions/${sessionId}`);
   if (!response.ok) throw new Error(await parseError(response));
   return (await response.json()) as ApiSession;
+}
+
+export async function deleteSession(sessionId: string): Promise<void> {
+  const response = await fetch(
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}`,
+    { method: "DELETE" },
+  );
+  // A chat already deleted in another client should disappear locally as well.
+  if (response.status === 404) return;
+  if (response.status === 409)
+    throw new Error(
+      "This chat still has a run in progress. Wait for it to finish before deleting.",
+    );
+  if (!response.ok) throw new Error(await parseError(response));
 }
 
 export async function postMessageStream(
@@ -85,4 +99,12 @@ export async function checkHealth(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export async function getModelContext(model: string): Promise<ModelContext> {
+  const response = await fetch(
+    `${API_BASE}/models/context?model=${encodeURIComponent(model)}`,
+  );
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<ModelContext>;
 }

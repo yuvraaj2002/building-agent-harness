@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS sessions (
 """
 
 
+class SessionInUseError(RuntimeError):
+    """A session with in-flight work cannot be deleted."""
+
+
 class SessionStore:
     """SQLite-backed session persistence for the local API bridge."""
 
@@ -43,6 +47,8 @@ class SessionStore:
     def begin_run(self, session_id: str) -> bool:
         """Mark session busy. Returns False if a run is already active."""
         with self._lock:
+            if self._conn.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone() is None:
+                raise LookupError(session_id)
             if session_id in self._busy:
                 return False
             self._busy.add(session_id)
@@ -77,6 +83,15 @@ class SessionStore:
         if row is None:
             return None
         return self._row_to_session(row)
+
+    def delete(self, session_id: str) -> bool:
+        """Delete atomically with the run guard; never delete in-flight work."""
+        with self._lock:
+            if session_id in self._busy:
+                raise SessionInUseError(session_id)
+            cursor = self._conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            self._conn.commit()
+            return cursor.rowcount > 0
 
     def save(self, session: Session) -> None:
         payload = session.model_dump(mode="json")

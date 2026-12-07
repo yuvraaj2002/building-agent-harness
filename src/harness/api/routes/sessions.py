@@ -7,13 +7,13 @@ from pathlib import Path
 from queue import Queue
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 
 from harness.api.deps import get_session_store
 from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas import CreateMessageRequest, CreateSessionRequest
-from harness.api.store import SessionStore
+from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
 from harness.events import RuntimeEvent
 from harness.providers import OllamaModel
@@ -63,6 +63,27 @@ def get_session(
     return session
 
 
+@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_session(
+    session_id: str,
+    store: SessionStore = Depends(get_session_store),
+) -> Response:
+    """Delete a session and its transcript; reject active or finishing runs."""
+    try:
+        deleted = store.delete(session_id)
+    except SessionInUseError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": "run_in_progress"},
+        ) from None
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"session not found: {session_id}",
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/{session_id}/messages")
 def post_message(
     session_id: str,
@@ -84,7 +105,15 @@ def post_message(
             detail=f"session not found: {session_id}",
         )
 
-    if not store.begin_run(session_id):
+    try:
+        started = store.begin_run(session_id)
+    except LookupError:
+        # Deletion may win after get(), but before acquiring the run guard.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"session not found: {session_id}",
+        ) from None
+    if not started:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"error": "run_in_progress"},
@@ -114,11 +143,20 @@ def post_message(
     def run_advance() -> None:
         try:
             runtime.advance(session, on_event=on_event)
-            store.save(session)
         except BaseException as exc:  # noqa: BLE001 - delivered on the SSE channel
             errors.append(exc)
         finally:
+            try:
+                store.save(session)
+            except Exception as exc:
+                errors.append(exc)
             events.put(_SENTINEL)
+
+    def done_payload(run_status: str) -> dict:
+        return {
+            "run_id": run_id, "status": run_status,
+            "usage": runtime.last_run_usage.model_dump(mode="json") if runtime.last_run_usage else None,
+        }
 
     def event_stream() -> Iterator[str]:
         worker = threading.Thread(target=run_advance, name=f"harness-run-{run_id}", daemon=True)
@@ -135,12 +173,12 @@ def post_message(
             worker.join(timeout=1)
             if errors:
                 yield _sse("error", {"message": str(errors[0])})
-                yield _sse("done", {"run_id": run_id, "status": "error"})
+                yield _sse("done", done_payload("error"))
             else:
-                yield _sse("done", {"run_id": run_id, "status": outcome["status"]})
+                yield _sse("done", done_payload(outcome["status"]))
         except Exception as exc:  # noqa: BLE001 - surface stream failures on the SSE channel
             yield _sse("error", {"message": str(exc)})
-            yield _sse("done", {"run_id": run_id, "status": "error"})
+            yield _sse("done", done_payload("error"))
         finally:
             def cleanup() -> None:
                 if worker.ident is not None:

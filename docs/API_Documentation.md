@@ -342,3 +342,72 @@ until that operation actually finishes. Do not blindly retry an uncertain action
 A stuck operation can keep its session locked indefinitely. Hard cancellation
 requires an interruptible provider/tool or isolated process executor; per-tool
 timeouts and process termination remain follow-up work.
+
+
+### `DELETE /sessions/{session_id}`
+
+Permanently deletes a session and its persisted conversation. Workspace files
+are unaffected. Returns **204 No Content** on success, **404** if missing, and
+**409** with `detail: {"error": "run_in_progress"}` while a run or an in-flight
+operation is still finishing. The store's deletion and run claim share a lock,
+so an overlapping message cannot resurrect a session deleted before its claim.
+
+The sidebar trash action opens a confirmation dialog, calls this endpoint, and
+removes the chat from browser history only after success. Deleting the active
+chat selects another; deleting the last chat opens a fresh empty session. Errors
+leave the original chat visible. Another client's prior deletion (404) is treated
+as locally complete. Running chats cannot be deleted from the UI.
+
+### Token usage
+
+Ollama's terminal `prompt_eval_count` and `eval_count` become each assistant
+message's `usage.input_tokens` and `usage.output_tokens`. No character-based or
+other token estimates are used. A missing count is null; a reported zero stays 0.
+
+The last assistant message of a turn also stores `run_usage`, aggregating all
+model invocations in that turn. The SSE `done` payload includes the same `usage`
+object so the client can display counts immediately, even before a session
+refresh. Input counts include history resent on each model call. Output counts
+follow the provider's accounting, including any thinking tokens it counts.
+
+Usage objects include `total_tokens`, `partial`, and `complete`. If some calls or
+counts are unreported (including interrupted/failed model calls), available sums
+are lower bounds and `complete` is false. The UI shows partial values with ≥,
+and shows `Tokens unavailable` when no counts were reported. Previously saved
+turns have no usage metadata and cannot be backfilled accurately.
+
+Session input/output/total fields accumulate reported counts across turns; they
+are sums of known usage, not proof that all historical usage was reported.
+Completed calls' counts and partial transcripts are saved even when a later
+model invocation fails. Late responses after a deadline are not applied.
+
+
+### `GET /models/context?model=...`
+
+Reads Ollama `/api/ps` and `/api/show` without loading or reconfiguring the model.
+Returns `model`, `active_context_length`, `model_context_length`, and `status`
+(`loaded`, `not_loaded`, or `unavailable`). An active allocation comes only from
+the matching loaded model in `/api/ps`. The model file's metadata is separate;
+it is never substituted for an unknown active allocation. Upstream failure
+returns 502 when neither endpoint supplies usable information.
+
+The composer context meter estimates the **last measured footprint** as the
+latest individual model call's input plus output tokens divided by its model's
+currently observed active context allocation. It does not use cumulative session
+usage or a turn's aggregated usage: those repeatedly count history. No progress
+percentage is invented if either count or the active capacity is unknown.
+
+Hover/focus shows latest input/output, active capacity, and separately labelled
+cumulative session input/output. Draft text and tool observations added after
+the measured call are excluded. Template changes, retained thinking, and provider
+truncation can change the next request, so this is an estimate rather than a
+precise count of the next serialized prompt or KV-cache occupancy. The display
+refreshes after a run, when switching sessions/models, and on window focus.
+It does not implement token budgeting, output reservation, or compaction.
+
+Local verification found LFM2.5-1.2B-Instruct running with **4,096** context tokens,
+while its installed GGUF metadata reported **128,000**. The official
+[LiquidAI model card](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct) documents
+**32,768**. The meter therefore uses the observed active allocation, not either
+conflicting advertised maximum. Ollama documents how to inspect and configure
+the allocation in its [context length guide](https://docs.ollama.com/context-length).

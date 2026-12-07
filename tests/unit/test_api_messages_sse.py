@@ -27,7 +27,7 @@ def ollama_http(monkeypatch):
             }]}
         else:
             message = {"role": "assistant", "content": "Workspace files inspected."}
-        return httpx.Response(200, content=(json.dumps({"message": message, "done": True}) + "\n").encode())
+        return httpx.Response(200, content=(json.dumps({"message": message, "done": True, "prompt_eval_count": 12, "eval_count": 4}) + "\n").encode())
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         monkeypatch.setattr("harness.api.runtime_factory.OllamaModel",
@@ -88,6 +88,10 @@ def test_post_message_streams_tool_loop(tmp_path: Path, monkeypatch, ollama_http
         assert "assistant" in names
         assert names[-1] == "done"
         assert events[-1][1]["status"] == "ok"
+        assert events[-1][1]["usage"]["input_tokens"] == 24
+        assert events[-1][1]["usage"]["output_tokens"] == 8
+        assert events[-1][1]["usage"]["total_tokens"] == 32
+        assert events[-1][1]["usage"]["complete"] is True
 
         tool_call = next(data for name, data in events if name == "tool_call")
         assert tool_call["name"] == "list_files"
@@ -97,6 +101,9 @@ def test_post_message_streams_tool_loop(tmp_path: Path, monkeypatch, ollama_http
 
         fetched = client.get(f"/sessions/{session_id}")
         assert fetched.status_code == 200
+        assert fetched.json()["input_tokens"] == 24
+        assert fetched.json()["output_tokens"] == 8
+        assert fetched.json()["messages"][-1]["run_usage"]["total_tokens"] == 32
         roles = [m["role"] for m in fetched.json()["messages"]]
         assert roles[0] == "user"
         assert "assistant" in roles
@@ -208,6 +215,8 @@ def test_run_timeout_stream_persistence_and_busy_until_operation_finishes(tmp_pa
             assert messages[-1]["stop_reason"] == "run_timeout"
             assert not any(m["content"] == "too late" for m in messages)
             assert client.post(f"/sessions/{sid}/messages", json={"content": "overlap"}).status_code == 409
+            # Timed-out operations still finishing also block deletion.
+            assert client.delete(f"/sessions/{sid}").status_code == 409
         finally:
             release.set()
             assert unlocked.wait(1)
@@ -222,3 +231,33 @@ def test_invalid_run_deadlines_rejected(tmp_path: Path, monkeypatch) -> None:
         for value in (0, -1, True, "2"):
             response = client.post(f"/sessions/{sid}/messages", json={"content": "go", "max_run_seconds": value})
             assert response.status_code == 422
+
+
+def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatch) -> None:
+    from harness.enums import RoleEnum
+    from harness.providers import OllamaModel
+    from harness.types import Message, TokenUsage, ToolCall
+
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "error-usage.db"))
+    calls = 0
+
+    def generate(self, messages, *, on_token=None):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("provider unavailable")
+        return Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="list_files", arguments={"path": "."})],
+                       usage=TokenUsage(input_tokens=10, output_tokens=2))
+
+    monkeypatch.setattr(OllamaModel, "generate", generate)
+    with TestClient(create_app()) as client:
+        sid = client.post("/sessions", json={"repo": str(FIXTURE)}).json()["id"]
+        response = client.post(f"/sessions/{sid}/messages", json={"content": "go"})
+        done = _parse_sse(response.text)[-1][1]
+        assert done["status"] == "error"
+        assert done["usage"]["total_tokens"] == 12
+        assert done["usage"]["complete"] is False
+        session = client.get(f"/sessions/{sid}").json()
+        assert session["input_tokens"] == 10
+        assert session["output_tokens"] == 2
+        assert session["messages"][1]["run_usage"]["partial"] is True

@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { ArrowUp, CornerDownLeft, Folder, Square, Timer } from "lucide-react";
 import { repoName } from "../config";
+import type { Session } from "../types";
+import { ContextMeter } from "./ContextMeter";
 import { ModelPicker } from "./ModelPicker";
 
 interface Props {
@@ -11,6 +13,7 @@ interface Props {
   busy: boolean;
   disabled: boolean;
   model: string;
+  session?: Session;
   repo: string;
   maxSteps: number;
   maxRunSeconds: number;
@@ -25,6 +28,7 @@ export function Composer({
   busy,
   disabled,
   model,
+  session,
   repo,
   maxSteps,
   maxRunSeconds,
@@ -120,7 +124,8 @@ export function Composer({
             : `${Math.round((maxRunSeconds / 60) * 10) / 10} min`}{" "}
           limit
         </span>
-        <span>
+        <ContextMeter session={session} model={model} busy={busy} />
+        <span className="composer-shortcuts">
           <CornerDownLeft size={11} />
           to send <span className="footnote-dot">·</span> shift + enter for a
           new line

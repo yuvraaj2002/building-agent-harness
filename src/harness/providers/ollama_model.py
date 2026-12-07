@@ -9,7 +9,7 @@ from harness.enums import RoleEnum
 from harness.prompts import SYSTEM_PROMPT
 from harness.providers.model import TokenSink
 from harness.tools import ToolRegistry
-from harness.types import Message, ToolCall, ToolSpec
+from harness.types import Message, TokenUsage, ToolCall, ToolSpec
 
 DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "qwen3:4b"
@@ -116,6 +116,18 @@ def _parse_tool_calls(raw_calls: object) -> list[ToolCall]:
     return tool_calls
 
 
+def usage_from_response(data: dict[str, Any]) -> TokenUsage | None:
+    def count(key: str) -> int | None:
+        value = data.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+    input_tokens = count("prompt_eval_count")
+    output_tokens = count("eval_count")
+    if input_tokens is None and output_tokens is None:
+        return None
+    return TokenUsage(input_tokens=input_tokens, output_tokens=output_tokens)
+
+
 def response_to_message(data: dict[str, Any]) -> Message:
     """Parse an Ollama /api/chat JSON body into a harness assistant Message."""
     raw = data.get("message") or {}
@@ -130,6 +142,7 @@ def response_to_message(data: dict[str, Any]) -> Message:
         role=RoleEnum.ASSISTANT,
         content=content,
         tool_calls=_parse_tool_calls(raw.get("tool_calls")),
+        usage=usage_from_response(data),
     )
 
 
@@ -191,6 +204,7 @@ class OllamaModel:
 
         content_parts: list[str] = []
         tool_calls: list[ToolCall] = []
+        usage: TokenUsage | None = None
 
         try:
             with self._client.stream(
@@ -232,6 +246,7 @@ class OllamaModel:
                         tool_calls = parsed_calls
 
                     if data.get("done"):
+                        usage = usage_from_response(data)
                         break
         except httpx.HTTPError as exc:
             raise RuntimeError(f"ollama request failed: {exc}") from exc
@@ -241,4 +256,5 @@ class OllamaModel:
             role=RoleEnum.ASSISTANT,
             content=content,
             tool_calls=tool_calls,
+            usage=usage,
         )

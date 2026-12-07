@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createSession, getSession, postMessageStream } from "../api/client";
+import {
+  createSession,
+  deleteSession,
+  getSession,
+  postMessageStream,
+} from "../api/client";
 import {
   mapApiSession,
   optimisticUserMessage,
   stripLeakedThinking,
 } from "../api/map";
 import { readPreferences, uid } from "../config";
-import type { Message, RunState, Session, ToolCall } from "../types";
+import type {
+  Message,
+  RunState,
+  Session,
+  TokenUsage,
+  ToolCall,
+} from "../types";
 import type { SseEvent } from "../api/types";
 
 interface SessionOptions {
@@ -91,7 +102,7 @@ export function useHarness() {
   }, []);
 
   useEffect(() => {
-    if (!sessions.length) return;
+    if (booting) return;
     try {
       localStorage.setItem(
         HISTORY_KEY,
@@ -100,17 +111,17 @@ export function useHarness() {
     } catch {
       /* Browsing without storage still supports live sessions. */
     }
-  }, [sessions]);
+  }, [sessions, booting]);
 
   useEffect(() => {
-    if (activeId) {
-      try {
-        localStorage.setItem(ACTIVE_KEY, activeId);
-      } catch {
-        /* optional */
-      }
+    if (booting) return;
+    try {
+      if (activeId) localStorage.setItem(ACTIVE_KEY, activeId);
+      else localStorage.removeItem(ACTIVE_KEY);
+    } catch {
+      /* optional */
     }
-  }, [activeId]);
+  }, [activeId, booting]);
 
   const updateMessages = useCallback(
     (sid: string, update: (messages: Message[]) => Message[]) => {
@@ -259,6 +270,18 @@ export function useHarness() {
           created_at: Date.now(),
         });
       }
+      if (event.event === "done" && data.usage) {
+        const usage = data.usage as unknown as TokenUsage;
+        updateMessages(sid, (messages) => {
+          const userIndex = messages.findLastIndex((m) => m.role === "user");
+          const target = messages.findLastIndex(
+            (m, index) => index > userIndex && m.role === "assistant",
+          );
+          return messages.map((message, index) =>
+            index === target ? { ...message, run_usage: usage } : message,
+          );
+        });
+      }
       if (event.event === "error") {
         append(sid, {
           id: uid(),
@@ -369,6 +392,45 @@ export function useHarness() {
     [activeId, sessions, append, applyEvent, updateMessages],
   );
 
+  const removeSession = useCallback(
+    async (sid: string): Promise<boolean> => {
+      if (controllers.current.has(sid)) {
+        setError("Wait for this chat's run to finish before deleting it.");
+        return false;
+      }
+      try {
+        await deleteSession(sid);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return false;
+      }
+      const remaining = sessions.filter((session) => session.id !== sid);
+      setSessions((previous) =>
+        previous.filter((session) => session.id !== sid),
+      );
+      thinking.current.delete(sid);
+      setRuns((previous) => {
+        const next = { ...previous };
+        delete next[sid];
+        return next;
+      });
+      setError(null);
+      if (activeId === sid) {
+        setActiveId((current) =>
+          current === sid ? (remaining[0]?.id ?? "") : current,
+        );
+        if (!remaining.length) {
+          const prefs = readPreferences();
+          // Deletion already succeeded; failure to open a replacement must not
+          // restore the deleted chat or report that its deletion failed.
+          await newSession({ repo: prefs.repo, model: prefs.model });
+        }
+      }
+      return true;
+    },
+    [activeId, sessions, newSession],
+  );
+
   const disconnect = useCallback(() => {
     controllers.current.get(activeId)?.abort();
   }, [activeId]);
@@ -382,6 +444,7 @@ export function useHarness() {
     dismissError: () => setError(null),
     selectSession: setActiveId,
     newSession,
+    removeSession,
     send,
     disconnect,
   };

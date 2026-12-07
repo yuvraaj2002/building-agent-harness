@@ -110,7 +110,8 @@ def test_ollama_generate_streams_think_and_content() -> None:
             {"message": {"role": "assistant", "thinking": "Plan…"}, "done": False},
             {"message": {"role": "assistant", "content": "Here "}, "done": False},
             {"message": {"role": "assistant", "content": "are the files."}, "done": False},
-            {"message": {"role": "assistant", "content": ""}, "done": True},
+            {"message": {"role": "assistant", "content": ""}, "done": True,
+             "prompt_eval_count": 12, "eval_count": 4},
         ]
         payload = "\n".join(json.dumps(chunk) for chunk in chunks) + "\n"
         return httpx.Response(200, content=payload.encode())
@@ -130,6 +131,10 @@ def test_ollama_generate_streams_think_and_content() -> None:
     )
 
     assert result.content == "Here are the files."
+    assert result.usage.input_tokens == 12
+    assert result.usage.output_tokens == 4
+    assert result.usage.total_tokens == 16
+    assert result.usage.complete
     assert result.tool_calls == []
     assert tokens == [
         ("thinking", "Plan…"),
@@ -195,3 +200,20 @@ def test_liquid_template_keeps_tool_calls_in_rendered_content() -> None:
     standard = messages_to_ollama(messages, model="qwen3:4b")
     assert standard[2]["content"] == "Inspecting the implementation."
     assert liquid[2]["tool_calls"] == standard[2]["tool_calls"]
+
+
+@pytest.mark.parametrize("data, expected", [
+    ({}, None),
+    ({"prompt_eval_count": 0, "eval_count": 0}, (0, 0, 0, True)),
+    ({"prompt_eval_count": 7}, (7, None, None, False)),
+    ({"eval_count": 3}, (None, 3, None, False)),
+    ({"prompt_eval_count": -1, "eval_count": True}, None),
+    ({"prompt_eval_count": "10", "eval_count": None}, None),
+])
+def test_usage_preserves_unknown_and_zero_counts(data, expected) -> None:
+    from harness.providers.ollama_model import usage_from_response
+    usage = usage_from_response(data)
+    if expected is None:
+        assert usage is None
+    else:
+        assert (usage.input_tokens, usage.output_tokens, usage.total_tokens, usage.complete) == expected

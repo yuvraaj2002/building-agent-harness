@@ -68,3 +68,74 @@ def test_get_session_not_found(tmp_path: Path, monkeypatch) -> None:
     with TestClient(app) as client:
         response = client.get("/sessions/does-not-exist")
         assert response.status_code == 404
+
+
+def test_delete_session_removes_persisted_history_only(tmp_path: Path, monkeypatch) -> None:
+    from harness.enums import RoleEnum
+    from harness.types import Message
+
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "delete.db"))
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    source = workspace / "main.py"
+    source.write_text("print('keep me')\n")
+    app = create_app()
+    with TestClient(app) as client:
+        sid = client.post("/sessions", json={"repo": str(workspace)}).json()["id"]
+        survivor = client.post("/sessions", json={}).json()["id"]
+        session = app.state.sessions.get(sid)
+        session.append_message(Message(role=RoleEnum.USER, content="Private conversation"))
+        app.state.sessions.save(session)
+        response = client.delete(f"/sessions/{sid}")
+        assert response.status_code == 204
+        assert response.content == b""
+        assert client.get(f"/sessions/{sid}").status_code == 404
+        assert client.get(f"/sessions/{survivor}").status_code == 200
+        assert source.read_text() == "print('keep me')\n"
+    # A process restart must not restore the deleted transcript.
+    with TestClient(create_app()) as client:
+        assert client.get(f"/sessions/{sid}").status_code == 404
+        assert client.get(f"/sessions/{survivor}").status_code == 200
+
+
+def test_delete_missing_session_returns_404(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "missing.db"))
+    with TestClient(create_app()) as client:
+        assert client.delete("/sessions/missing").status_code == 404
+        sid = client.post("/sessions", json={}).json()["id"]
+        assert client.delete(f"/sessions/{sid}").status_code == 204
+        assert client.delete(f"/sessions/{sid}").status_code == 404
+
+
+def test_delete_busy_session_is_rejected_until_run_ends(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "busy-delete.db"))
+    app = create_app()
+    with TestClient(app) as client:
+        sid = client.post("/sessions", json={}).json()["id"]
+        assert app.state.sessions.begin_run(sid)
+        response = client.delete(f"/sessions/{sid}")
+        assert response.status_code == 409
+        assert response.json()["detail"] == {"error": "run_in_progress"}
+        assert client.get(f"/sessions/{sid}").status_code == 200
+        app.state.sessions.end_run(sid)
+        assert client.delete(f"/sessions/{sid}").status_code == 204
+
+
+def test_delete_between_fetch_and_run_claim_cannot_resurrect_session(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "race.db"))
+    app = create_app()
+    with TestClient(app) as client:
+        sid = client.post("/sessions", json={}).json()["id"]
+        store = app.state.sessions
+        original_get = store.get
+
+        def delete_after_fetch(session_id):
+            session = original_get(session_id)
+            assert store.delete(session_id)
+            return session
+
+        monkeypatch.setattr(store, "get", delete_after_fetch)
+        response = client.post(f"/sessions/{sid}/messages", json={"content": "go"})
+        assert response.status_code == 404
+        assert original_get(sid) is None
+        assert sid not in store._busy

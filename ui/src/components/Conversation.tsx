@@ -9,9 +9,15 @@ import {
   SquareTerminal,
   Timer,
 } from "lucide-react";
-import type { Message, RunState, Session, ToolCall } from "../types";
+import type {
+  Message,
+  RunState,
+  Session,
+  ToolCall,
+} from "../types";
 import { groupTurns } from "../lib/transcript";
 import { Markdown } from "./Markdown";
+import { ContextMeter } from "./ContextMeter";
 
 export function Mark({ small = false }: { small?: boolean }) {
   return (
@@ -83,10 +89,12 @@ function AssistantTurn({
   messages,
   run,
   model,
+  contextSession,
 }: {
   messages: Message[];
   run?: RunState;
   model: string;
+  contextSession?: Session;
 }) {
   const results = messages.filter((m) => m.role === "tool");
   const timedOut = messages.some((m) => m.stop_reason === "run_timeout");
@@ -176,6 +184,9 @@ function AssistantTurn({
                     ? "Finished with tool errors"
                     : "Completed"}
             </span>
+            {contextSession && (
+              <ContextMeter session={contextSession} model={model} busy={false} />
+            )}
             {text && (
               <button
                 className="icon-button"
@@ -246,6 +257,7 @@ export function Conversation({
               messages={turn.messages}
               run={index === turns.length - 1 ? run : undefined}
               model={session.model}
+              contextSession={index === turns.length - 1 ? session : undefined}
             />
           ),
         )}

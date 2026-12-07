@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from harness.api.routes.health import router as health_router
+from harness.api.routes.models import router as models_router
 from harness.api.routes.sessions import router as sessions_router
 from harness.api.store import SessionStore
 
@@ -45,6 +46,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     application.include_router(health_router)
+    application.include_router(models_router)
     application.include_router(sessions_router)
     return application
 
