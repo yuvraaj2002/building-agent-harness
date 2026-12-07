@@ -3,12 +3,19 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from harness.api.routes.health import router as health_router
 from harness.api.routes.sessions import router as sessions_router
 from harness.api.store import SessionStore
 
 DEFAULT_DB_PATH = Path(".harness/sessions.db")
+
+# Vite dev server (direct) + same-origin via /api proxy.
+CORS_ORIGINS = [
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+]
 
 
 @asynccontextmanager
@@ -29,6 +36,13 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description="HTTP/SSE bridge for the local coding-agent harness UI.",
         lifespan=lifespan,
+    )
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
     application.include_router(health_router)
     application.include_router(sessions_router)

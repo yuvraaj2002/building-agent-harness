@@ -70,21 +70,8 @@
   color: var(--text-muted);
 }
 
-.chip:last-child {
-  font-family: var(--font-ui);
-  font-weight: 600;
-  font-size: var(--text-2xs);
-  letter-spacing: 0.3px;
-}
-
 .chipTeal {
   color: var(--teal);
-}
-
-.chipCopper {
-  color: var(--copper);
-  font-size: 12px;
-  line-height: 1;
 }
 
 .actions {

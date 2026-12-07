@@ -65,12 +65,6 @@ export function Composer({
               <FolderIcon size={15} className={styles.chipTeal} />
               {workspace.name}
             </span>
-            <span className={styles.chip}>
-              <span className={styles.chipCopper} aria-hidden="true">
-                ◇
-              </span>
-              Thinking: On
-            </span>
           </div>
 
           <div className={styles.actions}>

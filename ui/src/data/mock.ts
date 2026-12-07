@@ -1,10 +1,15 @@
-export const MODEL_NAME = 'cinder-reasoner-32b'
-export const APP_VERSION = 'v0.9.4'
+/** Default model label sent on POST /sessions (Ollama unless set to fake-model). */
+export const DEFAULT_MODEL =
+  (import.meta.env.VITE_HARNESS_MODEL as string | undefined)?.trim() || 'qwen3:4b'
+
+export const MODEL_NAME = DEFAULT_MODEL
+export const APP_VERSION = 'v0.1.0'
 export const REGISTERED_TOOLS = ['list_files', 'read_file', 'search_files', 'git_diff']
 
 export interface Workspace {
   id: string
   name: string
+  /** Path passed as `repo` to POST /sessions (resolved by the API process cwd). */
   path: string
   branch: string
   meta: string
@@ -12,25 +17,11 @@ export interface Workspace {
 
 export const WORKSPACES: Workspace[] = [
   {
-    id: 'local-sync',
-    name: 'local-sync',
-    path: '~/repos/local-sync',
-    branch: 'perf/wal-checkpoint',
-    meta: '418 files · Rust 1.82',
-  },
-  {
-    id: 'api-gateway',
-    name: 'api-gateway',
-    path: '~/repos/api-gateway',
-    branch: 'fix/pool-leak',
-    meta: '294 files · Go 1.23',
-  },
-  {
-    id: 'billing-core',
-    name: 'billing-core',
-    path: '~/repos/billing-core',
+    id: 'calculator',
+    name: 'calculator',
+    path: 'fixtures/calculator',
     branch: 'main',
-    meta: '612 files · TypeScript',
+    meta: 'fixture · Python',
   },
 ]
 
@@ -42,76 +33,37 @@ export function uid(prefix = 'm'): string {
 
 export const SUGGESTIONS: { label: string; prompt: string }[] = [
   { label: 'List workspace', prompt: 'What files are in the workspace?' },
-  { label: 'Inspect loop', prompt: 'The model proposes. The runtime validates.' },
-  { label: 'Policy check', prompt: 'Try an unregistered tool: write notes.md' },
+  { label: 'Read README', prompt: 'Read README.md and summarize the known issue.' },
+  { label: 'Search divide', prompt: 'Search the repo for divide and explain the bug.' },
 ]
 
 /** Seed files for the Coding tab before any tool results arrive. */
 export const WORKSPACE_FILES: Record<string, { path: string; language: string; content: string }[]> = {
-  'local-sync': [
+  calculator: [
     {
-      path: 'src/storage/wal.rs',
-      language: 'rust',
-      content: `pub fn commit_batch(&mut self, ops: &[WriteOp]) -> Result<()> {
-    let tx = self.conn.transaction()?;
-    for op in ops { apply_op(&tx, op)?; }
-    tx.commit()?;
-    self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
-    Ok(())
-}`,
-    },
-    {
-      path: 'src/storage/pool.rs',
-      language: 'rust',
-      content: `pub fn configure(conn: &Connection) -> Result<()> {
-    conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.pragma_update(None, "wal_autocheckpoint", 1000)?;
-    Ok(())
-}`,
+      path: 'calculator.py',
+      language: 'python',
+      content: `def add(a: float, b: float) -> float:
+    return a + b
+
+def divide(a: float, b: float) -> float:
+    # Intentionally unsafe: division by zero is not handled.
+    return a / b
+`,
     },
     {
       path: 'README.md',
       language: 'markdown',
-      content: `# local-sync\n\nSQLite-backed local replication engine.`,
-    },
-  ],
-  'api-gateway': [
-    {
-      path: 'internal/pool/pool.go',
-      language: 'go',
-      content: `func (p *Pool) Acquire(ctx context.Context) (*Conn, error) {
-    select {
-    case c := <-p.idle:
-        return c, nil
-    case <-ctx.Done():
-        return nil, ctx.Err()
-    }
-}`,
+      content: `# Calculator fixture\n\nTiny disposable repo for agent harness experiments.\n\n**Known issue:** \`divide(a, b)\` does not handle \`b == 0\` safely.\n`,
     },
     {
-      path: 'cmd/gateway/main.go',
-      language: 'go',
-      content: `func main() {
-    cfg := config.Load()
-    srv := gateway.New(cfg)
-    log.Fatal(srv.ListenAndServe())
-}`,
-    },
-  ],
-  'billing-core': [
-    {
-      path: 'src/invoice.ts',
-      language: 'typescript',
-      content: `export function computeTotal(lines: LineItem[]): number {
-  return lines.reduce((sum, line) => sum + line.amount, 0)
-}`,
-    },
-    {
-      path: 'src/ledger.ts',
-      language: 'typescript',
-      content: `export async function postEntry(entry: LedgerEntry): Promise<void> {
-  await db.entries.insert(entry)
-}`,
+      path: 'test_calculator.py',
+      language: 'python',
+      content: `from calculator import add, divide
+
+def test_add():
+    assert add(2, 3) == 5
+`,
     },
   ],
 }

@@ -98,23 +98,22 @@ def test_response_to_message_parses_tool_calls_with_synthetic_ids() -> None:
     assert message.tool_calls[0].arguments == {"path": "calculator.py"}
 
 
-def test_ollama_generate_posts_chat_payload() -> None:
+def test_ollama_generate_streams_think_and_content() -> None:
     registry = build_default_registry(workspace=FIXTURE)
     captured: dict[str, object] = {}
+    tokens: list[tuple[str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured["url"] = str(request.url)
         captured["body"] = json.loads(request.content.decode())
-        return httpx.Response(
-            200,
-            json={
-                "message": {
-                    "role": "assistant",
-                    "content": "Here are the files.",
-                    "tool_calls": [],
-                }
-            },
-        )
+        chunks = [
+            {"message": {"role": "assistant", "thinking": "Plan…"}, "done": False},
+            {"message": {"role": "assistant", "content": "Here "}, "done": False},
+            {"message": {"role": "assistant", "content": "are the files."}, "done": False},
+            {"message": {"role": "assistant", "content": ""}, "done": True},
+        ]
+        payload = "\n".join(json.dumps(chunk) for chunk in chunks) + "\n"
+        return httpx.Response(200, content=payload.encode())
 
     transport = httpx.MockTransport(handler)
     client = httpx.Client(transport=transport)
@@ -126,20 +125,33 @@ def test_ollama_generate_posts_chat_payload() -> None:
     )
 
     result = model.generate(
-        [Message(role=RoleEnum.USER, content="List the workspace")]
+        [Message(role=RoleEnum.USER, content="List the workspace")],
+        on_token=lambda kind, delta: tokens.append((kind, delta)),
     )
 
     assert result.content == "Here are the files."
     assert result.tool_calls == []
+    assert tokens == [
+        ("thinking", "Plan…"),
+        ("content", "Here "),
+        ("content", "are the files."),
+    ]
     assert captured["url"] == "http://ollama.test/api/chat"
     body = captured["body"]
     assert isinstance(body, dict)
     assert body["model"] == "qwen3:4b"
-    assert body["stream"] is False
-    assert body["think"] is False
+    assert body["stream"] is True
+    assert body["think"] is True
     assert body["messages"][0]["role"] == "system"
     tool_names = [tool["function"]["name"] for tool in body["tools"]]
     assert tool_names == ["git_diff", "list_files", "read_file", "search_files"]
+
+
+def test_strip_leaked_thinking() -> None:
+    from harness.providers.ollama_model import strip_leaked_thinking
+
+    raw = "hidden plan</think>\n\nVisible answer"
+    assert strip_leaked_thinking(raw) == "Visible answer"
 
 
 def test_ollama_generate_wraps_http_errors() -> None:

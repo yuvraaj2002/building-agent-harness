@@ -47,7 +47,9 @@ def test_advance_runs_tool_call_then_final_assistant_reply() -> None:
 
     assert session.messages[0].role == RoleEnum.USER
     assert session.messages[1:] == produced
-    assert events == ["tool_call", "tool_result", "assistant"]
+    # FakeModel streams a content delta, then runtime emits the final assistant marker.
+    assert events == ["tool_call", "tool_result", "assistant", "assistant"]
+
 
 
 def test_advance_stops_when_model_returns_no_tool_calls() -> None:

@@ -11,13 +11,17 @@ type Step =
   | { kind: 'text'; key: string; node: Node; message: Message }
   | { kind: 'call'; key: string; node: Node; call: ToolCall }
   | { kind: 'result'; key: string; node: Node; callId: string; tool?: Message; state: 'done' | 'pending' | 'interrupted' }
-  | { kind: 'thinking'; key: string; node: Node }
+  | { kind: 'thinking'; key: string; node: Node; text: string; live: boolean }
 
 function buildSteps(messages: Message[], live?: RunState): Step[] {
   const results = new Map<string, Message>()
   for (const m of messages) if (m.role === 'tool' && m.tool_result) results.set(m.tool_result.tool_call_id, m)
 
   const steps: Step[] = []
+  if (live?.thinking) {
+    steps.push({ kind: 'thinking', key: 'thinking-live', node: 'pending', text: live.thinking, live: true })
+  }
+
   for (const m of messages) {
     if (m.role !== 'assistant') continue
     if (m.content || m.streaming) steps.push({ kind: 'text', key: `${m.id}:text`, node: 'text', message: m })
@@ -29,7 +33,6 @@ function buildSteps(messages: Message[], live?: RunState): Step[] {
       steps.push({ kind: 'result', key: `${m.id}:${call.id}:result`, node, callId: call.id, tool, state })
     }
   }
-  if (live?.phase === 'thinking') steps.push({ kind: 'thinking', key: 'thinking', node: 'pending' })
   return steps
 }
 
@@ -54,7 +57,13 @@ export function AgentRun({
   const elapsed = startedAt != null && last ? last.created_at - startedAt : undefined
 
   const phaseLabel =
-    live?.phase === 'tool' ? 'Executing tools' : live?.phase === 'streaming' ? 'Streaming response' : 'Thinking'
+    live?.phase === 'tool'
+      ? 'Executing tools'
+      : live?.phase === 'streaming'
+        ? 'Streaming response'
+        : live?.phase === 'thinking'
+          ? 'Thinking'
+          : 'Running'
 
   return (
     <article className={styles.run} aria-busy={live ? true : undefined}>
@@ -71,6 +80,17 @@ export function AgentRun({
             data-kind={step.kind}
             style={{ '--i': i < initialCount ? i : 0 } as CSSProperties}
           >
+            {step.kind === 'thinking' && (
+              <section className={styles.thinking} aria-label="Model thinking" data-live={step.live || undefined}>
+                <div className={styles.thinkingHead}>
+                  <span className={styles.thinkingIcon} aria-hidden="true">
+                    ◇
+                  </span>
+                  <span className={styles.thinkingLabel}>{step.live ? 'Thinking' : 'Thought'}</span>
+                </div>
+                <pre className={styles.thinkingBody}>{step.text}</pre>
+              </section>
+            )}
             {step.kind === 'text' && (
               <div className={styles.response}>
                 <Markdown source={step.message.content} streaming={step.message.streaming} />
@@ -84,20 +104,6 @@ export function AgentRun({
                 durationMs={step.tool?.duration_ms}
                 state={step.state}
               />
-            )}
-            {step.kind === 'thinking' && (
-              <section className={styles.thinking} aria-label="Model thinking">
-                <div className={styles.thinkingHead}>
-                  <span className={styles.thinkingIcon} aria-hidden="true">
-                    ◇
-                  </span>
-                  <span className={styles.thinkingLabel}>Model thinking</span>
-                  <span className={styles.thinkingMeta}>step {live?.step ?? 1}</span>
-                </div>
-                <p className={styles.thinkingBody}>
-                  Planning the next tool call and validating against the registered harness tools…
-                </p>
-              </section>
             )}
           </div>
         ))}

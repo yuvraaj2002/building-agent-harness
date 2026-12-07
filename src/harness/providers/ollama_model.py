@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
 
 from harness.enums import RoleEnum
 from harness.prompts import SYSTEM_PROMPT
+from harness.providers.model import TokenSink
 from harness.tools import ToolRegistry
 from harness.types import Message, ToolCall, ToolSpec
 
@@ -69,18 +71,11 @@ def messages_to_ollama(messages: list[Message]) -> list[dict[str, object]]:
     return payload
 
 
-def response_to_message(data: dict[str, Any]) -> Message:
-    """Parse an Ollama /api/chat JSON body into a harness assistant Message."""
-    raw = data.get("message") or {}
-    if not isinstance(raw, dict):
-        raise ValueError("ollama response missing message object")
-
-    content = raw.get("content") or ""
-    if not isinstance(content, str):
-        content = str(content)
-
+def _parse_tool_calls(raw_calls: object) -> list[ToolCall]:
     tool_calls: list[ToolCall] = []
-    for index, item in enumerate(raw.get("tool_calls") or []):
+    if not isinstance(raw_calls, list):
+        return tool_calls
+    for index, item in enumerate(raw_calls):
         if not isinstance(item, dict):
             continue
         function = item.get("function") or {}
@@ -98,12 +93,39 @@ def response_to_message(data: dict[str, Any]) -> Message:
         tool_calls.append(
             ToolCall(id=call_id, name=name, arguments=dict(arguments))
         )
+    return tool_calls
+
+
+def response_to_message(data: dict[str, Any]) -> Message:
+    """Parse an Ollama /api/chat JSON body into a harness assistant Message."""
+    raw = data.get("message") or {}
+    if not isinstance(raw, dict):
+        raise ValueError("ollama response missing message object")
+
+    content = raw.get("content") or ""
+    if not isinstance(content, str):
+        content = str(content)
 
     return Message(
         role=RoleEnum.ASSISTANT,
         content=content,
-        tool_calls=tool_calls,
+        tool_calls=_parse_tool_calls(raw.get("tool_calls")),
     )
+
+
+def strip_leaked_thinking(content: str) -> str:
+    """Remove qwen-style thinking that leaked into content (</think> / <think>)."""
+    lower = content.lower()
+    marker = "</think>"
+    idx = lower.rfind(marker)
+    if idx >= 0:
+        return content[idx + len(marker) :].strip()
+    # Fallback: strip a full <think>...</think> block if present.
+    start = lower.find("<think>")
+    end = lower.find("</think>")
+    if start >= 0 and end > start:
+        return (content[:start] + content[end + len("</think>") :]).strip()
+    return content.strip()
 
 
 class OllamaModel:
@@ -115,12 +137,14 @@ class OllamaModel:
         *,
         model: str = DEFAULT_MODEL,
         host: str = DEFAULT_HOST,
-        timeout: float = 120.0,
+        timeout: float = 300.0,
         client: httpx.Client | None = None,
+        think: bool = True,
     ) -> None:
         self.registry = registry
         self.model = model
         self.host = host.rstrip("/")
+        self.think = think
         self._owns_client = client is None
         self._client = client or httpx.Client(timeout=timeout)
 
@@ -128,7 +152,12 @@ class OllamaModel:
         if self._owns_client:
             self._client.close()
 
-    def generate(self, messages: list[Message]) -> Message:
+    def generate(
+        self,
+        messages: list[Message],
+        *,
+        on_token: TokenSink | None = None,
+    ) -> Message:
         if not messages:
             raise ValueError("OllamaModel.generate requires at least one message")
 
@@ -136,21 +165,60 @@ class OllamaModel:
             "model": self.model,
             "messages": messages_to_ollama(messages),
             "tools": tool_specs_to_ollama(self.registry.specs()),
-            "stream": False,
-            "think": False,
+            "stream": True,
+            "think": self.think,
         }
+
+        content_parts: list[str] = []
+        tool_calls: list[ToolCall] = []
+
         try:
-            response = self._client.post(f"{self.host}/api/chat", json=body)
-            response.raise_for_status()
+            with self._client.stream(
+                "POST",
+                f"{self.host}/api/chat",
+                json=body,
+            ) as response:
+                response.raise_for_status()
+                for line in response.iter_lines():
+                    if not line:
+                        continue
+                    try:
+                        data = json.loads(line)
+                    except json.JSONDecodeError as exc:
+                        raise RuntimeError(
+                            "ollama returned non-JSON stream chunk"
+                        ) from exc
+                    if not isinstance(data, dict):
+                        continue
+
+                    raw = data.get("message") or {}
+                    if not isinstance(raw, dict):
+                        raw = {}
+
+                    thinking = raw.get("thinking") or ""
+                    if isinstance(thinking, str) and thinking:
+                        if on_token is not None:
+                            on_token("thinking", thinking)
+
+                    content = raw.get("content") or ""
+                    if isinstance(content, str) and content:
+                        content_parts.append(content)
+                        if on_token is not None:
+                            on_token("content", content)
+
+                    parsed_calls = _parse_tool_calls(raw.get("tool_calls"))
+                    if parsed_calls:
+                        # Later chunks may refine tool_calls; keep the latest non-empty set.
+                        tool_calls = parsed_calls
+
+                    if data.get("done"):
+                        break
         except httpx.HTTPError as exc:
             raise RuntimeError(f"ollama request failed: {exc}") from exc
 
-        try:
-            data = response.json()
-        except ValueError as exc:
-            raise RuntimeError("ollama returned non-JSON response") from exc
-
-        if not isinstance(data, dict):
-            raise RuntimeError("ollama returned unexpected JSON payload")
-
-        return response_to_message(data)
+        content = strip_leaked_thinking("".join(content_parts))
+        return Message(
+            role=RoleEnum.ASSISTANT,
+            content=content,
+            tool_calls=tool_calls,
+        )

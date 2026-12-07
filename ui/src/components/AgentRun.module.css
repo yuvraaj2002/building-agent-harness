@@ -51,6 +51,10 @@
   overflow: hidden;
 }
 
+.thinking[data-live] {
+  border-color: color-mix(in srgb, var(--copper) 35%, var(--border));
+}
+
 .thinkingHead {
   display: flex;
   align-items: center;
@@ -71,20 +75,18 @@
   color: var(--text);
 }
 
-.thinkingMeta {
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
-
 .thinkingBody {
+  margin: 0;
   padding: var(--gutter-xs) var(--gutter-lg) var(--gutter-md);
   border-top: 1px solid var(--border);
-  font-size: var(--text-xs);
-  line-height: 20px;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 18px;
   color: var(--text-muted);
+  white-space: pre-wrap;
   text-wrap: pretty;
+  max-height: 220px;
+  overflow: auto;
 }
 
 .footer {

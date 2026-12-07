@@ -1,194 +1,359 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { MODEL_NAME, uid } from '../data/mock'
-import { scriptFor, type ScriptStep } from '../lib/fakeModel'
-import type { Message, RunState, Session } from '../types'
-
-function emptySession(): Session {
-  return {
-    id: uid('s'),
-    title: 'New session',
-    model: MODEL_NAME,
-    messages: [],
-    updated_at: Date.now(),
-  }
-}
+import { createSession, getSession, postMessageStream } from '../api/client'
+import { mapApiSession, optimisticUserMessage, stripLeakedThinking } from '../api/map'
+import { DEFAULT_MODEL, uid } from '../data/mock'
+import type { Message, RunState, Session, ToolCall, ToolResult } from '../types'
+import type { SseEvent } from '../api/types'
 
 function deriveTitle(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim()
   return line.length > 44 ? `${line.slice(0, 43).trimEnd()}…` : line
 }
 
-function countToolCalls(session: Session | undefined): number {
-  return session?.messages.reduce((n, m) => n + (m.tool_calls?.length ?? 0), 0) ?? 0
-}
-
-export function useHarness() {
-  const [boot] = useState(() => {
-    const session = emptySession()
-    return { sessions: [session], activeId: session.id }
-  })
-  const [sessions, setSessions] = useState<Session[]>(boot.sessions)
-  const [activeId, setActiveId] = useState(boot.activeId)
+export function useHarness(repo: string) {
+  const [sessions, setSessions] = useState<Session[]>([])
+  const [activeId, setActiveId] = useState('')
   const [runs, setRuns] = useState<Record<string, RunState | undefined>>({})
+  const [bootError, setBootError] = useState<string | null>(null)
+  const [booting, setBooting] = useState(true)
+  const [sendError, setSendError] = useState<string | null>(null)
 
-  const timers = useRef(new Map<string, Set<number>>())
-
-  const later = useCallback((sid: string, ms: number, fn: () => void) => {
-    const bucket = timers.current.get(sid) ?? new Set<number>()
-    timers.current.set(sid, bucket)
-    const id = window.setTimeout(() => {
-      bucket.delete(id)
-      fn()
-    }, ms)
-    bucket.add(id)
-  }, [])
-
-  const clearTimers = useCallback((sid: string) => {
-    timers.current.get(sid)?.forEach((id) => window.clearTimeout(id))
-    timers.current.delete(sid)
-  }, [])
-
-  useEffect(() => {
-    const all = timers.current
-    return () => {
-      all.forEach((bucket) => bucket.forEach((id) => window.clearTimeout(id)))
-      all.clear()
-    }
-  }, [])
+  const repoRef = useRef(repo)
+  repoRef.current = repo
+  const abortRef = useRef<AbortController | null>(null)
+  const sessionsRef = useRef(sessions)
+  sessionsRef.current = sessions
+  const activeIdRef = useRef(activeId)
+  activeIdRef.current = activeId
+  const runsRef = useRef(runs)
+  runsRef.current = runs
 
   const setRun = useCallback((sid: string, run: RunState | undefined) => {
     setRuns((prev) => ({ ...prev, [sid]: run }))
   }, [])
 
-  const append = useCallback((sid: string, message: Message, patch?: Partial<Session>) => {
+  const replaceSession = useCallback((next: Session) => {
+    setSessions((prev) => {
+      const idx = prev.findIndex((s) => s.id === next.id)
+      if (idx < 0) return [next, ...prev]
+      const copy = [...prev]
+      copy[idx] = next
+      return copy
+    })
+  }, [])
+
+  const appendMessages = useCallback((sid: string, messages: Message[], patch?: Partial<Session>) => {
     setSessions((prev) =>
       prev.map((s) =>
-        s.id === sid ? { ...s, ...patch, messages: [...s.messages, message], updated_at: message.created_at } : s,
+        s.id === sid
+          ? {
+              ...s,
+              ...patch,
+              messages: [...s.messages, ...messages],
+              updated_at: messages[messages.length - 1]?.created_at ?? Date.now(),
+            }
+          : s,
       ),
     )
   }, [])
 
-  const patchMessage = useCallback((sid: string, mid: string, patch: Partial<Message>) => {
-    setSessions((prev) =>
-      prev.map((s) =>
-        s.id === sid ? { ...s, messages: s.messages.map((m) => (m.id === mid ? { ...m, ...patch } : m)) } : s,
-      ),
-    )
+  const createRemoteSession = useCallback(async (): Promise<Session> => {
+    const api = await createSession({
+      repo: repoRef.current,
+      model: DEFAULT_MODEL,
+    })
+    return mapApiSession(api)
   }, [])
 
-  const stream = useCallback(
-    (sid: string, mid: string, full: string, done: () => void) => {
-      const tokens = full.match(/\S+\s*/g) ?? [full]
-      let shown = 0
-      const tick = () => {
-        shown = Math.min(tokens.length, shown + (shown % 3 === 0 ? 2 : 1))
-        const finished = shown >= tokens.length
-        patchMessage(sid, mid, { content: tokens.slice(0, shown).join(''), streaming: !finished })
-        if (finished) done()
-        else later(sid, 42, tick)
+  // Strict Mode runs effect → cleanup → effect on the same instance. Do not gate with a
+  // sticky bootOnce ref or the second pass skips boot and leaves booting=true forever.
+  useEffect(() => {
+    let alive = true
+    setBooting(true)
+    ;(async () => {
+      try {
+        const session = await createRemoteSession()
+        if (!alive) return
+        setSessions([session])
+        setActiveId(session.id)
+        setBootError(null)
+      } catch (err) {
+        if (alive) {
+          setBootError(err instanceof Error ? err.message : String(err))
+        }
+      } finally {
+        if (alive) setBooting(false)
       }
-      later(sid, 42, tick)
-    },
-    [later, patchMessage],
-  )
+    })()
+    return () => {
+      alive = false
+    }
+  }, [createRemoteSession])
 
-  const runSteps = useCallback(
-    (sid: string, steps: ScriptStep[], index: number, modelStep: number) => {
-      const step = steps[index]
-      if (!step) {
-        setRun(sid, undefined)
+  const applySseEvent = useCallback(
+    (sid: string, event: SseEvent) => {
+      const now = Date.now()
+      if (event.event === 'thinking') {
+        setRuns((prev) => {
+          const cur = prev[sid]
+          const delta = event.data.delta
+          const thinking =
+            delta != null
+              ? `${cur?.thinking ?? ''}${String(delta)}`
+              : String(event.data.text ?? cur?.thinking ?? '')
+          return {
+            ...prev,
+            [sid]: { phase: 'thinking', step: cur?.step ?? 1, thinking },
+          }
+        })
         return
       }
-
-      setRun(sid, { phase: step.kind === 'tool' ? 'tool' : 'thinking', step: modelStep })
-
-      later(sid, step.delay, () => {
-        if (step.kind === 'tool') {
-          append(sid, {
-            id: uid(),
+      if (event.event === 'tool_call') {
+        setRuns((prev) => {
+          const cur = prev[sid]
+          return {
+            ...prev,
+            [sid]: { phase: 'tool', step: cur?.step ?? 1, thinking: cur?.thinking },
+          }
+        })
+        const call: ToolCall = {
+          id: String(event.data.id ?? uid('c')),
+          name: String(event.data.name ?? 'tool'),
+          arguments: (event.data.arguments as Record<string, unknown>) ?? {},
+        }
+        setSessions((prev) =>
+          prev.map((s) => {
+            if (s.id !== sid) return s
+            const messages = [...s.messages]
+            const last = messages[messages.length - 1]
+            if (last?.role === 'assistant' && (last.tool_calls?.length ?? 0) > 0 && !last.content) {
+              messages[messages.length - 1] = {
+                ...last,
+                tool_calls: [...(last.tool_calls ?? []), call],
+              }
+            } else {
+              messages.push({
+                id: uid('a'),
+                role: 'assistant',
+                content: '',
+                tool_calls: [call],
+                created_at: now,
+              })
+            }
+            return { ...s, messages, updated_at: now }
+          }),
+        )
+        return
+      }
+      if (event.event === 'tool_result') {
+        const tool_result: ToolResult = {
+          tool_call_id: String(event.data.tool_call_id ?? ''),
+          result: event.data.result,
+          error: event.data.error != null ? String(event.data.error) : undefined,
+        }
+        const content =
+          tool_result.error != null
+            ? tool_result.error
+            : typeof tool_result.result === 'string'
+              ? tool_result.result
+              : JSON.stringify(tool_result.result)
+        appendMessages(sid, [
+          {
+            id: uid('t'),
             role: 'tool',
-            content: step.result.error ?? String(step.result.result ?? ''),
-            tool_result: step.result,
-            duration_ms: step.duration_ms,
-            created_at: Date.now(),
+            content,
+            tool_result,
+            created_at: now,
+          },
+        ])
+        return
+      }
+      if (event.event === 'assistant') {
+        const delta = event.data.delta
+        if (delta != null) {
+          const chunk = String(delta)
+          setRuns((prev) => {
+            const cur = prev[sid]
+            return {
+              ...prev,
+              [sid]: { phase: 'streaming', step: cur?.step ?? 1, thinking: cur?.thinking },
+            }
           })
-          runSteps(sid, steps, index + 1, modelStep)
+          setSessions((prev) =>
+            prev.map((s) => {
+              if (s.id !== sid) return s
+              const messages = [...s.messages]
+              const last = messages[messages.length - 1]
+              if (last?.role === 'assistant' && last.streaming && !last.tool_calls?.length) {
+                messages[messages.length - 1] = {
+                  ...last,
+                  content: last.content + chunk,
+                }
+              } else {
+                messages.push({
+                  id: uid('a'),
+                  role: 'assistant',
+                  content: chunk,
+                  streaming: true,
+                  created_at: now,
+                })
+              }
+              return { ...s, messages, updated_at: now }
+            }),
+          )
           return
         }
 
-        const message: Message = {
-          id: uid(),
-          role: 'assistant',
-          content: step.stream ? '' : step.content,
-          tool_calls: step.tool_calls,
-          streaming: step.stream,
-          created_at: Date.now(),
-        }
-        append(sid, message)
-
-        if (step.stream) {
-          setRun(sid, { phase: 'streaming', step: modelStep })
-          stream(sid, message.id, step.content, () => runSteps(sid, steps, index + 1, modelStep + 1))
-        } else {
-          runSteps(sid, steps, index + 1, modelStep + 1)
-        }
-      })
+        const content = stripLeakedThinking(String(event.data.content ?? ''))
+        setRuns((prev) => {
+          const cur = prev[sid]
+          return {
+            ...prev,
+            [sid]: { phase: 'streaming', step: cur?.step ?? 1, thinking: cur?.thinking },
+          }
+        })
+        setSessions((prev) =>
+          prev.map((s) => {
+            if (s.id !== sid) return s
+            const messages = [...s.messages]
+            const last = messages[messages.length - 1]
+            if (last?.role === 'assistant' && (last.streaming || (!last.tool_calls?.length && last.content))) {
+              messages[messages.length - 1] = {
+                ...last,
+                content,
+                streaming: false,
+              }
+            } else {
+              messages.push({
+                id: uid('a'),
+                role: 'assistant',
+                content,
+                created_at: now,
+              })
+            }
+            return { ...s, messages, updated_at: now }
+          }),
+        )
+      }
     },
-    [append, later, setRun, stream],
+    [appendMessages],
   )
 
   const send = useCallback(
-    (raw: string) => {
+    async (raw: string) => {
       const text = raw.trim()
-      const sid = activeId
-      const session = sessions.find((s) => s.id === sid)
-      if (!text || !session || runs[sid]) return
+      if (!text) return
 
-      append(
-        sid,
-        { id: uid(), role: 'user', content: text, created_at: Date.now() },
+      const sid = activeIdRef.current
+      const session = sessionsRef.current.find((s) => s.id === sid) ?? sessionsRef.current[0]
+      if (!session) {
+        setSendError('No session yet — wait for Connecting to finish, or click New session.')
+        return
+      }
+      if (runsRef.current[session.id]) return
+
+      setSendError(null)
+      const userMsg = optimisticUserMessage(text)
+      appendMessages(
+        session.id,
+        [userMsg],
         session.messages.length === 0 ? { title: deriveTitle(text) } : undefined,
       )
-      runSteps(sid, scriptFor(text, countToolCalls(session) + 1), 0, 1)
+      if (activeIdRef.current !== session.id) setActiveId(session.id)
+      setRun(session.id, { phase: 'thinking', step: 1 })
+
+      const ac = new AbortController()
+      abortRef.current = ac
+
+      try {
+        await postMessageStream(session.id, text, {
+          signal: ac.signal,
+          onEvent: (event) => {
+            if (event.event === 'error') {
+              appendMessages(session.id, [
+                {
+                  id: uid('sys'),
+                  role: 'system',
+                  content: `Error: ${String(event.data.message ?? 'run failed')}`,
+                  created_at: Date.now(),
+                },
+              ])
+              return
+            }
+            if (event.event === 'done' || event.event === 'run_started') return
+            applySseEvent(session.id, event)
+          },
+        })
+        try {
+          const api = await getSession(session.id)
+          const title =
+            session.messages.length === 0 ? deriveTitle(text) : session.title
+          replaceSession(mapApiSession(api, title === 'New session' ? deriveTitle(text) : title))
+        } catch {
+          /* keep streamed transcript */
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        if (ac.signal.aborted) {
+          appendMessages(session.id, [
+            {
+              id: uid('sys'),
+              role: 'system',
+              content: 'Run stopped (client aborted stream). Server cancel is not wired yet.',
+              created_at: Date.now(),
+            },
+          ])
+        } else {
+          setSendError(message)
+          appendMessages(session.id, [
+            {
+              id: uid('sys'),
+              role: 'system',
+              content: `Error: ${message}`,
+              created_at: Date.now(),
+            },
+          ])
+        }
+      } finally {
+        if (abortRef.current === ac) abortRef.current = null
+        setRun(session.id, undefined)
+      }
     },
-    [activeId, append, runSteps, runs, sessions],
+    [appendMessages, applySseEvent, replaceSession, setRun],
   )
 
   const stop = useCallback(() => {
-    const sid = activeId
-    const run = runs[sid]
-    if (!run) return
-    clearTimers(sid)
-    setSessions((prev) =>
-      prev.map((s) =>
-        s.id === sid ? { ...s, messages: s.messages.map((m) => (m.streaming ? { ...m, streaming: false } : m)) } : s,
-      ),
-    )
-    append(sid, {
-      id: uid(),
-      role: 'system',
-      content: `Run stopped at step ${run.step}`,
-      created_at: Date.now(),
-    })
-    setRun(sid, undefined)
-  }, [activeId, append, clearTimers, runs, setRun])
+    abortRef.current?.abort()
+  }, [])
 
-  const newSession = useCallback(() => {
-    const empty = sessions.find((s) => s.messages.length === 0)
+  const newSession = useCallback(async () => {
+    const empty = sessionsRef.current.find((s) => s.messages.length === 0)
     if (empty) {
       setActiveId(empty.id)
       return
     }
-    const session: Session = {
-      id: uid('s'),
-      title: 'New session',
-      model: MODEL_NAME,
-      messages: [],
-      updated_at: Date.now(),
+    try {
+      const session = await createRemoteSession()
+      setSessions((prev) => [session, ...prev])
+      setActiveId(session.id)
+      setBootError(null)
+      setSendError(null)
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : String(err))
     }
-    setSessions((prev) => [session, ...prev])
-    setActiveId(session.id)
-  }, [sessions])
+  }, [createRemoteSession])
+
+  const resetForWorkspace = useCallback(async () => {
+    try {
+      const session = await createRemoteSession()
+      setSessions((prev) => [session, ...prev])
+      setActiveId(session.id)
+      setBootError(null)
+      setSendError(null)
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : String(err))
+    }
+  }, [createRemoteSession])
 
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
 
@@ -197,8 +362,12 @@ export function useHarness() {
     activeSession,
     activeRun: activeSession ? runs[activeSession.id] : undefined,
     runs,
+    booting,
+    bootError,
+    sendError,
     selectSession: setActiveId,
     newSession,
+    resetForWorkspace,
     send,
     stop,
   }

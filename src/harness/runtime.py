@@ -33,14 +33,21 @@ class AgentRuntime:
             if on_event is not None:
                 on_event(RuntimeEvent(type=event_type, data=data))  # type: ignore[arg-type]
 
+        def on_token(kind: str, delta: str) -> None:
+            if kind == "thinking":
+                emit("thinking", {"delta": delta})
+            elif kind == "content":
+                emit("assistant", {"delta": delta})
+
         while True:
-            response = self.model.generate(session.messages)
+            response = self.model.generate(
+                session.messages,
+                on_token=on_token if on_event is not None else None,
+            )
             session.append_message(response)
             produced.append(response)
 
             if response.tool_calls:
-                if response.content.strip():
-                    emit("thinking", {"text": response.content})
                 for tool_call in response.tool_calls:
                     emit(
                         "tool_call",
@@ -76,6 +83,7 @@ class AgentRuntime:
                     )
                 continue
 
+            # Final answer: deltas may already have streamed; emit a complete marker.
             emit("assistant", {"content": response.content})
             break
 

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Iterator
 from pathlib import Path
+from queue import Queue
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -18,6 +20,8 @@ from harness.providers import OllamaModel
 from harness.types import Message, Session
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
+
+_SENTINEL = object()
 
 
 def _sse(event: str, data: dict) -> str:
@@ -95,20 +99,40 @@ def post_message(
         store.end_run(session_id)
         raise
 
-    collected: list[RuntimeEvent] = []
+    events: Queue[RuntimeEvent | object] = Queue()
+    errors: list[BaseException] = []
 
     def on_event(event: RuntimeEvent) -> None:
-        collected.append(event)
+        events.put(event)
 
-    def event_stream() -> Iterator[str]:
+    def run_advance() -> None:
         try:
-            yield _sse("run_started", {"run_id": run_id, "session_id": session_id})
             runtime.advance(session, on_event=on_event)
             store.save(session)
-            for event in collected:
-                yield _sse(event.type, event.data)
-            yield _sse("done", {"run_id": run_id, "status": "ok"})
-        except Exception as exc:  # noqa: BLE001 - surface run failures on the SSE channel
+        except BaseException as exc:  # noqa: BLE001 - delivered on the SSE channel
+            errors.append(exc)
+        finally:
+            events.put(_SENTINEL)
+
+    def event_stream() -> Iterator[str]:
+        worker = threading.Thread(target=run_advance, name=f"harness-run-{run_id}", daemon=True)
+        try:
+            yield _sse("run_started", {"run_id": run_id, "session_id": session_id})
+            worker.start()
+            while True:
+                item = events.get()
+                if item is _SENTINEL:
+                    break
+                assert isinstance(item, RuntimeEvent)
+                yield _sse(item.type, item.data)
+
+            worker.join(timeout=1)
+            if errors:
+                yield _sse("error", {"message": str(errors[0])})
+                yield _sse("done", {"run_id": run_id, "status": "error"})
+            else:
+                yield _sse("done", {"run_id": run_id, "status": "ok"})
+        except Exception as exc:  # noqa: BLE001 - surface stream failures on the SSE channel
             yield _sse("error", {"message": str(exc)})
             yield _sse("done", {"run_id": run_id, "status": "error"})
         finally:

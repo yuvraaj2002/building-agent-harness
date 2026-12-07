@@ -1,4 +1,5 @@
 from harness.enums import RoleEnum
+from harness.providers.model import TokenSink
 from harness.types import Message, ToolCall
 
 
@@ -11,7 +12,12 @@ class FakeModel:
     - Otherwise → short no-op assistant reply.
     """
 
-    def generate(self, messages: list[Message]) -> Message:
+    def generate(
+        self,
+        messages: list[Message],
+        *,
+        on_token: TokenSink | None = None,
+    ) -> Message:
         if not messages:
             raise ValueError("FakeModel.generate requires at least one message")
 
@@ -31,12 +37,18 @@ class FakeModel:
             )
 
         if last.role == RoleEnum.TOOL:
+            content = f"Finished. Tool reported: {last.content}"
+            if on_token is not None:
+                on_token("content", content)
             return Message(
                 role=RoleEnum.ASSISTANT,
-                content=f"Finished. Tool reported: {last.content}",
+                content=content,
             )
 
+        content = "No further action from fake model."
+        if on_token is not None:
+            on_token("content", content)
         return Message(
             role=RoleEnum.ASSISTANT,
-            content="No further action from fake model.",
+            content=content,
         )

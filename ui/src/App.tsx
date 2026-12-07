@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CodingPanel } from './components/CodingPanel'
 import { Composer } from './components/Composer'
 import { EmptyState } from './components/EmptyState'
@@ -15,7 +15,6 @@ type MainTab = 'agent' | 'coding'
 
 export default function App() {
   const { theme, setTheme } = useTheme()
-  const { sessions, activeSession, activeRun, selectSession, newSession, send, stop } = useHarness()
   const compact = useMediaQuery('(max-width: 860px)')
   const [navOpen, setNavOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -27,6 +26,27 @@ export default function App() {
     [workspaceId],
   )
 
+  const {
+    sessions,
+    activeSession,
+    activeRun,
+    selectSession,
+    newSession,
+    resetForWorkspace,
+    send,
+    stop,
+    booting,
+    bootError,
+    sendError,
+  } = useHarness(workspace.path)
+
+  const workspaceBoot = useRef(workspace.id)
+  useEffect(() => {
+    if (workspaceBoot.current === workspace.id) return
+    workspaceBoot.current = workspace.id
+    void resetForWorkspace()
+  }, [workspace.id, resetForWorkspace])
+
   const busy = Boolean(activeRun)
   const empty = (activeSession?.messages.length ?? 0) === 0
   const statusLabel = busy
@@ -34,8 +54,14 @@ export default function App() {
       ? 'Running tools'
       : activeRun?.phase === 'streaming'
         ? 'Streaming'
-        : 'Thinking'
-    : 'Ready'
+        : activeRun?.phase === 'thinking'
+          ? 'Thinking'
+          : 'Running'
+    : booting
+      ? 'Connecting'
+      : bootError
+        ? 'API error'
+        : 'Ready'
 
   const pickSession = (id: string) => {
     selectSession(id)
@@ -44,7 +70,7 @@ export default function App() {
   }
 
   const startNew = () => {
-    newSession()
+    void newSession()
     setNavOpen(false)
     setTab('agent')
   }
@@ -97,7 +123,7 @@ export default function App() {
               {busy && activeRun ? ` · step ${activeRun.step}` : null}
             </span>
 
-            <span className={styles.modelPill}>{activeSession?.model ?? 'cinder-reasoner-32b'}</span>
+            <span className={styles.modelPill}>{activeSession?.model ?? DEFAULT_FALLBACK_MODEL}</span>
 
             <div className={styles.themeSwitch} role="group" aria-label="Color theme">
               <button
@@ -147,26 +173,41 @@ export default function App() {
           </button>
         </div>
 
-        {tab === 'agent' ? (
+        {bootError ? (
+          <div style={{ padding: '2rem', maxWidth: '40rem' }} role="alert">
+            <p>
+              Cannot reach the harness API. Start it from the repo root with{' '}
+              <code>uv run harness</code> (or <code>uv run python -m harness.api</code>), then
+              reload.
+            </p>
+            <p style={{ opacity: 0.7, fontSize: '0.9em' }}>{bootError}</p>
+          </div>
+        ) : tab === 'agent' ? (
           <>
-            {empty ? (
+            {sendError ? (
+              <div style={{ padding: '0.75rem 1.25rem', color: 'var(--text-muted)' }} role="status">
+                {sendError}
+              </div>
+            ) : null}
+            {booting && empty ? (
+              <div style={{ padding: '2rem', opacity: 0.7 }}>Connecting to harness API…</div>
+            ) : empty && !busy ? (
               <EmptyState
                 workspace={workspace}
                 onSuggest={(prompt) => {
-                  setDraft(prompt)
-                  send(prompt)
                   setDraft('')
+                  void send(prompt)
                 }}
               />
             ) : (
               activeSession && <Transcript session={activeSession} run={activeRun} />
             )}
             <Composer
-              busy={busy}
+              busy={busy || booting}
               workspace={workspace}
               draft={draft}
               setDraft={setDraft}
-              onSend={send}
+              onSend={(text) => void send(text)}
               onStop={stop}
             />
           </>
@@ -177,3 +218,5 @@ export default function App() {
     </div>
   )
 }
+
+const DEFAULT_FALLBACK_MODEL = 'qwen3:4b'

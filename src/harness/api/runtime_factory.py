@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from harness.providers import DEFAULT_HOST, FakeModel, OllamaModel
+from harness.providers import DEFAULT_HOST, DEFAULT_MODEL, FakeModel, OllamaModel
 from harness.providers.model import Model
 from harness.runtime import AgentRuntime
 from harness.tools import ToolRegistry, build_default_registry
@@ -15,8 +15,8 @@ def build_runtime_for_session(session: Session) -> tuple[AgentRuntime, Model, To
     workspace = Path(session.workspace) if session.workspace else None
     registry = build_default_registry(workspace=workspace)
 
-    label = (session.model or "fake-model").strip()
-    if label in {"", "fake-model", "fake"}:
+    label = (session.model or DEFAULT_MODEL).strip()
+    if label in {"fake-model", "fake"}:
         model: Model = FakeModel()
     else:
         host = os.environ.get("OLLAMA_HOST", DEFAULT_HOST)

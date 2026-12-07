@@ -1,0 +1,43 @@
+/** Wire shapes from docs/API_Documentation.md (Python Session / Message). */
+
+export type ApiRole = 'system' | 'user' | 'assistant' | 'tool'
+
+export interface ApiToolCall {
+  id: string
+  name: string
+  arguments: Record<string, unknown>
+}
+
+export interface ApiMessage {
+  role: ApiRole
+  content: string
+  name?: string | null
+  tool_calls?: ApiToolCall[]
+  created_at: string
+}
+
+export interface ApiSession {
+  id: string
+  messages: ApiMessage[]
+  created_at: string
+  updated_at: string
+  model: string | null
+  workspace: string | null
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+}
+
+export type SseEventName =
+  | 'run_started'
+  | 'thinking'
+  | 'tool_call'
+  | 'tool_result'
+  | 'assistant'
+  | 'done'
+  | 'error'
+
+export interface SseEvent {
+  event: SseEventName | string
+  data: Record<string, unknown>
+}

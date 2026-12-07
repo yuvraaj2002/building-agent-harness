@@ -39,4 +39,6 @@ export type RunPhase = 'thinking' | 'tool' | 'streaming'
 export interface RunState {
   phase: RunPhase
   step: number
+  /** Live model thinking text streamed via SSE deltas. */
+  thinking?: string
 }

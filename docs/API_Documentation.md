@@ -4,7 +4,8 @@ Contract for wiring the React `ui/` to the Python FastAPI bridge.
 Keep this file updated as endpoints land. Design context: [ui-sse-bridge-plan.md](./ui-sse-bridge-plan.md).
 
 **Base URL (local):** `http://127.0.0.1:8000`  
-**Start server:** `uv run harness serve`  
+**Start server:** `uv run harness` (or `uv run python -m harness.api` / `uv run uvicorn harness.api.app:app --host 127.0.0.1 --port 8000`)  
+**UI proxy:** Vite rewrites `/api/*` → `http://127.0.0.1:8000/*`  
 **Interactive docs:** `http://127.0.0.1:8000/docs`  
 **SQLite default:** `.harness/sessions.db` (override with `HARNESS_DB_PATH`)
 
@@ -60,7 +61,7 @@ Create a new session and persist it in SQLite.
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| `repo` | string \| null | no | Workspace root (same idea as CLI `--repo`). Must exist as a directory if set. |
+| `repo` | string \| null | no | Workspace root path for file tools. Must exist as a directory if set. |
 | `model` | string \| null | no | Label stored on the session (e.g. `qwen3:4b`, `fake-model`). |
 
 **Response `201`** — full `Session` object:
@@ -159,8 +160,11 @@ Uses `session.model`:
 
 | `session.model` | Backend |
 |-----------------|---------|
-| omitted, `""`, `fake`, or `fake-model` | `FakeModel` |
+| `fake` or `fake-model` | `FakeModel` |
+| omitted / `""` | `OllamaModel` with default `qwen3:4b` |
 | any other string (e.g. `qwen3:4b`) | `OllamaModel` (`OLLAMA_HOST`, default `http://localhost:11434`) |
+
+UI default is `qwen3:4b` (`VITE_HARNESS_MODEL` to override; set to `fake-model` for stub runs).
 
 Workspace tools (`list_files`, `read_file`, `search_files`, `git_diff`) come from `session.workspace` (set via `repo` on create).
 
@@ -194,10 +198,10 @@ After a successful accept, the user message is appended and persisted before the
 | Event | `data` payload | When |
 |-------|----------------|------|
 | `run_started` | `{ "run_id", "session_id" }` | Run accepted |
-| `thinking` | `{ "text" }` | Assistant content on a tool-call turn (when present) |
+| `thinking` | `{ "delta" }` (or legacy `{ "text" }`) | Streamed model thinking tokens (`think: true`) |
 | `tool_call` | `{ "id", "name", "arguments" }` | Tool proposal |
 | `tool_result` | `{ "tool_call_id", "name", "result", "error" }` | Registry finished (`result` or `error` may be null) |
-| `assistant` | `{ "content" }` | Final answer (no tool_calls) |
+| `assistant` | `{ "delta" }` while streaming; `{ "content" }` when complete | Final answer tokens / full text (no tool_calls) |
 | `done` | `{ "run_id", "status": "ok" \| "error" }` | Run finished |
 | `error` | `{ "message" }` | Fatal failure during the run (still followed by `done`) |
 
@@ -259,7 +263,7 @@ Request cooperative cancel of the active run. UI Stop button should call this.
 3. On Send: `POST /sessions/{id}/messages` → consume SSE events into transcript.
 4. On Stop: `POST /sessions/{id}/cancel` (when implemented).
 5. On `409`: keep Send disabled / show “run in progress”.
-6. Dev: point Vite proxy or `VITE_API_BASE` at `http://127.0.0.1:8000`; CORS may be added when the UI is wired.
+6. Dev: Vite proxies `/api` → `:8000`; CORS allows `http://127.0.0.1:5173` / `localhost:5173`. Optional `VITE_API_BASE` / `VITE_HARNESS_MODEL`.
 
 ---
 
@@ -270,3 +274,5 @@ Request cooperative cancel of the active run. UI Stop button should call this.
 | 2026-04-07 | Initial doc: live `/health`, `POST/GET /sessions` (SQLite); planned messages SSE + cancel |
 | 2026-04-07 | Live `POST /sessions/{id}/messages` SSE (`run_started`, `thinking`, `tool_call`, `tool_result`, `assistant`, `done`, `error`) |
 | 2026-04-07 | Docs aligned with StreamingResponse SSE framing, model selection table, wire-format example |
+| 2026-04-07 | UI wired to live API; CORS + Vite `/api` proxy; CLI removed — entry is `uv run harness` / `python -m harness.api` |
+| 2026-04-07 | Ollama `stream`+`think`: SSE `thinking.delta` / `assistant.delta` for live UI thinking + answer tokens |
