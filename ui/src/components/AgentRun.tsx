@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type CSSProperties } from 'react'
 import type { Message, RunState, ToolCall } from '../types'
 import { formatDuration } from '../lib/transcript'
-import { ChevronIcon } from './Icons'
+import { CheckIcon, ChevronIcon } from './Icons'
 import { Markdown } from './Markdown'
 import { ToolCallBlock, ToolResultBlock } from './ToolBlocks'
 import styles from './AgentRun.module.css'
@@ -152,19 +152,30 @@ export function AgentRun({
       </div>
 
       {!live && modelSteps > 0 && (
-        <footer className={styles.footer}>
-          <span>
-            {modelSteps} model step{modelSteps === 1 ? '' : 's'}
+        <footer className={styles.footer} aria-label="Run summary">
+          <span className={styles.footerDone}>
+            <CheckIcon size={12} />
+            Done
           </span>
-          <span>
-            {toolCalls} tool call{toolCalls === 1 ? '' : 's'}
+          <span className={styles.stat}>
+            <strong>{modelSteps}</strong>
+            <span>step{modelSteps === 1 ? '' : 's'}</span>
           </span>
-          {errors > 0 && (
-            <span className={styles.footerError}>
-              {errors} error{errors === 1 ? '' : 's'}
+          <span className={styles.stat}>
+            <strong>{toolCalls}</strong>
+            <span>tool{toolCalls === 1 ? '' : 's'}</span>
+          </span>
+          {elapsed != null && (
+            <span className={styles.stat}>
+              <strong>{formatDuration(elapsed)}</strong>
             </span>
           )}
-          {elapsed != null && <span>{formatDuration(elapsed)}</span>}
+          {errors > 0 && (
+            <span className={`${styles.stat} ${styles.footerError}`}>
+              <strong>{errors}</strong>
+              <span>error{errors === 1 ? '' : 's'}</span>
+            </span>
+          )}
         </footer>
       )}
     </article>

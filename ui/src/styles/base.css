@@ -22,7 +22,7 @@ html {
 
 body {
   margin: 0;
-  background: var(--bg);
+  background: var(--bg-atmosphere, var(--bg));
   color: var(--text);
   font-family: var(--font-ui);
   font-size: var(--text-sm);

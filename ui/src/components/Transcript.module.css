@@ -26,11 +26,12 @@
   padding: 12px 16px;
   border-radius: 18px 18px 6px 18px;
   background: var(--user-bubble);
+  border: 1px solid var(--teal-line);
 }
 
 .userText {
   margin: 0;
-  color: var(--text);
+  color: var(--teal-on);
   font-size: var(--text-sm);
   font-weight: 500;
   letter-spacing: -0.015em;

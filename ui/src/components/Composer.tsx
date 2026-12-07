@@ -62,7 +62,7 @@ export function Composer({
                 onClick={onStop}
                 aria-label="Stop run"
               >
-                <StopIcon size={14} />
+                <StopIcon size={12} />
               </button>
             ) : (
               <button

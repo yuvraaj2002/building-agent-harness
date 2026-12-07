@@ -114,20 +114,49 @@
 .footer {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-top: 2px;
-  font-family: var(--font-mono);
+  align-items: center;
+  gap: 8px 0;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
   font-size: var(--text-2xs);
   color: var(--text-faint);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
-.footer span + span::before {
-  content: '·';
-  margin-right: 14px;
-  color: var(--border-strong);
+.footerDone {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 10px;
+  color: var(--teal-strong);
+  font-weight: 600;
 }
 
-.footerError {
+.stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.stat + .stat::before {
+  content: '';
+  width: 3px;
+  height: 3px;
+  margin: 0 10px 0 8px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  align-self: center;
+}
+
+.stat strong {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: -0.03em;
+}
+
+.footerError,
+.footerError strong {
   color: var(--error);
 }
