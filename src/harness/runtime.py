@@ -1,5 +1,5 @@
 from harness.enums import RoleEnum
-from harness.providers import FakeModel
+from harness.providers.model import Model
 from harness.tools import ToolRegistry
 from harness.types import Message, Session
 
@@ -7,7 +7,7 @@ from harness.types import Message, Session
 class AgentRuntime:
     """Engine that drives one agent turn: model ↔ tools until a final reply."""
 
-    def __init__(self, model: FakeModel, registry: ToolRegistry) -> None:
+    def __init__(self, model: Model, registry: ToolRegistry) -> None:
         self.model = model
         self.registry = registry
 
@@ -33,7 +33,11 @@ class AgentRuntime:
                     if tool_result.error is not None
                     else str(tool_result.result)
                 )
-                tool_message = Message(role=RoleEnum.TOOL, content=content)
+                tool_message = Message(
+                    role=RoleEnum.TOOL,
+                    content=content,
+                    name=tool_call.name,
+                )
                 session.messages.append(tool_message)
                 produced.append(tool_message)
 

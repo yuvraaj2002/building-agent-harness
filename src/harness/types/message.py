@@ -9,6 +9,10 @@ class Message(BaseModel):
 
     role: RoleEnum
     content: str = Field(default="", description="Text body; may be empty for tool-only assistant turns.")
+    name: str | None = Field(
+        default=None,
+        description="Tool name on TOOL turns (Ollama tool_name); unused for other roles.",
+    )
     tool_calls: list[ToolCall] = Field(
         default_factory=list,
         description="Tool invocations proposed on assistant turns; empty for other roles.",

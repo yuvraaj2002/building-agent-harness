@@ -1,0 +1,156 @@
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+
+from harness.enums import RoleEnum
+from harness.prompts import SYSTEM_PROMPT
+from harness.providers.ollama_model import (
+    OllamaModel,
+    messages_to_ollama,
+    response_to_message,
+    tool_specs_to_ollama,
+)
+from harness.tools import build_default_registry
+from harness.types import Message, ToolCall, ToolSpec
+
+FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "calculator"
+
+
+def test_tool_specs_to_ollama_shape() -> None:
+    specs = [
+        ToolSpec(
+            name="list_files",
+            description="List files.",
+            parameters={"type": "object", "properties": {}},
+            handler=lambda: [],
+        )
+    ]
+
+    tools = tool_specs_to_ollama(specs)
+
+    assert tools == [
+        {
+            "type": "function",
+            "function": {
+                "name": "list_files",
+                "description": "List files.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+
+
+def test_messages_to_ollama_prepends_system_and_maps_roles() -> None:
+    messages = [
+        Message(role=RoleEnum.USER, content="What files are here?"),
+        Message(
+            role=RoleEnum.ASSISTANT,
+            content="",
+            tool_calls=[ToolCall(id="call_0", name="list_files", arguments={"path": "."})],
+        ),
+        Message(role=RoleEnum.TOOL, content="['calculator.py']", name="list_files"),
+    ]
+
+    payload = messages_to_ollama(messages)
+
+    assert payload[0] == {"role": "system", "content": SYSTEM_PROMPT}
+    assert payload[1] == {"role": "user", "content": "What files are here?"}
+    assert payload[2]["role"] == "assistant"
+    assert payload[2]["tool_calls"] == [
+        {
+            "type": "function",
+            "function": {"name": "list_files", "arguments": {"path": "."}},
+        }
+    ]
+    assert payload[3] == {
+        "role": "tool",
+        "tool_name": "list_files",
+        "content": "['calculator.py']",
+    }
+
+
+def test_response_to_message_parses_tool_calls_with_synthetic_ids() -> None:
+    message = response_to_message(
+        {
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "read_file",
+                            "arguments": {"path": "calculator.py"},
+                        },
+                    }
+                ],
+            }
+        }
+    )
+
+    assert message.role == RoleEnum.ASSISTANT
+    assert message.content == ""
+    assert len(message.tool_calls) == 1
+    assert message.tool_calls[0].id == "call_0"
+    assert message.tool_calls[0].name == "read_file"
+    assert message.tool_calls[0].arguments == {"path": "calculator.py"}
+
+
+def test_ollama_generate_posts_chat_payload() -> None:
+    registry = build_default_registry(workspace=FIXTURE)
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["body"] = json.loads(request.content.decode())
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "role": "assistant",
+                    "content": "Here are the files.",
+                    "tool_calls": [],
+                }
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    client = httpx.Client(transport=transport)
+    model = OllamaModel(
+        registry,
+        model="qwen3:4b",
+        host="http://ollama.test",
+        client=client,
+    )
+
+    result = model.generate(
+        [Message(role=RoleEnum.USER, content="List the workspace")]
+    )
+
+    assert result.content == "Here are the files."
+    assert result.tool_calls == []
+    assert captured["url"] == "http://ollama.test/api/chat"
+    body = captured["body"]
+    assert isinstance(body, dict)
+    assert body["model"] == "qwen3:4b"
+    assert body["stream"] is False
+    assert body["think"] is False
+    assert body["messages"][0]["role"] == "system"
+    tool_names = [tool["function"]["name"] for tool in body["tools"]]
+    assert tool_names == ["list_files", "read_file"]
+
+
+def test_ollama_generate_wraps_http_errors() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="boom")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    model = OllamaModel(
+        build_default_registry(workspace=FIXTURE),
+        client=client,
+    )
+
+    with pytest.raises(RuntimeError, match="ollama request failed"):
+        model.generate([Message(role=RoleEnum.USER, content="hi")])

@@ -36,6 +36,7 @@ def test_advance_runs_tool_call_then_final_assistant_reply() -> None:
     assert tool_call.name == "list_files"
     assert tool_call.arguments == {"path": "."}
 
+    assert tool_message.name == "list_files"
     assert "calculator.py" in tool_message.content
     assert final_assistant.tool_calls == []
     assert "calculator.py" in final_assistant.content

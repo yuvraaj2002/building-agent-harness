@@ -22,6 +22,9 @@ class ToolRegistry:
     def names(self) -> list[str]:
         return sorted(self._tools)
 
+    def specs(self) -> list[ToolSpec]:
+        return [self._tools[name] for name in self.names()]
+
     def execute(self, tool_call: ToolCall) -> ToolResult:
         spec = self._tools.get(tool_call.name)
         if spec is None:
