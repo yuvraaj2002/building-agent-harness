@@ -52,7 +52,7 @@ def run(
         Optional[Path],
         typer.Option(
             "--repo",
-            help="Workspace root for list_files / read_file / search_files tools.",
+            help="Workspace root for file tools (list/read/search/git_diff).",
         ),
     ] = None,
     provider: Annotated[

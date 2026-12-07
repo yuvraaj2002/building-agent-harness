@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from harness.tools.git_diff import GIT_DIFF_PARAMETERS, make_git_diff
 from harness.tools.list_files import LIST_FILES_PARAMETERS, make_list_files
 from harness.tools.read_file import READ_FILE_PARAMETERS, make_read_file
 from harness.tools.search_files import SEARCH_FILES_PARAMETERS, make_search_files
@@ -78,6 +79,17 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
                 ),
                 parameters=SEARCH_FILES_PARAMETERS,
                 handler=make_search_files(root),
+            )
+        )
+        registry.register(
+            ToolSpec(
+                name="git_diff",
+                description=(
+                    "Show git diff for the workspace (unstaged by default, or staged). "
+                    "Requires the workspace to be inside a git work tree."
+                ),
+                parameters=GIT_DIFF_PARAMETERS,
+                handler=make_git_diff(root),
             )
         )
 

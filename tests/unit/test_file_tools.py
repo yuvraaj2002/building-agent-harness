@@ -13,7 +13,7 @@ def test_default_registry_without_workspace_is_empty() -> None:
 
 def test_default_registry_with_workspace_registers_file_tools() -> None:
     registry = build_default_registry(workspace=FIXTURE)
-    assert registry.names() == ["list_files", "read_file", "search_files"]
+    assert registry.names() == ["git_diff", "list_files", "read_file", "search_files"]
 
 
 def test_list_files_lists_calculator_fixture() -> None:
