@@ -57,7 +57,11 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
         registry.register(
             ToolSpec(
                 name="list_files",
-                description="List files and directories under a workspace-relative path.",
+                description=(
+                    "List files and directories under a workspace-relative path. "
+                    "Discover the codebase before code reviews, bug investigations, "
+                    "and architecture questions."
+                ),
                 parameters=LIST_FILES_PARAMETERS,
                 handler=make_list_files(root),
             )
@@ -65,7 +69,11 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
         registry.register(
             ToolSpec(
                 name="read_file",
-                description="Read a UTF-8 text file under the workspace (bounded size).",
+                description=(
+                    "Read a UTF-8 text file under the workspace (bounded size). "
+                    "Inspect source code, tests, and documentation to find bugs "
+                    "and analyze behavior."
+                ),
                 parameters=READ_FILE_PARAMETERS,
                 handler=make_read_file(root),
             )
@@ -75,7 +83,8 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
                 name="search_files",
                 description=(
                     "Search workspace text files with a Python regex; "
-                    "returns path, line, and matching line text."
+                    "returns path, line, and matching line text. "
+                    "Locate code relevant to a bug investigation or code review."
                 ),
                 parameters=SEARCH_FILES_PARAMETERS,
                 handler=make_search_files(root),
@@ -86,7 +95,8 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
                 name="git_diff",
                 description=(
                     "Show git diff for the workspace (unstaged by default, or staged). "
-                    "Requires the workspace to be inside a git work tree."
+                    "Requires the workspace to be inside a git work tree. "
+                    "Gather change evidence for code review and bug investigation."
                 ),
                 parameters=GIT_DIFF_PARAMETERS,
                 handler=make_git_diff(root),

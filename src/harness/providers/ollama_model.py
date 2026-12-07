@@ -30,8 +30,17 @@ def tool_specs_to_ollama(specs: list[ToolSpec]) -> list[dict[str, object]]:
     ]
 
 
-def messages_to_ollama(messages: list[Message]) -> list[dict[str, object]]:
-    """Map harness Messages to Ollama chat messages (system prompt prepended)."""
+def messages_to_ollama(
+    messages: list[Message], *, model: str | None = None,
+) -> list[dict[str, object]]:
+    """Map messages, preserving calls for content-only LFM2.5 templates.
+
+    The installed LiquidAI chat template renders assistant content but ignores
+    its structured tool_calls field. Mirror calls in LFM2.5's native format so
+    subsequent turns can see which actions already produced the observations.
+    Other models retain their normal structured-message representation.
+    """
+    content_tool_calls = bool(model and model.split("/")[-1].lower().startswith("lfm2.5"))
     payload: list[dict[str, object]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
     ]
@@ -47,6 +56,17 @@ def messages_to_ollama(messages: list[Message]) -> list[dict[str, object]]:
                 "content": message.content,
             }
             if message.tool_calls:
+                if content_tool_calls:
+                    calls = ", ".join(
+                        f"{call.name}(" + ", ".join(
+                            f"{key}={value!r}" for key, value in call.arguments.items()
+                        ) + ")"
+                        for call in message.tool_calls
+                    )
+                    entry["content"] = (
+                        f"<|tool_call_start|>[{calls}]<|tool_call_end|>"
+                        + message.content
+                    )
                 entry["tool_calls"] = [
                     {
                         "type": "function",
@@ -163,7 +183,7 @@ class OllamaModel:
 
         body = {
             "model": self.model,
-            "messages": messages_to_ollama(messages),
+            "messages": messages_to_ollama(messages, model=self.model),
             "tools": tool_specs_to_ollama(self.registry.specs()),
             "stream": True,
             "think": self.think,

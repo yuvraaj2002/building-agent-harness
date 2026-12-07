@@ -166,3 +166,32 @@ def test_ollama_generate_wraps_http_errors() -> None:
 
     with pytest.raises(RuntimeError, match="ollama request failed"):
         model.generate([Message(role=RoleEnum.USER, content="hi")])
+
+
+def test_liquid_template_keeps_tool_calls_in_rendered_content() -> None:
+    calls = [
+        ToolCall(id="one", name="read_file", arguments={"path": "src/it's.py"}),
+        ToolCall(id="two", name="list_files", arguments={"path": "."}),
+    ]
+    messages = [
+        Message(role=RoleEnum.USER, content="Find the issue"),
+        Message(role=RoleEnum.ASSISTANT, content="Inspecting the implementation.", tool_calls=calls),
+        Message(role=RoleEnum.TOOL, name="read_file", content="def broken(): pass"),
+        Message(role=RoleEnum.TOOL, name="list_files", content="['src/']"),
+    ]
+    liquid = messages_to_ollama(messages, model="LiquidAI/lfm2.5-1.2b-instruct:latest")
+    content = liquid[2]["content"]
+    assert content.startswith("<|tool_call_start|>[")
+    assert content.endswith("<|tool_call_end|>Inspecting the implementation.")
+    # The template must be able to render the requested actions even when it
+    # ignores tool_calls metadata. Escaped arguments remain valid Python syntax.
+    import ast
+    serialized = content.split("<|tool_call_start|>")[1].split("<|tool_call_end|>")[0]
+    tree = ast.parse(serialized, mode="eval")
+    assert [call.func.id for call in tree.body.elts] == ["read_file", "list_files"]
+    assert ast.literal_eval(tree.body.elts[0].keywords[0].value) == "src/it's.py"
+    assert liquid[3]["role"] == "tool"
+    assert liquid[3]["content"] == "def broken(): pass"
+    standard = messages_to_ollama(messages, model="qwen3:4b")
+    assert standard[2]["content"] == "Inspecting the implementation."
+    assert liquid[2]["tool_calls"] == standard[2]["tool_calls"]
