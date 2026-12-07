@@ -24,10 +24,6 @@ interface SessionOptions {
   repo: string;
   model: string;
 }
-interface RunOptions {
-  maxSteps: number;
-  maxRunSeconds: number;
-}
 const HISTORY_KEY = "harness.chats.v2";
 const ACTIVE_KEY = "harness.active-chat.v2";
 function readHistory(): { id: string; title: string }[] {
@@ -308,7 +304,7 @@ export function useHarness() {
   }, []);
 
   const send = useCallback(
-    async (raw: string, options: RunOptions) => {
+    async (raw: string) => {
       const text = raw.trim();
       const session = sessions.find((s) => s.id === activeId);
       if (!text || !session || controllers.current.has(session.id)) return;
@@ -332,7 +328,6 @@ export function useHarness() {
       try {
         await postMessageStream(sid, text, {
           signal: controller.signal,
-          ...options,
           onEvent: (event) => {
             streamed.push(event);
             applyEvent(sid, event);

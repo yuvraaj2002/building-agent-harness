@@ -21,7 +21,8 @@ npm run dev
 
 Open http://127.0.0.1:5173. Vite proxies `/api` to `127.0.0.1:8000`.
 `VITE_API_BASE` overrides that URL; `VITE_HARNESS_MODEL` changes the initial model
-(default `qwen3:4b`). Configure the workspace path and run budgets in Settings.
+(default `qwen3:4b`). Configure the workspace path in Settings. Model step and
+run-time limits stay on the API.
 Choose the model directly in the composer. Ollama must be running with the chosen
 model installed.
 
@@ -31,13 +32,15 @@ model installed.
 - Real session history restored by saved IDs, with the last active chat restored.
   The API has no list-sessions endpoint, so discovery is limited to this browser.
 - Streaming answers/thinking, expandable tool arguments/results, and copyable code.
-- Per-message model-step and time budgets, with distinct stop notices.
+- The API enforces model-step and run-time limits. The UI shows the stop notice
+  when a run hits one.
 - Composer context meter with the last measured input/output footprint against
   the active Ollama allocation. Hover/focus shows details and cumulative session
   usage separately; unmeasured/unloaded capacities stay unknown.
 - Provider-reported input/output/total tokens below each completed turn, summed
   across its model calls. Partial and unavailable usage are labelled explicitly.
-- Workspace and model changes start a new chat; budget changes keep the current one.
+- Workspace and model changes start a new chat. The sidebar **+** opens the
+  macOS folder picker in the desktop window.
 - Delete a chat using its sidebar trash action and confirmation dialog. Active
   runs block deletion; deleting the last chat opens a fresh one.
 - Search chats with Cmd/Ctrl+K; new chat with Cmd/Ctrl+Shift+O.
@@ -59,17 +62,26 @@ Browser smoke checks:
 1. Start Ollama and select an installed tool-capable model in the composer. Ask it to
    list the workspace files and expand the tool activity to inspect real arguments
    and results. The response should finish and return to Ready.
-2. Set model steps to 1. Send another prompt: the UI must say Step limit reached,
-   list the unexecuted proposal, and show no successful tool execution for it.
-3. Set a very short run deadline to exercise timeout notices (timing depends on
-   the provider); check that failures never display as successful completion.
-4. Change only a budget: the current chat should remain selected. Change model
-   or workspace: a new chat should open. Reload to restore persisted messages.
-5. Check dark mode, chat search, sidebar collapse, and a narrow mobile viewport.
+2. Change the model or workspace: a new chat should open. Reload to restore
+   persisted messages.
+3. In the desktop window, use the sidebar **+** to pick a folder and confirm a
+   new chat opens on that path.
+4. Check dark mode, chat search, sidebar collapse, and a narrow mobile viewport.
 
-## Desktop packaging
+## Mac app
 
-Keep React + Vite as the frontend. Tauri can wrap the built frontend later; it is
-not an alternative UI framework. Desktop integration still needs explicit Python
-backend lifecycle management, local endpoint configuration, and restricted native
-capabilities. This change does not add a Rust shell or alter the Python APIs.
+The same UI opens in a native window through Tauri. The Python API stays separate.
+
+```bash
+cd ui
+npm install
+npm run desktop
+```
+
+In another terminal, from the repository root, start the harness API with `uv run harness`.
+Ollama must be running. Settings shows **Choose**, which opens the macOS folder picker
+and fills the workspace path. The browser at http://127.0.0.1:5173 still works; that
+page has no system folder picker.
+
+`npm run desktop:build` produces a `.app` under `src-tauri/target/release/bundle`.
+The window loads the built frontend and does not start the Python API for you.

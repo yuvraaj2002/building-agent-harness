@@ -13,15 +13,11 @@ export const TOOLS = ["list_files", "read_file", "search_files", "git_diff"];
 export interface Preferences {
   repo: string;
   model: string;
-  maxSteps: number;
-  maxRunSeconds: number;
 }
 export function readPreferences(): Preferences {
   const defaults = {
     repo: DEFAULT_REPO,
     model: DEFAULT_MODEL,
-    maxSteps: 20,
-    maxRunSeconds: 300,
   };
   try {
     const value = JSON.parse(
@@ -36,14 +32,6 @@ export function readPreferences(): Preferences {
         typeof value.model === "string" && value.model.trim()
           ? value.model
           : defaults.model,
-      maxSteps:
-        Number.isInteger(value.maxSteps) && value.maxSteps > 0
-          ? value.maxSteps
-          : 20,
-      maxRunSeconds:
-        Number.isFinite(value.maxRunSeconds) && value.maxRunSeconds > 0
-          ? value.maxRunSeconds
-          : 300,
     };
   } catch {
     return defaults;

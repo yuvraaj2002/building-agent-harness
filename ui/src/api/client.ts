@@ -60,8 +60,6 @@ export async function postMessageStream(
   handlers: {
     onEvent: (event: SseEvent) => void;
     signal?: AbortSignal;
-    maxSteps?: number;
-    maxRunSeconds?: number;
   },
 ): Promise<void> {
   const response = await fetch(`${API_BASE}/sessions/${sessionId}/messages`, {
@@ -70,11 +68,7 @@ export async function postMessageStream(
       "content-type": "application/json",
       accept: "text/event-stream",
     },
-    body: JSON.stringify({
-      content,
-      max_steps: handlers.maxSteps,
-      max_run_seconds: handlers.maxRunSeconds,
-    }),
+    body: JSON.stringify({ content }),
     signal: handlers.signal,
   });
 

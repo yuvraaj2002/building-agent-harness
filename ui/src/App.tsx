@@ -8,6 +8,7 @@ import {
   Code2,
   FileSearch,
   Folder,
+  FolderOpen,
   GitBranch,
   MessageSquare,
   Moon,
@@ -15,7 +16,6 @@ import {
   Plus,
   Search,
   Settings2,
-  SlidersHorizontal,
   Sun,
   Trash2,
   X,
@@ -26,6 +26,7 @@ import { Composer } from "./components/Composer";
 import { Conversation, Mark } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
 import { readPreferences, repoName, TOOLS, type Preferences } from "./config";
+import { isTauri, pickWorkspaceDirectory } from "./desktop";
 
 const suggestions = [
   {
@@ -63,7 +64,9 @@ function SettingsDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [values, setValues] = useState(preferences);
   const [saving, setSaving] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState("");
+  const desktop = isTauri();
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
@@ -103,54 +106,50 @@ function SettingsDialog({
             .finally(() => setSaving(false));
         }}
       >
-        <label>
-          Workspace path
-          <input
-            aria-label="Workspace path"
-            autoFocus
-            required
-            value={values.repo}
-            onChange={(e) => setValues({ ...values, repo: e.target.value })}
-            placeholder="/path/to/your/project"
-          />
-          <small>A local directory accessible to the harness server.</small>
-        </label>
-        <div className="settings-row">
-          <label>
-            Model steps
+        <div className="settings-field">
+          <label htmlFor="workspace-path">Workspace path</label>
+          <div className="workspace-path-row">
             <input
-              aria-label="Model steps"
+              id="workspace-path"
+              aria-label="Workspace path"
+              autoFocus
               required
-              type="number"
-              min="1"
-              step="1"
-              value={values.maxSteps}
-              onChange={(e) =>
-                setValues({ ...values, maxSteps: Number(e.target.value) })
-              }
+              value={values.repo}
+              onChange={(e) => setValues({ ...values, repo: e.target.value })}
+              placeholder="/path/to/your/project"
             />
-          </label>
-          <label>
-            Run deadline (seconds)
-            <input
-              aria-label="Run deadline (seconds)"
-              required
-              type="number"
-              min="0.1"
-              step="any"
-              value={values.maxRunSeconds}
-              onChange={(e) =>
-                setValues({ ...values, maxRunSeconds: Number(e.target.value) })
-              }
-            />
-          </label>
+            {desktop && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={picking}
+                onClick={() => {
+                  setPicking(true);
+                  setError("");
+                  void pickWorkspaceDirectory()
+                    .then((folder) => {
+                      if (folder) setValues((current) => ({ ...current, repo: folder }));
+                    })
+                    .catch((err: unknown) =>
+                      setError(err instanceof Error ? err.message : String(err)),
+                    )
+                    .finally(() => setPicking(false));
+                }}
+              >
+                <FolderOpen size={14} />
+                {picking ? "Choosing…" : "Choose"}
+              </button>
+            )}
+          </div>
+          <small>
+            {desktop
+              ? "Choose a folder on this Mac, or paste a path. The harness server must be running locally."
+              : "A local directory accessible to the harness server."}
+          </small>
         </div>
         <div className="settings-note">
-          <SlidersHorizontal size={15} />
-          <p>
-            Budgets apply to each message. Changing the workspace opens a new
-            chat. In-flight tools may finish after a deadline.
-          </p>
+          <Folder size={15} />
+          <p>Changing the workspace opens a new chat.</p>
         </div>
         {error && (
           <p className="field-error" role="alert">
@@ -179,6 +178,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [modelChanging, setModelChanging] = useState(false);
+  const [pickingWorkspace, setPickingWorkspace] = useState(false);
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [theme, setTheme] = useState(
@@ -256,15 +256,44 @@ export default function App() {
   }, [newSession, preferences, settingsOpen, deleteTarget]);
   const submit = () => {
     if (!draft.trim() || busy || !session) return;
-    void send(draft, preferences);
+    void send(draft);
     setDraft("");
+  };
+  const chooseWorkspace = async () => {
+    if (pickingWorkspace) return;
+    if (!isTauri()) {
+      setSettingsOpen(true);
+      return;
+    }
+    setPickingWorkspace(true);
+    try {
+      const folder = await pickWorkspaceDirectory();
+      if (!folder || folder === currentRepo) return;
+      const next = { ...preferences, repo: folder, model: currentModel };
+      if (
+        !(await newSession({
+          repo: folder,
+          model: currentModel,
+        }))
+      )
+        return;
+      setDraft("");
+      setPreferences(next);
+      try {
+        localStorage.setItem("harness.preferences", JSON.stringify(next));
+      } catch {
+        /* optional */
+      }
+    } finally {
+      setPickingWorkspace(false);
+    }
   };
   const changeModel = async (model: string) => {
     if (model === currentModel || busy || modelChanging) return;
     setModelChanging(true);
     try {
-      // The API binds a model at session creation. Preserve the draft and run
-      // budgets, and use a new session for the selected model.
+      // The API binds a model at session creation, so the selected model
+      // starts a new session. The draft is left as the user typed it.
       if (await newSession({ repo: currentRepo, model })) {
         const next = { ...preferences, model };
         setPreferences(next);
@@ -376,8 +405,9 @@ export default function App() {
           <span>Workspace</span>
           <button
             className="icon-button"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Change workspace"
+            onClick={() => void chooseWorkspace()}
+            disabled={pickingWorkspace}
+            aria-label="Choose workspace folder"
           >
             <Plus size={13} />
           </button>
@@ -498,11 +528,11 @@ export default function App() {
             </span>
             <button
               className="icon-button"
-              aria-label="Open run settings"
-              title="Run settings"
+              aria-label="Open settings"
+              title="Settings"
               onClick={() => setSettingsOpen(true)}
             >
-              <SlidersHorizontal size={16} />
+              <Settings2 size={16} />
             </button>
           </div>
         </header>
@@ -591,8 +621,6 @@ export default function App() {
               model={currentModel}
               session={session}
               repo={currentRepo}
-              maxSteps={preferences.maxSteps}
-              maxRunSeconds={preferences.maxRunSeconds}
               onModelChange={(model) => void changeModel(model)}
               inputRef={input}
             />

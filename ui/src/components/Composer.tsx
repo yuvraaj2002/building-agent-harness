@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ArrowUp, CornerDownLeft, Folder, Square, Timer } from "lucide-react";
+import { ArrowUp, CornerDownLeft, Folder, Square } from "lucide-react";
 import { repoName } from "../config";
 import type { Session } from "../types";
 import { ContextMeter } from "./ContextMeter";
@@ -15,8 +15,6 @@ interface Props {
   model: string;
   session?: Session;
   repo: string;
-  maxSteps: number;
-  maxRunSeconds: number;
   onModelChange: (model: string) => void;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }
@@ -30,8 +28,6 @@ export function Composer({
   model,
   session,
   repo,
-  maxSteps,
-  maxRunSeconds,
   onModelChange,
   inputRef,
 }: Props) {
@@ -116,14 +112,6 @@ export function Composer({
         </div>
       </form>
       <div className="composer-footnote">
-        <span>
-          <Timer size={11} />
-          {maxSteps} {maxSteps === 1 ? "step" : "steps"} ·{" "}
-          {maxRunSeconds < 60
-            ? `${maxRunSeconds}s`
-            : `${Math.round((maxRunSeconds / 60) * 10) / 10} min`}{" "}
-          limit
-        </span>
         <ContextMeter session={session} model={model} busy={busy} />
         <span className="composer-shortcuts">
           <CornerDownLeft size={11} />
