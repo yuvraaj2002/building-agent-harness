@@ -3,8 +3,9 @@ import { flushSync } from 'react-dom'
 
 export type Theme = 'light' | 'dark'
 
-const STORAGE_KEY = 'harness-theme'
-const THEME_COLOR: Record<Theme, string> = { dark: '#0b1210', light: '#f2f5f2' }
+const STORAGE_KEY = 'cinder-theme'
+const LEGACY_KEY = 'harness-theme'
+const THEME_COLOR: Record<Theme, string> = { dark: '#1a110f', light: '#fff8f6' }
 
 function isTheme(value: unknown): value is Theme {
   return value === 'light' || value === 'dark'
@@ -14,7 +15,7 @@ function initialTheme(): Theme {
   const fromDom = document.documentElement.dataset.theme
   if (isTheme(fromDom)) return fromDom
   try {
-    const stored = localStorage.getItem(STORAGE_KEY)
+    const stored = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_KEY)
     if (isTheme(stored)) return stored
   } catch {
     /* storage unavailable */

@@ -9,11 +9,11 @@
 .column {
   display: flex;
   flex-direction: column;
-  gap: 30px;
+  gap: var(--gutter-lg);
   width: 100%;
-  max-width: calc(var(--column) + 48px);
+  max-width: var(--column);
   margin: 0 auto;
-  padding: 28px 24px 40px;
+  padding: var(--gutter-xl);
 }
 
 .userRow {
@@ -22,19 +22,21 @@
 }
 
 .userBubble {
-  max-width: min(78%, 560px);
-  padding: 11px 16px;
-  border-radius: var(--radius-lg) var(--radius-lg) 6px var(--radius-lg);
+  max-width: min(88%, 600px);
+  padding: var(--gutter-md) var(--gutter-lg);
+  border-radius: var(--radius-md);
   background: var(--user-bubble);
+  border: 1px solid var(--border);
   color: var(--text);
-  font-size: var(--text-md);
-  line-height: 1.6;
+  font-size: var(--text-sm);
+  line-height: 22px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .runRow {
-  margin-left: -6px;
+  min-width: 0;
 }
 
 .notice {
@@ -43,7 +45,7 @@
   gap: 14px;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-faint);
 }
@@ -58,15 +60,11 @@
 
 @media (max-width: 640px) {
   .column {
-    gap: 24px;
-    padding: 20px 16px 28px;
+    gap: var(--gutter-md);
+    padding: var(--gutter-lg);
   }
 
   .userBubble {
-    max-width: 88%;
-  }
-
-  .runRow {
-    margin-left: -8px;
+    max-width: 100%;
   }
 }

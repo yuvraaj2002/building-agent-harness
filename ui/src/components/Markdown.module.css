@@ -1,8 +1,9 @@
 .md {
-  color: var(--text-soft);
-  font-size: var(--text-md);
-  line-height: 1.72;
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: 22px;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .md > * + * {
@@ -31,12 +32,12 @@
 }
 
 .inlineCode {
-  font-size: 0.84em;
-  padding: 0.12em 0.4em;
-  border-radius: var(--radius-xs);
-  background: var(--surface-2);
-  color: var(--code-key);
-  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--bg-sidebar);
+  color: var(--text);
   white-space: nowrap;
 }
 

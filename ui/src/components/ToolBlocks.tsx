@@ -20,7 +20,7 @@ export function ToolCallBlock({ call }: { call: ToolCall }) {
   const argCount = Object.keys(call.arguments).length
 
   return (
-    <div className={styles.call} data-open={open || undefined}>
+    <article className={styles.call} data-open={open || undefined}>
       <div className={styles.head}>
         <button
           type="button"
@@ -30,12 +30,12 @@ export function ToolCallBlock({ call }: { call: ToolCall }) {
           aria-controls={bodyId}
         >
           <span className={styles.glyph}>
-            <ToolIcon size={14} />
+            <ToolIcon size={16} />
           </span>
-          <span className={styles.kind}>call</span>
           <span className={styles.name}>{call.name}</span>
-          <span className={styles.preview}>{open ? `${argCount} arg${argCount === 1 ? '' : 's'}` : previewArgs(call.arguments)}</span>
-          <span className={styles.callId}>{call.id}</span>
+          <span className={styles.preview}>
+            {open ? `${argCount} arg${argCount === 1 ? '' : 's'}` : previewArgs(call.arguments)}
+          </span>
           <ChevronIcon size={16} className={styles.chevron} />
         </button>
         <CopyButton text={toJsonText(call.arguments)} label="Copy arguments" />
@@ -47,7 +47,7 @@ export function ToolCallBlock({ call }: { call: ToolCall }) {
           </pre>
         </div>
       </div>
-    </div>
+    </article>
   )
 }
 
@@ -64,33 +64,45 @@ export function ToolResultBlock({
   durationMs?: number
   state: ResultState
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(true)
+  const [showAll, setShowAll] = useState(false)
+  const bodyId = useId()
 
   if (state === 'pending') {
     return (
-      <div className={styles.result} data-tone="pending" aria-live="polite">
-        <div className={styles.resultHead}>
-          <span className={styles.spinner} aria-hidden="true" />
-          <span className={styles.kind}>running</span>
-          <span className={styles.callId}>{callId}</span>
+      <article className={styles.call} data-running>
+        <div className={styles.head}>
+          <div className={styles.toggleStatic}>
+            <span className={styles.glyphHot}>
+              <ToolIcon size={16} />
+            </span>
+            <span className={styles.name}>running</span>
+            <span className={styles.badgeHot}>Running</span>
+            <span className={styles.meta}>{callId}</span>
+          </div>
         </div>
         <div className={styles.shimmer} aria-hidden="true">
           <span />
           <span />
         </div>
-      </div>
+      </article>
     )
   }
 
   if (state === 'interrupted' || !result) {
     return (
-      <div className={styles.result} data-tone="muted">
-        <div className={styles.resultHead}>
-          <span className={styles.kind}>no result</span>
-          <span className={styles.meta}>interrupted before execution</span>
-          <span className={styles.callId}>{callId}</span>
+      <article className={styles.call}>
+        <div className={styles.head}>
+          <div className={styles.toggleStatic}>
+            <span className={styles.glyphMuted}>
+              <AlertIcon size={16} />
+            </span>
+            <span className={styles.name}>no result</span>
+            <span className={styles.preview}>interrupted before execution</span>
+            <span className={styles.meta}>{callId}</span>
+          </div>
         </div>
-      </div>
+      </article>
     )
   }
 
@@ -100,26 +112,42 @@ export function ToolResultBlock({
   const text = isText ? (payload as string) : toJsonText(payload)
   const lineCount = text.split('\n').length
   const clampable = lineCount > CLAMP_LINES
-  const clamped = clampable && !expanded
+  const clamped = clampable && !showAll
+  const badge = isError ? 'Error' : Array.isArray(payload) ? `${payload.length} hits` : 'Done'
 
   return (
-    <div className={styles.result} data-tone={isError ? 'error' : 'ok'}>
-      <div className={styles.resultHead}>
-        <span className={styles.status}>{isError ? <AlertIcon size={14} /> : <CheckIcon size={14} />}</span>
-        <span className={styles.kind}>{isError ? 'error' : 'result'}</span>
-        {durationMs != null && <span className={styles.meta}>{formatDuration(durationMs)}</span>}
-        <span className={styles.callId}>{result.tool_call_id}</span>
+    <article className={styles.call} data-open={expanded || undefined} data-tone={isError ? 'error' : 'ok'}>
+      <div className={styles.head}>
+        <button
+          type="button"
+          className={styles.toggle}
+          onClick={() => setExpanded((o) => !o)}
+          aria-expanded={expanded}
+          aria-controls={bodyId}
+        >
+          <span className={isError ? styles.glyphError : styles.glyphOk}>
+            {isError ? <AlertIcon size={16} /> : <CheckIcon size={16} />}
+          </span>
+          <span className={styles.name}>result</span>
+          <span className={isError ? styles.badgeError : styles.badgeOk}>{badge}</span>
+          {durationMs != null && <span className={styles.meta}>{formatDuration(durationMs)}</span>}
+          <ChevronIcon size={16} className={styles.chevron} />
+        </button>
         <CopyButton text={text} label="Copy result" />
       </div>
-      <div className={styles.resultBody} data-clamped={clamped || undefined}>
-        <pre className={styles.body}>{isText ? <code>{text}</code> : <JsonView value={payload} />}</pre>
+      <div className={styles.collapse} id={bodyId}>
+        <div className={styles.collapseInner}>
+          <div className={styles.resultBody} data-clamped={clamped || undefined}>
+            <pre className={styles.body}>{isText ? <code>{text}</code> : <JsonView value={payload} />}</pre>
+          </div>
+          {clampable && (
+            <button type="button" className={styles.more} onClick={() => setShowAll((e) => !e)}>
+              {showAll ? 'Collapse' : `Show all ${lineCount} lines`}
+              <ChevronIcon size={14} className={styles.moreChevron} data-up={showAll || undefined} />
+            </button>
+          )}
+        </div>
       </div>
-      {clampable && (
-        <button type="button" className={styles.more} onClick={() => setExpanded((e) => !e)}>
-          {expanded ? 'Collapse' : `Show all ${lineCount} lines`}
-          <ChevronIcon size={14} className={styles.moreChevron} data-up={expanded || undefined} />
-        </button>
-      )}
-    </div>
+    </article>
   )
 }

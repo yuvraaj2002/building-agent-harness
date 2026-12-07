@@ -1,15 +1,24 @@
-import { SUGGESTIONS } from '../data/mock'
+import { SUGGESTIONS, type Workspace } from '../data/mock'
 import { BrandMark } from './BrandMark'
 import styles from './EmptyState.module.css'
 
-export function EmptyState({ onSuggest }: { onSuggest: (prompt: string) => void }) {
+export function EmptyState({
+  workspace,
+  onSuggest,
+}: {
+  workspace: Workspace
+  onSuggest: (prompt: string) => void
+}) {
   return (
     <div className={styles.empty}>
       <div className={`${styles.card} enter`}>
-        <BrandMark size={42} />
-        <h1 className={styles.title}>Harness</h1>
+        <div className={styles.mark}>
+          <BrandMark size={22} />
+        </div>
+        <h1 className={styles.title}>Cinder</h1>
         <p className={styles.lead}>
-          A coding-agent runtime UI. The model proposes; the harness validates and runs tools.
+          Coding-agent harness for {workspace.name}. The model proposes; the runtime validates and
+          runs tools.
         </p>
         <div className={styles.chips}>
           {SUGGESTIONS.map((item) => (

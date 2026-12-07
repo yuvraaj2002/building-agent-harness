@@ -1,7 +1,6 @@
 import { useState, type CSSProperties } from 'react'
 import type { Message, RunState, ToolCall } from '../types'
 import { formatDuration } from '../lib/transcript'
-import { BrandMark } from './BrandMark'
 import { Markdown } from './Markdown'
 import { ToolCallBlock, ToolResultBlock } from './ToolBlocks'
 import styles from './AgentRun.module.css'
@@ -54,52 +53,55 @@ export function AgentRun({
   const last = messages[messages.length - 1]
   const elapsed = startedAt != null && last ? last.created_at - startedAt : undefined
 
+  const phaseLabel =
+    live?.phase === 'tool' ? 'Executing tools' : live?.phase === 'streaming' ? 'Streaming response' : 'Thinking'
+
   return (
     <article className={styles.run} aria-busy={live ? true : undefined}>
       <header className={styles.header}>
-        <span className={styles.mark}>
-          <BrandMark size={20} />
-        </span>
-        <span className={styles.who}>Harness</span>
-        <span className={styles.model}>{model}</span>
-        {live && (
-          <span className={styles.livePhase}>
-            {live.phase === 'tool' ? 'executing tool' : live.phase === 'streaming' ? 'responding' : 'thinking'}
-          </span>
-        )}
+        <span className={styles.who}>Cinder</span>
+        <span className={styles.model}>{live ? phaseLabel : model}</span>
       </header>
 
-      <ol className={styles.steps}>
+      <div className={styles.stack}>
         {steps.map((step, i) => (
-          <li
+          <div
             key={step.key}
             className={`${styles.step} enter`}
             data-kind={step.kind}
             style={{ '--i': i < initialCount ? i : 0 } as CSSProperties}
           >
-            <span className={styles.rail} aria-hidden="true">
-              <span className={styles.node} data-node={step.node} />
-            </span>
-            <div className={styles.content}>
-              {step.kind === 'text' && <Markdown source={step.message.content} streaming={step.message.streaming} />}
-              {step.kind === 'call' && <ToolCallBlock call={step.call} />}
-              {step.kind === 'result' && (
-                <ToolResultBlock
-                  callId={step.callId}
-                  result={step.tool?.tool_result}
-                  durationMs={step.tool?.duration_ms}
-                  state={step.state}
-                />
-              )}
-              {step.kind === 'thinking' && (
-                <span className={styles.thinking}>
-                  Thinking<span className={styles.thinkingStep}>step {live?.step ?? 1}</span>
-                </span>
-              )}
-            </div>
-          </li>
+            {step.kind === 'text' && (
+              <div className={styles.response}>
+                <Markdown source={step.message.content} streaming={step.message.streaming} />
+              </div>
+            )}
+            {step.kind === 'call' && <ToolCallBlock call={step.call} />}
+            {step.kind === 'result' && (
+              <ToolResultBlock
+                callId={step.callId}
+                result={step.tool?.tool_result}
+                durationMs={step.tool?.duration_ms}
+                state={step.state}
+              />
+            )}
+            {step.kind === 'thinking' && (
+              <section className={styles.thinking} aria-label="Model thinking">
+                <div className={styles.thinkingHead}>
+                  <span className={styles.thinkingIcon} aria-hidden="true">
+                    ◇
+                  </span>
+                  <span className={styles.thinkingLabel}>Model thinking</span>
+                  <span className={styles.thinkingMeta}>step {live?.step ?? 1}</span>
+                </div>
+                <p className={styles.thinkingBody}>
+                  Planning the next tool call and validating against the registered harness tools…
+                </p>
+              </section>
+            )}
+          </div>
         ))}
-      </ol>
+      </div>
 
       {!live && modelSteps > 0 && (
         <footer className={styles.footer}>

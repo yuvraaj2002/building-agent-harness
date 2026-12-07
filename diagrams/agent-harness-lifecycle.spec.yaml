@@ -1,0 +1,40 @@
+title: "1. Request path — UI into the harness"
+layout: flow
+theme: clean
+box_width: 170
+box_height: 86
+gap: 48
+nodes:
+  - id: user
+    label: "User\nprompt + workspace"
+    kind: input
+  - id: ui
+    label: "Harness UI\ncomposer / transcript"
+    kind: api
+  - id: session_user
+    label: "Session\nappend USER message"
+    kind: storage
+  - id: runtime
+    label: "AgentRuntime\nruntime.py advance()"
+    kind: process
+  - id: model
+    label: "Model\nFakeModel / Ollama"
+    kind: model
+  - id: assistant
+    label: "Assistant Message\ncontent ± tool_calls"
+    kind: data
+edges:
+  - [user, ui]
+  - from: ui
+    to: session_user
+    label: send
+  - from: session_user
+    to: runtime
+    label: advance
+  - from: runtime
+    to: model
+    label: generate(messages)
+  - from: model
+    to: assistant
+    label: response
+note: "advance() keeps calling the model until it gets a final assistant message with no tool_calls."

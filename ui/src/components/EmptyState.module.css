@@ -6,7 +6,7 @@
 }
 
 .card {
-  width: min(100%, 560px);
+  width: min(100%, 520px);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -14,20 +14,30 @@
   gap: 14px;
 }
 
+.mark {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  background: var(--copper);
+  color: var(--copper-ink);
+  display: grid;
+  place-items: center;
+}
+
 .title {
   font-family: var(--font-display);
-  font-size: clamp(2rem, 4vw, 2.75rem);
-  font-weight: 400;
-  letter-spacing: -0.03em;
-  line-height: 1.05;
+  font-size: clamp(1.75rem, 3.5vw, 2.25rem);
+  font-weight: 600;
+  letter-spacing: -0.4px;
+  line-height: 1.15;
   color: var(--text);
 }
 
 .lead {
-  max-width: 36ch;
+  max-width: 38ch;
   color: var(--text-muted);
-  font-size: var(--text-md);
-  line-height: 1.55;
+  font-size: var(--text-sm);
+  line-height: 22px;
 }
 
 .chips {
@@ -40,11 +50,12 @@
 
 .chip {
   padding: 8px 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg-elevated);
   color: var(--text-soft);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  font-weight: 600;
   transition:
     border-color var(--dur-fast) var(--ease-out),
     background var(--dur-fast) var(--ease-out),
@@ -52,7 +63,7 @@
 }
 
 .chip:hover {
-  border-color: var(--teal-line);
-  background: var(--teal-soft);
+  border-color: var(--copper);
+  background: var(--copper-soft);
   color: var(--text);
 }

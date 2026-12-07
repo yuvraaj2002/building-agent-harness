@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createMockSessions, MODEL_NAME, uid } from '../data/mock'
+import { MODEL_NAME, uid } from '../data/mock'
 import { scriptFor, type ScriptStep } from '../lib/fakeModel'
 import type { Message, RunState, Session } from '../types'
+
+function emptySession(): Session {
+  return {
+    id: uid('s'),
+    title: 'New session',
+    model: MODEL_NAME,
+    messages: [],
+    updated_at: Date.now(),
+  }
+}
 
 function deriveTitle(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim()
@@ -13,8 +23,12 @@ function countToolCalls(session: Session | undefined): number {
 }
 
 export function useHarness() {
-  const [sessions, setSessions] = useState<Session[]>(createMockSessions)
-  const [activeId, setActiveId] = useState('demo-calculator')
+  const [boot] = useState(() => {
+    const session = emptySession()
+    return { sessions: [session], activeId: session.id }
+  })
+  const [sessions, setSessions] = useState<Session[]>(boot.sessions)
+  const [activeId, setActiveId] = useState(boot.activeId)
   const [runs, setRuns] = useState<Record<string, RunState | undefined>>({})
 
   const timers = useRef(new Map<string, Set<number>>())

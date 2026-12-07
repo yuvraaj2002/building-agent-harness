@@ -1,0 +1,41 @@
+title: "2. Tool loop — registry, result, session, model again"
+layout: flow
+theme: clean
+box_width: 170
+box_height: 86
+gap: 48
+nodes:
+  - id: branch_tools
+    label: "If tool_calls\npresent"
+    kind: note
+  - id: registry
+    label: "ToolRegistry\nexecute(tool_call)"
+    kind: process
+  - id: tool_result
+    label: "ToolResult\nsuccess or error"
+    kind: data
+  - id: tool_msg
+    label: "Session\nappend TOOL message"
+    kind: storage
+  - id: loop_model
+    label: "Model again\ngenerate(updated msgs)"
+    kind: model
+  - id: branch_done
+    label: "If no tool_calls\nfinal reply → UI"
+    kind: input
+edges:
+  - [branch_tools, registry]
+  - [registry, tool_result]
+  - from: tool_result
+    to: tool_msg
+    label: wrap
+  - from: tool_msg
+    to: loop_model
+    label: continue loop
+  - from: loop_model
+    to: branch_tools
+    label: more tools?
+  - from: loop_model
+    to: branch_done
+    label: done
+note: "TOOL messages include tool name + content so the next model turn can see the observation."

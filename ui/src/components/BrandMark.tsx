@@ -3,16 +3,25 @@ export function BrandMark({ size = 22, className }: { size?: number; className?:
     <svg
       width={size}
       height={size}
-      viewBox="0 0 32 32"
+      viewBox="0 0 24 24"
       fill="none"
       aria-hidden="true"
       focusable="false"
       className={className}
     >
-      <path d="M16 3.5 28 10l-12 6.5L4 10 16 3.5Z" fill="var(--teal)" fillOpacity="0.9" />
-      <path d="M4 15.5 16 22l12-6.5" stroke="var(--teal)" strokeOpacity="0.62" strokeWidth="1.7" strokeLinejoin="round" />
-      <path d="M4 21 16 27.5 28 21" stroke="var(--teal)" strokeOpacity="0.34" strokeWidth="1.7" strokeLinejoin="round" />
-      <circle cx="16" cy="10" r="2.1" fill="var(--copper)" />
+      <path
+        d="M12 3L4 8.5V15.5L12 21L20 15.5V8.5L12 3Z"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12 8V16M8.5 10.5L12 12.5L15.5 10.5"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   )
 }

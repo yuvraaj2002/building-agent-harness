@@ -121,3 +121,72 @@ export function CloseIcon(props: IconProps) {
     </Svg>
   )
 }
+
+export function FolderIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3.5 7.5h5l1.5 2H20.5v9.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5V7.5Z" />
+      <path d="M3.5 7.5V6A1.5 1.5 0 0 1 5 4.5h3.2L10 6.5" />
+    </Svg>
+  )
+}
+
+export function CommitIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M12 3.5v5.3M12 15.2v5.3" />
+    </Svg>
+  )
+}
+
+export function CodeIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M8 9 4.5 12 8 15M16 9l3.5 3L16 15" />
+    </Svg>
+  )
+}
+
+export function ChatIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H10l-4 3.2V16H7.5A2.5 2.5 0 0 1 5 13.5v-7Z" />
+    </Svg>
+  )
+}
+
+export function ExpandIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m7 9 5-4 5 4M7 15l5 4 5-4" />
+    </Svg>
+  )
+}
+
+export function CheckCircleIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="8" />
+      <path d="m8.5 12.2 2.4 2.4 4.6-5" strokeWidth={1.9} />
+    </Svg>
+  )
+}
+
+export function StopCircleIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="8" />
+      <rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" stroke="none" />
+    </Svg>
+  )
+}
+
+export function FileIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M7 4.5h7l4 4V19.5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-14a1 1 0 0 1 1-1Z" />
+      <path d="M14 4.5V9h4.5" />
+    </Svg>
+  )
+}
