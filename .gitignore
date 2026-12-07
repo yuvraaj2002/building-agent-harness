@@ -43,6 +43,7 @@ Thumbs.db
 *.log
 .sessions/
 .traces/
+.harness/
 *.sqlite
 *.db
 

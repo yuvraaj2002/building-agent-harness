@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from pathlib import Path
+from uuid import uuid4
+
+from harness.types import Session
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    model TEXT,
+    workspace TEXT,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    messages_json TEXT NOT NULL DEFAULT '[]'
+);
+"""
+
+
+class SessionStore:
+    """SQLite-backed session persistence for the local API bridge."""
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = db_path
+        self._lock = threading.Lock()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.execute(_SCHEMA)
+            self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def create(
+        self,
+        *,
+        model: str | None = None,
+        workspace: str | None = None,
+    ) -> Session:
+        session = Session(
+            id=str(uuid4()),
+            messages=[],
+            model=model,
+            workspace=workspace,
+        )
+        self.save(session)
+        return session
+
+    def get(self, session_id: str) -> Session | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return self._row_to_session(row)
+
+    def save(self, session: Session) -> None:
+        payload = session.model_dump(mode="json")
+        messages_json = json.dumps(payload["messages"])
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO sessions (
+                    id, created_at, updated_at, model, workspace,
+                    input_tokens, output_tokens, messages_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    updated_at = excluded.updated_at,
+                    model = excluded.model,
+                    workspace = excluded.workspace,
+                    input_tokens = excluded.input_tokens,
+                    output_tokens = excluded.output_tokens,
+                    messages_json = excluded.messages_json
+                """,
+                (
+                    session.id,
+                    payload["created_at"],
+                    payload["updated_at"],
+                    session.model,
+                    session.workspace,
+                    session.input_tokens,
+                    session.output_tokens,
+                    messages_json,
+                ),
+            )
+            self._conn.commit()
+
+    @staticmethod
+    def _row_to_session(row: sqlite3.Row) -> Session:
+        return Session.model_validate(
+            {
+                "id": row["id"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "model": row["model"],
+                "workspace": row["workspace"],
+                "input_tokens": row["input_tokens"],
+                "output_tokens": row["output_tokens"],
+                "messages": json.loads(row["messages_json"]),
+            }
+        )
