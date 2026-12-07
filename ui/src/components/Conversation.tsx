@@ -125,7 +125,7 @@ function AssistantTurn({
           .map((message) => (
             <div key={message.id}>
               {message.thinking && (
-                <details className="thinking-trace">
+                <details className="thinking-trace" open>
                   <summary>
                     <ChevronRight size={13} />
                     Thought process
@@ -166,7 +166,7 @@ function AssistantTurn({
                 : "Thinking"}
             <span className="animated-dots">…</span>
             {run.thinking && (
-              <details className="live-thinking">
+              <details className="live-thinking" open>
                 <summary>View thinking</summary>
                 <p>{run.thinking}</p>
               </details>
