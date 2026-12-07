@@ -42,6 +42,8 @@ export function mapApiMessages(apiMessages: ApiMessage[]): Message[] {
         role: 'assistant',
         content: stripLeakedThinking(m.content ?? ''),
         tool_calls: tool_calls.length ? tool_calls : undefined,
+        skipped_tool_calls: m.skipped_tool_calls,
+        stop_reason: m.stop_reason,
         created_at,
       })
       return

@@ -102,7 +102,9 @@ export function AgentRun({
   const steps = buildSteps(messages, live)
   const [initialCount] = useState(steps.length)
 
-  const modelSteps = messages.filter((m) => m.role === 'assistant').length
+  const budgetExhausted = messages.some((m) => m.stop_reason === 'budget_exhausted')
+  const modelSteps = messages.filter((m) => m.role === 'assistant' &&
+    !(m.stop_reason === 'budget_exhausted' && !m.skipped_tool_calls?.length)).length
   const toolCalls = messages.reduce((n, m) => n + (m.tool_calls?.length ?? 0), 0)
   const errors = messages.filter((m) => m.tool_result?.error != null).length
   const last = messages[messages.length - 1]
@@ -154,8 +156,8 @@ export function AgentRun({
       {!live && modelSteps > 0 && (
         <footer className={styles.footer} aria-label="Run summary">
           <span className={styles.footerDone}>
-            <CheckIcon size={12} />
-            Done
+            {!budgetExhausted && <CheckIcon size={12} />}
+            {budgetExhausted ? 'Step limit reached' : 'Done'}
           </span>
           <span className={styles.stat}>
             <strong>{modelSteps}</strong>

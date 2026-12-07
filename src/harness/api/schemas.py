@@ -17,5 +17,6 @@ class CreateSessionRequest(BaseModel):
 class CreateMessageRequest(BaseModel):
     """Body for POST /sessions/{id}/messages."""
 
+    max_steps: int = Field(default=20, ge=1, strict=True, description="Maximum model calls for this user turn.")
     content: str = Field(min_length=1, description="User prompt to append and run.")
 

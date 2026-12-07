@@ -88,3 +88,62 @@ def test_registry_execute_unknown_tool_sets_error() -> None:
     assert tool_result.tool_call_id == "call_2"
     assert tool_result.result is None
     assert tool_result.error == "unknown tool 'missing'"
+
+
+def test_budget_stops_all_proposals_on_last_step_and_resets_next_turn() -> None:
+    from harness.tools import ToolRegistry
+    from harness.types import ToolSpec
+
+    executed = []
+    registry = ToolRegistry()
+    registry.register(ToolSpec(name="record", description="record", parameters={},
+                               handler=lambda value: (executed.append(value), "recorded")[1]))
+
+    class RepeatingModel:
+        calls = 0
+
+        def generate(self, messages, *, on_token=None):
+            self.calls += 1
+            return Message(role=RoleEnum.ASSISTANT, tool_calls=[
+                ToolCall(id=f"{self.calls}-{i}", name="record", arguments={"value": i})
+                for i in range(2)
+            ])
+
+    model = RepeatingModel()
+    runtime = AgentRuntime(model, registry, max_steps=2)
+    session = Session(id="bounded", messages=[Message(role=RoleEnum.USER, content="go")])
+    events = []
+    runtime.advance(session, on_event=events.append)
+    assert model.calls == 2
+    assert executed == [0, 1]
+    assert [e.type for e in events] == ["tool_call", "tool_call", "tool_result", "tool_result", "budget_exhausted"]
+    stop = events[-1]
+    assert stop.data["steps_used"] == stop.data["max_steps"] == 2
+    assert len(stop.data["skipped_tool_calls"]) == 2
+    proposal = session.messages[-2]
+    assert proposal.tool_calls == []
+    assert len(proposal.skipped_tool_calls) == 2
+    assert proposal.stop_reason == "budget_exhausted"
+    assert "not executed" in session.messages[-1].content
+    session.append_message(Message(role=RoleEnum.USER, content="continue"))
+    runtime.advance(session)
+    assert model.calls == 4
+    assert executed == [0, 1, 0, 1]
+
+
+def test_final_answer_on_last_step_succeeds() -> None:
+    runtime = AgentRuntime(FakeModel(), build_default_registry(workspace=FIXTURE), max_steps=2)
+    session = Session(id="final", messages=[Message(role=RoleEnum.USER, content="files?")])
+    events = []
+    runtime.advance(session, on_event=events.append)
+    assert session.messages[-1].tool_calls == []
+    assert session.messages[-1].stop_reason is None
+    assert "budget_exhausted" not in [e.type for e in events]
+
+
+def test_runtime_rejects_invalid_step_limits() -> None:
+    import pytest
+
+    for limit in (0, -1, True, 1.5):
+        with pytest.raises(ValueError, match="positive integer"):
+            AgentRuntime(FakeModel(), build_default_registry(), max_steps=limit)

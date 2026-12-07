@@ -116,6 +116,16 @@ export function useHarness(repo: string) {
   const applySseEvent = useCallback(
     (sid: string, event: SseEvent) => {
       const now = Date.now()
+      if (event.event === 'budget_exhausted') {
+        appendMessages(sid, [{
+          id: uid('budget'),
+          role: 'assistant',
+          stop_reason: 'budget_exhausted',
+          content: String(event.data.message ?? 'Stopped: model step limit reached. Requested tools were not executed.'),
+          created_at: now,
+        }])
+        return
+      }
       if (event.event === 'thinking') {
         setRuns((prev) => {
           const cur = prev[sid]

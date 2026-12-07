@@ -23,6 +23,11 @@ class Message(BaseModel):
         default_factory=list,
         description="Tool invocations proposed on assistant turns; empty for other roles.",
     )
+    skipped_tool_calls: list[ToolCall] = Field(
+        default_factory=list,
+        description="Proposals not executed because the model step budget was exhausted.",
+    )
+    stop_reason: str | None = None
     created_at: datetime = Field(
         default_factory=_utc_now,
         description="UTC time this message was created.",

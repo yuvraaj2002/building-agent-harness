@@ -10,7 +10,7 @@ from harness.tools import ToolRegistry, build_default_registry
 from harness.types import Session
 
 
-def build_runtime_for_session(session: Session) -> tuple[AgentRuntime, Model, ToolRegistry]:
+def build_runtime_for_session(session: Session, *, max_steps: int = 20) -> tuple[AgentRuntime, Model, ToolRegistry]:
     """Construct model + registry + runtime for an API session."""
     workspace = Path(session.workspace) if session.workspace else None
     registry = build_default_registry(workspace=workspace)
@@ -22,4 +22,4 @@ def build_runtime_for_session(session: Session) -> tuple[AgentRuntime, Model, To
         host = os.environ.get("OLLAMA_HOST", DEFAULT_HOST)
         model = OllamaModel(registry, model=label, host=host)
 
-    return AgentRuntime(model=model, registry=registry), model, registry
+    return AgentRuntime(model=model, registry=registry, max_steps=max_steps), model, registry

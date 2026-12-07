@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable
 
 from harness.enums import RoleEnum
@@ -12,7 +13,10 @@ EventSink = Callable[[RuntimeEvent], None]
 class AgentRuntime:
     """Engine that drives one agent turn: model ↔ tools until a final reply."""
 
-    def __init__(self, model: Model, registry: ToolRegistry) -> None:
+    def __init__(self, model: Model, registry: ToolRegistry, *, max_steps: int = 20) -> None:
+        if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
+            raise ValueError("max_steps must be a positive integer")
+        self.max_steps = max_steps
         self.model = model
         self.registry = registry
 
@@ -22,7 +26,7 @@ class AgentRuntime:
         *,
         on_event: EventSink | None = None,
     ) -> list[Message]:
-        """Call the model and run tool calls until the model returns a final reply.
+        """Run at most max_steps model calls, reserving a follow-up before tools.
 
         Emits RuntimeEvents via on_event when provided (for SSE / UI bridges).
         Returns the new messages appended during this advance (assistant / tool / final).
@@ -39,11 +43,45 @@ class AgentRuntime:
             elif kind == "content":
                 emit("assistant", {"delta": delta})
 
-        while True:
+        for step in range(1, self.max_steps + 1):
             response = self.model.generate(
                 session.messages,
                 on_token=on_token if on_event is not None else None,
             )
+            if response.tool_calls and step == self.max_steps:
+                skipped = response.tool_calls
+                notice = (
+                    f"Stopped: model step limit reached ({step}/{self.max_steps}). "
+                    "The following tool calls were requested but not executed:\n"
+                    + "\n".join(
+                        f"- {call.name} {json.dumps(call.arguments, sort_keys=True)}"
+                        for call in skipped
+                    )
+                )
+                # Keep an audit record without leaving unmatched tool requests in
+                # the model conversation on the next user turn.
+                response = response.model_copy(update={
+                    "tool_calls": [],
+                    "skipped_tool_calls": skipped,
+                    "stop_reason": "budget_exhausted",
+                })
+                session.append_message(response)
+                produced.append(response)
+                stop_message = Message(
+                    role=RoleEnum.ASSISTANT, content=notice,
+                    stop_reason="budget_exhausted",
+                )
+                session.append_message(stop_message)
+                produced.append(stop_message)
+                emit("budget_exhausted", {
+                    "reason": "max_steps",
+                    "steps_used": step,
+                    "max_steps": self.max_steps,
+                    "message": notice,
+                    "skipped_tool_calls": [call.model_dump() for call in skipped],
+                })
+                break
+
             session.append_message(response)
             produced.append(response)
 

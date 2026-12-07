@@ -43,12 +43,13 @@ export async function postMessageStream(
   handlers: {
     onEvent: (event: SseEvent) => void
     signal?: AbortSignal
+    maxSteps?: number
   },
 ): Promise<void> {
   const response = await fetch(`${API_BASE}/sessions/${sessionId}/messages`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, max_steps: handlers.maxSteps }),
     signal: handlers.signal,
   })
 

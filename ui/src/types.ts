@@ -20,6 +20,8 @@ export interface Message {
   role: Role
   content: string
   tool_calls?: ToolCall[]
+  skipped_tool_calls?: ToolCall[]
+  stop_reason?: string | null
   tool_result?: ToolResult
   /** Model thinking for this assistant turn (UI-only; not in API Session yet). */
   thinking?: string

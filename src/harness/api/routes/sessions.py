@@ -94,7 +94,7 @@ def post_message(
     try:
         session.append_message(Message(role=RoleEnum.USER, content=text))
         store.save(session)
-        runtime, model, _registry = build_runtime_for_session(session)
+        runtime, model, _registry = build_runtime_for_session(session, max_steps=body.max_steps)
     except Exception:
         store.end_run(session_id)
         raise
@@ -102,7 +102,11 @@ def post_message(
     events: Queue[RuntimeEvent | object] = Queue()
     errors: list[BaseException] = []
 
+    outcome = {"status": "ok"}
+
     def on_event(event: RuntimeEvent) -> None:
+        if event.type == "budget_exhausted":
+            outcome["status"] = "budget_exhausted"
         events.put(event)
 
     def run_advance() -> None:
@@ -131,7 +135,7 @@ def post_message(
                 yield _sse("error", {"message": str(errors[0])})
                 yield _sse("done", {"run_id": run_id, "status": "error"})
             else:
-                yield _sse("done", {"run_id": run_id, "status": "ok"})
+                yield _sse("done", {"run_id": run_id, "status": outcome["status"]})
         except Exception as exc:  # noqa: BLE001 - surface stream failures on the SSE channel
             yield _sse("error", {"message": str(exc)})
             yield _sse("done", {"run_id": run_id, "status": "error"})

@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 RuntimeEventType = Literal[
     "run_started",
+    "budget_exhausted",
     "thinking",
     "tool_call",
     "tool_result",

@@ -102,3 +102,31 @@ def test_post_message_404(tmp_path: Path, monkeypatch) -> None:
             json={"content": "hello"},
         )
         assert response.status_code == 404
+
+
+def test_budget_event_and_skipped_proposals_persist(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "budget.db"))
+    with TestClient(create_app()) as client:
+        sid = client.post("/sessions", json={"repo": str(FIXTURE), "model": "fake"}).json()["id"]
+        response = client.post(f"/sessions/{sid}/messages", json={"content": "files?", "max_steps": 1})
+        events = _parse_sse(response.text)
+        assert [name for name, _ in events] == ["run_started", "budget_exhausted", "done"]
+        assert events[-1][1]["status"] == "budget_exhausted"
+        skipped = events[1][1]["skipped_tool_calls"]
+        assert skipped == [{"id": "call_1", "name": "list_files", "arguments": {"path": "."}}]
+        messages = client.get(f"/sessions/{sid}").json()["messages"]
+        assert messages[-2]["skipped_tool_calls"] == skipped
+        assert not any(m["role"] == "tool" for m in messages)
+        assert "not executed" in messages[-1]["content"]
+        # A later turn gets a fresh budget and a complete tool/result exchange.
+        followup = client.post(f"/sessions/{sid}/messages", json={"content": "try again", "max_steps": 2})
+        assert _parse_sse(followup.text)[-1][1]["status"] == "ok"
+
+
+def test_invalid_step_limits_are_rejected(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "invalid.db"))
+    with TestClient(create_app()) as client:
+        sid = client.post("/sessions", json={"model": "fake"}).json()["id"]
+        for value in (0, -1, True, 1.5, "2"):
+            response = client.post(f"/sessions/{sid}/messages", json={"content": "hello", "max_steps": value})
+            assert response.status_code == 422

@@ -13,6 +13,8 @@ export interface ApiMessage {
   content: string
   name?: string | null
   tool_calls?: ApiToolCall[]
+  skipped_tool_calls?: ApiToolCall[]
+  stop_reason?: string | null
   created_at: string
 }
 
@@ -30,6 +32,7 @@ export interface ApiSession {
 
 export type SseEventName =
   | 'run_started'
+  | 'budget_exhausted'
   | 'thinking'
   | 'tool_call'
   | 'tool_result'

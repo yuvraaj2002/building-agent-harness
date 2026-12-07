@@ -276,3 +276,36 @@ Request cooperative cancel of the active run. UI Stop button should call this.
 | 2026-04-07 | Docs aligned with StreamingResponse SSE framing, model selection table, wire-format example |
 | 2026-04-07 | UI wired to live API; CORS + Vite `/api` proxy; CLI removed — entry is `uv run harness` / `python -m harness.api` |
 | 2026-04-07 | Ollama `stream`+`think`: SSE `thinking.delta` / `assistant.delta` for live UI thinking + answer tokens |
+
+### Model step budget
+
+`POST /sessions/{id}/messages` accepts `max_steps`, a positive integer (default
+20), alongside `content`. One step is one model invocation; multiple tool calls
+in that response still use one step. The budget resets for each user turn.
+
+A final answer on the last step completes normally. If that step instead requests
+tools, none of those tools execute. The server emits `budget_exhausted` with
+`reason: "max_steps"`, `steps_used`, `max_steps`, `message`, and
+`skipped_tool_calls` (each containing `id`, `name`, `arguments`), followed by
+`done` with `status: "budget_exhausted"`.
+
+The assistant proposal is persisted with `skipped_tool_calls` and
+`stop_reason: "budget_exhausted"`, separate from executable `tool_calls`, so the
+next turn has no unanswered tool requests. A separate assistant notice explains
+which calls were not executed; the UI displays it live and after session reload.
+No `tool_call` or `tool_result` events are emitted for skipped proposals.
+This bounds model invocations, not tool batch size or wall-clock duration.
+
+#### Why model steps, rather than per-tool quotas?
+
+A cap on a tool name can block legitimate work such as reading many different
+files. Switching tools or changing arguments can also disguise a stuck loop.
+Per-tool quotas may supplement a run budget, but do not replace it. Repeated
+identical calls are a possible no-progress signal, with the caveat that workspace
+changes can make a repeated call useful.
+
+The default of 20 model steps is provisional; tune it from measured tasks.
+Follow-up work includes enforceable per-tool execution deadlines, an overall run
+deadline, cancellation of running work, and tool-count/batch limits. Stopping a
+wait is not equivalent to terminating the underlying tool. These limits and their
+values are not implemented or decided by this change.
