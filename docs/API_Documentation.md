@@ -19,6 +19,18 @@ Keep this file updated as endpoints land. Design context: [ui-sse-bridge-plan.md
 
 ---
 
+## Endpoint index
+
+| Method | Path | Status |
+|--------|------|--------|
+| `GET` | `/health` | Live |
+| `POST` | `/sessions` | Live |
+| `GET` | `/sessions/{session_id}` | Live |
+| `POST` | `/sessions/{session_id}/messages` | Live (SSE) |
+| `POST` | `/sessions/{session_id}/cancel` | Planned |
+
+---
+
 ## Live endpoints
 
 ### `GET /health`
@@ -137,33 +149,88 @@ curl -s http://127.0.0.1:8000/sessions/<session_id>
 
 ---
 
-## Planned endpoints (UI bridge)
+## Live streaming
 
-### `POST /sessions/{session_id}/messages` — **Planned**
+### `POST /sessions/{session_id}/messages` — **Live**
 
 Append a user message, run `AgentRuntime`, stream progress over **SSE**.
 
-**Request body (planned)**
+Uses `session.model`:
+
+| `session.model` | Backend |
+|-----------------|---------|
+| omitted, `""`, `fake`, or `fake-model` | `FakeModel` |
+| any other string (e.g. `qwen3:4b`) | `OllamaModel` (`OLLAMA_HOST`, default `http://localhost:11434`) |
+
+Workspace tools (`list_files`, `read_file`, `search_files`, `git_diff`) come from `session.workspace` (set via `repo` on create).
+
+**Request body**
 
 ```json
 { "content": "What files are in the workspace?" }
 ```
 
-**Response:** `text/event-stream`
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `content` | string | yes | Non-empty after trim |
 
-**Busy policy (v1):** if a run is already active for this session → `409` with `{ "error": "run_in_progress" }`.
+**Response:** `200` with `Content-Type: text/event-stream`  
+(Implemented as Starlette `StreamingResponse` with SSE framing: `event:` + `data:` lines.)
 
-#### SSE events (planned)
+**Busy policy (v1):** if a run is already active for this session → `409` JSON `{ "detail": { "error": "run_in_progress" } }` (not an SSE body).
 
-| Event | `data` payload (sketch) | When |
-|-------|-------------------------|------|
+**Errors (non-SSE JSON)**
+
+| Status | When |
+|--------|------|
+| `400` | Empty `content` |
+| `404` | Unknown session |
+| `409` | Run already in progress |
+
+After a successful accept, the user message is appended and persisted before the stream starts. On stream completion the updated session (including tool/assistant turns) is saved again.
+
+#### SSE events
+
+| Event | `data` payload | When |
+|-------|----------------|------|
 | `run_started` | `{ "run_id", "session_id" }` | Run accepted |
-| `thinking` | `{ "text" }` or `{ "delta" }` | Model reasoning (when available) |
+| `thinking` | `{ "text" }` | Assistant content on a tool-call turn (when present) |
 | `tool_call` | `{ "id", "name", "arguments" }` | Tool proposal |
-| `tool_result` | `{ "tool_call_id", "name?", "result?", "error?" }` | Registry finished |
-| `assistant` | `{ "content" }` or `{ "delta" }` | Answer text |
-| `done` | `{ "run_id", "status": "ok" \| "cancelled" }` | Run finished |
-| `error` | `{ "message" }` | Fatal failure |
+| `tool_result` | `{ "tool_call_id", "name", "result", "error" }` | Registry finished (`result` or `error` may be null) |
+| `assistant` | `{ "content" }` | Final answer (no tool_calls) |
+| `done` | `{ "run_id", "status": "ok" \| "error" }` | Run finished |
+| `error` | `{ "message" }` | Fatal failure during the run (still followed by `done`) |
+
+**Wire format example**
+
+```text
+event: run_started
+data: {"run_id":"…","session_id":"…"}
+
+event: tool_call
+data: {"id":"call_1","name":"list_files","arguments":{"path":"."}}
+
+event: tool_result
+data: {"tool_call_id":"call_1","name":"list_files","result":["README.md",…],"error":null}
+
+event: assistant
+data: {"content":"Finished. Tool reported: …"}
+
+event: done
+data: {"run_id":"…","status":"ok"}
+```
+
+**curl** (prints the event stream)
+
+```bash
+SID=$(curl -s -X POST http://127.0.0.1:8000/sessions \
+  -H 'content-type: application/json' \
+  -d '{"repo":"fixtures/calculator","model":"fake-model"}' | jq -r .id)
+
+curl -N -X POST "http://127.0.0.1:8000/sessions/$SID/messages" \
+  -H 'content-type: application/json' \
+  -d '{"content":"What files are here?"}'
+```
 
 **UI mapping**
 
@@ -172,10 +239,12 @@ Append a user message, run `AgentRuntime`, stream progress over **SSE**.
 | `thinking` | Collapsible thinking block |
 | `tool_call` | Tool call chip / JSON args |
 | `tool_result` | Tool result / error block |
-| `assistant` | Markdown assistant bubble (stream if deltas) |
+| `assistant` | Markdown assistant bubble |
 | `done` / `error` | Clear busy; enable Send |
 
 ---
+
+## Planned endpoints
 
 ### `POST /sessions/{session_id}/cancel` — **Planned**
 
@@ -187,7 +256,7 @@ Request cooperative cancel of the active run. UI Stop button should call this.
 
 1. On “New session”: `POST /sessions` with `{ repo, model }` → store `id`.
 2. On load/select: `GET /sessions/{id}` to hydrate transcript.
-3. On Send: `POST /sessions/{id}/messages` → consume SSE events into transcript (when implemented).
+3. On Send: `POST /sessions/{id}/messages` → consume SSE events into transcript.
 4. On Stop: `POST /sessions/{id}/cancel` (when implemented).
 5. On `409`: keep Send disabled / show “run in progress”.
 6. Dev: point Vite proxy or `VITE_API_BASE` at `http://127.0.0.1:8000`; CORS may be added when the UI is wired.
@@ -199,3 +268,5 @@ Request cooperative cancel of the active run. UI Stop button should call this.
 | Date | Change |
 |------|--------|
 | 2026-04-07 | Initial doc: live `/health`, `POST/GET /sessions` (SQLite); planned messages SSE + cancel |
+| 2026-04-07 | Live `POST /sessions/{id}/messages` SSE (`run_started`, `thinking`, `tool_call`, `tool_result`, `assistant`, `done`, `error`) |
+| 2026-04-07 | Docs aligned with StreamingResponse SSE framing, model selection table, wire-format example |

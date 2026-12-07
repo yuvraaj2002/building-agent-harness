@@ -12,3 +12,10 @@ class CreateSessionRequest(BaseModel):
         default=None,
         description="Optional model label stored on the session (e.g. qwen3:4b).",
     )
+
+
+class CreateMessageRequest(BaseModel):
+    """Body for POST /sessions/{id}/messages."""
+
+    content: str = Field(min_length=1, description="User prompt to append and run.")
+

@@ -28,6 +28,7 @@ class SessionStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._lock = threading.Lock()
+        self._busy: set[str] = set()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -38,6 +39,19 @@ class SessionStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def begin_run(self, session_id: str) -> bool:
+        """Mark session busy. Returns False if a run is already active."""
+        with self._lock:
+            if session_id in self._busy:
+                return False
+            self._busy.add(session_id)
+            return True
+
+    def end_run(self, session_id: str) -> None:
+        with self._lock:
+            self._busy.discard(session_id)
+
 
     def create(
         self,

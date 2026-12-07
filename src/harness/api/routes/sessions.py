@@ -1,13 +1,28 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 
 from harness.api.deps import get_session_store
-from harness.api.schemas import CreateSessionRequest
+from harness.api.runtime_factory import build_runtime_for_session
+from harness.api.schemas import CreateMessageRequest, CreateSessionRequest
 from harness.api.store import SessionStore
-from harness.types import Session
+from harness.enums import RoleEnum
+from harness.events import RuntimeEvent
+from harness.providers import OllamaModel
+from harness.types import Message, Session
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
+
+
+def _sse(event: str, data: dict) -> str:
+    payload = json.dumps(data, default=str)
+    return f"event: {event}\ndata: {payload}\n\n"
 
 
 @router.post("", response_model=Session, status_code=status.HTTP_201_CREATED)
@@ -42,3 +57,71 @@ def get_session(
             detail=f"session not found: {session_id}",
         )
     return session
+
+
+@router.post("/{session_id}/messages")
+def post_message(
+    session_id: str,
+    body: CreateMessageRequest,
+    store: SessionStore = Depends(get_session_store),
+) -> StreamingResponse:
+    """Append a user message, run AgentRuntime, stream harness events as SSE."""
+    text = body.content.strip()
+    if not text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="content must not be empty",
+        )
+
+    session = store.get(session_id)
+    if session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"session not found: {session_id}",
+        )
+
+    if not store.begin_run(session_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": "run_in_progress"},
+        )
+
+    run_id = str(uuid4())
+    try:
+        session.append_message(Message(role=RoleEnum.USER, content=text))
+        store.save(session)
+        runtime, model, _registry = build_runtime_for_session(session)
+    except Exception:
+        store.end_run(session_id)
+        raise
+
+    collected: list[RuntimeEvent] = []
+
+    def on_event(event: RuntimeEvent) -> None:
+        collected.append(event)
+
+    def event_stream() -> Iterator[str]:
+        try:
+            yield _sse("run_started", {"run_id": run_id, "session_id": session_id})
+            runtime.advance(session, on_event=on_event)
+            store.save(session)
+            for event in collected:
+                yield _sse(event.type, event.data)
+            yield _sse("done", {"run_id": run_id, "status": "ok"})
+        except Exception as exc:  # noqa: BLE001 - surface run failures on the SSE channel
+            yield _sse("error", {"message": str(exc)})
+            yield _sse("done", {"run_id": run_id, "status": "error"})
+        finally:
+            store.end_run(session_id)
+            if isinstance(model, OllamaModel):
+                model.close()
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

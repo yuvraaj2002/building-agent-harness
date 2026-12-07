@@ -18,8 +18,12 @@ def test_advance_runs_tool_call_then_final_assistant_reply() -> None:
         model=FakeModel(),
         registry=build_default_registry(workspace=FIXTURE),
     )
+    events: list[str] = []
 
-    produced = runtime.advance(session)
+    produced = runtime.advance(
+        session,
+        on_event=lambda event: events.append(event.type),
+    )
 
     assert len(produced) == 3
     assert [message.role for message in produced] == [
@@ -43,6 +47,7 @@ def test_advance_runs_tool_call_then_final_assistant_reply() -> None:
 
     assert session.messages[0].role == RoleEnum.USER
     assert session.messages[1:] == produced
+    assert events == ["tool_call", "tool_result", "assistant"]
 
 
 def test_advance_stops_when_model_returns_no_tool_calls() -> None:
