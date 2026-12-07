@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
-import { APP_VERSION, type Workspace } from '../data/mock'
+import type { Workspace } from '../data/mock'
 import type { Session } from '../types'
 import { BrandMark } from './BrandMark'
-import { CheckCircleIcon, CheckIcon, ExpandIcon, FolderIcon, PlusIcon } from './Icons'
+import { ExpandIcon, FolderIcon, PlusIcon } from './Icons'
+import {
+  GlassMenu,
+  GlassMenuContent,
+  GlassMenuLabel,
+  GlassMenuRadioGroup,
+  GlassMenuRadioItem,
+  GlassMenuTrigger,
+} from '@/components/glassyui/glass-menu'
 import styles from './Sidebar.module.css'
 
 function relativeTime(ts: number): string {
@@ -36,118 +43,93 @@ export function Sidebar({
   onSelect: (id: string) => void
   onNew: () => void
 }) {
-  const [menuOpen, setMenuOpen] = useState(false)
-  const pickerRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!menuOpen) return
-    const onPointer = (event: MouseEvent) => {
-      if (!pickerRef.current?.contains(event.target as Node)) setMenuOpen(false)
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false)
-    }
-    document.addEventListener('mousedown', onPointer)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onPointer)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [menuOpen])
-
   return (
-    <aside className={`${styles.sidebar} ${open ? styles.sidebarOpen : ''}`} aria-label="Workspace">
-      <div className={styles.top}>
-        <div className={styles.brand}>
-          <div className={styles.brandMark}>
-            <BrandMark size={16} />
-          </div>
-          <span className={styles.brandName}>Cinder</span>
-          <span className={styles.version}>{APP_VERSION}</span>
+    <aside
+      className={`${styles.sidebar} ${open ? styles.sidebarOpen : ''}`}
+      aria-label="Workspace"
+    >
+      <header className={styles.brand}>
+        <div className={styles.brandMarkWrap}>
+          <BrandMark size={16} className={styles.brandMark} />
         </div>
+        <span className={styles.brandName}>Cinder</span>
+      </header>
 
-        <div className={styles.workspace} ref={pickerRef}>
-          <span className={styles.sectionLabel}>Workspace</span>
-          <button
-            type="button"
-            className={styles.wsTrigger}
-            aria-expanded={menuOpen}
-            aria-haspopup="listbox"
-            onClick={() => setMenuOpen((v) => !v)}
-          >
-            <div className={styles.wsCurrent}>
-              <FolderIcon size={18} className={styles.wsIcon} />
-              <div className={styles.wsText}>
+      <button type="button" className={styles.newChat} onClick={onNew}>
+        <PlusIcon size={16} />
+        New session
+      </button>
+
+      <section className={styles.section} aria-label="Workspace">
+        <span className={styles.sectionLabel}>Workspace</span>
+        <GlassMenu>
+          <GlassMenuTrigger asChild>
+            <button type="button" className={styles.wsTrigger}>
+              <span className={styles.wsIconWrap}>
+                <FolderIcon size={14} className={styles.wsIcon} />
+              </span>
+              <span className={styles.wsCopy}>
                 <span className={styles.wsName}>{workspace.name}</span>
-                <span className={styles.wsPath}>{workspace.path}</span>
-              </div>
-            </div>
-            <ExpandIcon size={18} className={styles.wsChevron} />
-          </button>
+                <span className={styles.wsBranch}>{workspace.branch}</span>
+              </span>
+              <ExpandIcon size={14} className={styles.wsChevron} />
+            </button>
+          </GlassMenuTrigger>
+          <GlassMenuContent align="start" className={styles.wsMenu}>
+            <GlassMenuLabel>Workspaces</GlassMenuLabel>
+            <GlassMenuRadioGroup value={workspace.id} onValueChange={onSelectWorkspace}>
+              {workspaces.map((ws) => (
+                <GlassMenuRadioItem key={ws.id} value={ws.id}>
+                  <span className={styles.wsOptionName}>{ws.name}</span>
+                  <span className={styles.wsOptionPath}>{ws.path}</span>
+                </GlassMenuRadioItem>
+              ))}
+            </GlassMenuRadioGroup>
+          </GlassMenuContent>
+        </GlassMenu>
+      </section>
 
-          {menuOpen ? (
-            <div className={styles.wsMenu} role="listbox" aria-label="Workspaces">
-              {workspaces.map((ws) => {
-                const selected = ws.id === workspace.id
-                return (
-                  <button
-                    key={ws.id}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    className={styles.wsOption}
-                    onClick={() => {
-                      onSelectWorkspace(ws.id)
-                      setMenuOpen(false)
-                    }}
-                  >
-                    <div className={styles.wsText}>
-                      <span className={styles.wsName}>{ws.name}</span>
-                      <span className={styles.wsPath}>{ws.path}</span>
-                    </div>
-                    {selected ? <CheckIcon size={16} className={styles.wsCheck} /> : null}
-                  </button>
-                )
-              })}
-            </div>
-          ) : null}
+      <nav className={styles.nav} aria-label="Recent sessions">
+        <div className={styles.navHead}>
+          <span className={styles.sectionLabel}>Recent</span>
+          {sessions.length > 0 ? <span className={styles.sectionCount}>{sessions.length}</span> : null}
         </div>
 
-        <button type="button" className={styles.newChat} onClick={onNew}>
-          <PlusIcon size={18} />
-          New session
-        </button>
-
-        <nav className={styles.list} aria-label="Recent sessions">
-          <span className={styles.sectionLabel}>Recent runs</span>
-          {sessions.map((session) => {
-            const active = session.id === activeId
-            const streaming = session.id === busyId
-            return (
-              <button
-                key={session.id}
-                type="button"
-                className={`${styles.item} ${active ? styles.itemActive : ''}`}
-                onClick={() => onSelect(session.id)}
-                aria-current={active ? 'page' : undefined}
-              >
-                <header className={styles.itemHead}>
-                  <span className={styles.itemTitle}>{session.title}</span>
-                  {streaming ? <span className={styles.liveDot} aria-label="Streaming" /> : null}
-                </header>
-                <span className={styles.itemMeta}>
-                  {workspace.name} · {streaming ? 'active' : relativeTime(session.updated_at)}
-                </span>
-              </button>
-            )
-          })}
-        </nav>
-      </div>
-
-      <div className={styles.footer}>
-        <span className={styles.footerMeta}>{workspace.meta}</span>
-        <CheckCircleIcon size={16} className={styles.footerOk} />
-      </div>
+        <div className={styles.scroll}>
+          {sessions.length === 0 ? (
+            <p className={styles.empty}>No sessions yet</p>
+          ) : (
+            sessions.map((session) => {
+              const active = session.id === activeId
+              const streaming = session.id === busyId
+              return (
+                <button
+                  key={session.id}
+                  type="button"
+                  className={`${styles.item} ${active ? styles.itemActive : ''}`}
+                  onClick={() => onSelect(session.id)}
+                  aria-current={active ? 'page' : undefined}
+                >
+                  <span className={styles.itemRail} aria-hidden="true" />
+                  <span className={styles.itemBody}>
+                    <span className={styles.itemTitle}>{session.title}</span>
+                    <span className={styles.itemMeta}>
+                      {streaming ? (
+                        <>
+                          <span className={styles.liveDot} aria-hidden="true" />
+                          active
+                        </>
+                      ) : (
+                        relativeTime(session.updated_at)
+                      )}
+                    </span>
+                  </span>
+                </button>
+              )
+            })
+          )}
+        </div>
+      </nav>
     </aside>
   )
 }

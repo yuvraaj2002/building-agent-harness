@@ -10,6 +10,18 @@ function deriveTitle(text: string): string {
   return line.length > 44 ? `${line.slice(0, 43).trimEnd()}…` : line
 }
 
+/** Re-attach client-only thinking after GET /sessions replaces the transcript. */
+function mergeAssistantThinking(previous: Message[], next: Message[]): Message[] {
+  const prior = previous.filter((m) => m.role === 'assistant' && m.thinking?.trim()).map((m) => m.thinking!.trim())
+  if (prior.length === 0) return next
+  let i = 0
+  return next.map((message) => {
+    if (message.role !== 'assistant') return message
+    const thinking = prior[i++]
+    return thinking ? { ...message, thinking } : message
+  })
+}
+
 export function useHarness(repo: string) {
   const [sessions, setSessions] = useState<Session[]>([])
   const [activeId, setActiveId] = useState('')
@@ -90,6 +102,17 @@ export function useHarness(repo: string) {
     }
   }, [createRemoteSession])
 
+  const takeThinking = useCallback((sid: string): string | undefined => {
+    const text = runsRef.current[sid]?.thinking?.trim()
+    if (!text) return undefined
+    setRuns((prev) => {
+      const cur = prev[sid]
+      if (!cur) return prev
+      return { ...prev, [sid]: { ...cur, thinking: undefined } }
+    })
+    return text
+  }, [])
+
   const applySseEvent = useCallback(
     (sid: string, event: SseEvent) => {
       const now = Date.now()
@@ -109,6 +132,7 @@ export function useHarness(repo: string) {
         return
       }
       if (event.event === 'tool_call') {
+        const pinnedThinking = takeThinking(sid)
         setRuns((prev) => {
           const cur = prev[sid]
           return {
@@ -129,6 +153,7 @@ export function useHarness(repo: string) {
             if (last?.role === 'assistant' && (last.tool_calls?.length ?? 0) > 0 && !last.content) {
               messages[messages.length - 1] = {
                 ...last,
+                thinking: last.thinking ?? pinnedThinking,
                 tool_calls: [...(last.tool_calls ?? []), call],
               }
             } else {
@@ -136,6 +161,7 @@ export function useHarness(repo: string) {
                 id: uid('a'),
                 role: 'assistant',
                 content: '',
+                thinking: pinnedThinking,
                 tool_calls: [call],
                 created_at: now,
               })
@@ -172,6 +198,7 @@ export function useHarness(repo: string) {
         const delta = event.data.delta
         if (delta != null) {
           const chunk = String(delta)
+          const pinnedThinking = takeThinking(sid)
           setRuns((prev) => {
             const cur = prev[sid]
             return {
@@ -188,12 +215,14 @@ export function useHarness(repo: string) {
                 messages[messages.length - 1] = {
                   ...last,
                   content: last.content + chunk,
+                  thinking: last.thinking ?? pinnedThinking,
                 }
               } else {
                 messages.push({
                   id: uid('a'),
                   role: 'assistant',
                   content: chunk,
+                  thinking: pinnedThinking,
                   streaming: true,
                   created_at: now,
                 })
@@ -205,6 +234,7 @@ export function useHarness(repo: string) {
         }
 
         const content = stripLeakedThinking(String(event.data.content ?? ''))
+        const pinnedThinking = takeThinking(sid)
         setRuns((prev) => {
           const cur = prev[sid]
           return {
@@ -221,6 +251,7 @@ export function useHarness(repo: string) {
               messages[messages.length - 1] = {
                 ...last,
                 content,
+                thinking: last.thinking ?? pinnedThinking,
                 streaming: false,
               }
             } else {
@@ -228,6 +259,7 @@ export function useHarness(repo: string) {
                 id: uid('a'),
                 role: 'assistant',
                 content,
+                thinking: pinnedThinking,
                 created_at: now,
               })
             }
@@ -236,7 +268,7 @@ export function useHarness(repo: string) {
         )
       }
     },
-    [appendMessages],
+    [appendMessages, takeThinking],
   )
 
   const send = useCallback(
@@ -288,7 +320,12 @@ export function useHarness(repo: string) {
           const api = await getSession(session.id)
           const title =
             session.messages.length === 0 ? deriveTitle(text) : session.title
-          replaceSession(mapApiSession(api, title === 'New session' ? deriveTitle(text) : title))
+          const mapped = mapApiSession(api, title === 'New session' ? deriveTitle(text) : title)
+          const previous = sessionsRef.current.find((s) => s.id === session.id)?.messages ?? []
+          replaceSession({
+            ...mapped,
+            messages: mergeAssistantThinking(previous, mapped.messages),
+          })
         } catch {
           /* keep streamed transcript */
         }

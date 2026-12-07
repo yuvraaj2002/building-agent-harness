@@ -1,7 +1,8 @@
 .md {
   color: var(--text);
   font-size: var(--text-sm);
-  line-height: 22px;
+  line-height: 1.55;
+  letter-spacing: -0.015em;
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }

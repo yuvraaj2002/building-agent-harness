@@ -1,17 +1,16 @@
 .call {
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   overflow: hidden;
-  transition: border-color var(--dur-fast) var(--ease-out);
 }
 
 .call[data-running] {
-  border-color: var(--copper);
+  border-color: var(--teal-line);
 }
 
 .call[data-tone='error'] {
-  border-color: color-mix(in srgb, var(--error) 45%, var(--border));
+  border-color: var(--error-line);
 }
 
 .head {
@@ -27,13 +26,13 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--gutter-sm);
-  padding: var(--gutter-sm) var(--gutter-lg);
+  gap: 8px;
+  padding: 8px 12px;
   text-align: left;
 }
 
 .toggle:hover {
-  background: var(--bg-sidebar);
+  background: var(--surface-hover);
 }
 
 .glyph,
@@ -49,12 +48,8 @@
   color: var(--teal);
 }
 
-.glyphOk {
-  color: var(--teal);
-}
-
 .glyphHot {
-  color: var(--copper);
+  color: var(--accent);
 }
 
 .glyphError {
@@ -70,7 +65,7 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: 500;
-  line-height: 20px;
+  letter-spacing: -0.03em;
   color: var(--text);
 }
 
@@ -82,15 +77,14 @@
   text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
-  line-height: 18px;
   color: var(--text-faint);
+  letter-spacing: -0.02em;
 }
 
 .meta {
   flex: none;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
-  line-height: 18px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
@@ -100,11 +94,10 @@
 .badgeError {
   display: inline-flex;
   align-items: center;
-  padding: 2px var(--gutter-sm);
+  padding: 1px 7px;
   border-radius: 999px;
   font-size: var(--text-2xs);
   font-weight: 600;
-  letter-spacing: 0.3px;
   line-height: 16px;
 }
 
@@ -114,8 +107,8 @@
 }
 
 .badgeHot {
-  background: var(--copper);
-  color: var(--copper-ink);
+  background: var(--ink);
+  color: var(--ink-on);
 }
 
 .badgeError {
@@ -150,10 +143,11 @@
 
 .body {
   margin: 0;
-  padding: var(--gutter-sm) var(--gutter-lg);
+  padding: 8px 12px;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
-  line-height: 20px;
+  line-height: 1.55;
+  letter-spacing: -0.02em;
   color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
@@ -172,15 +166,12 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin: 0 0 8px 12px;
+  margin: 0 0 8px 10px;
   padding: 3px 8px 3px 4px;
   border-radius: var(--radius-xs);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   color: var(--text-muted);
-  transition:
-    color var(--dur-fast) ease,
-    background-color var(--dur-fast) ease;
 }
 
 .more:hover {
@@ -199,15 +190,15 @@
 .shimmer {
   display: grid;
   gap: 7px;
-  padding: 2px 16px 14px 16px;
+  padding: 2px 12px 12px;
   border-top: 1px solid var(--border);
   background: var(--code-bg);
 }
 
 .shimmer span {
-  height: 7px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, var(--surface-active) 0%, var(--copper-soft) 40%, var(--surface-active) 80%);
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--surface-active) 0%, var(--accent-soft) 40%, var(--surface-active) 80%);
   background-size: 220% 100%;
   animation: sweep 1.3s linear infinite;
 }

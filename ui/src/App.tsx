@@ -4,7 +4,9 @@ import { Composer } from './components/Composer'
 import { EmptyState } from './components/EmptyState'
 import { Sidebar } from './components/Sidebar'
 import { Transcript } from './components/Transcript'
-import { ChatIcon, CodeIcon, CommitIcon, MoonIcon, SidebarIcon, SunIcon } from './components/Icons'
+import { ChatIcon, CodeIcon, MoonIcon, SidebarIcon, SunIcon } from './components/Icons'
+import { GlassAlert } from '@/components/glassyui/glass-alert'
+import { GlassSpinner } from '@/components/glassyui/glass-spinner'
 import { WORKSPACES } from './data/mock'
 import { useHarness } from './hooks/useHarness'
 import { useMediaQuery } from './hooks/useMediaQuery'
@@ -14,12 +16,13 @@ import styles from './App.module.css'
 type MainTab = 'agent' | 'coding'
 
 export default function App() {
-  const { theme, setTheme } = useTheme()
+  const { theme, toggleTheme } = useTheme()
   const compact = useMediaQuery('(max-width: 860px)')
   const [navOpen, setNavOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [workspaceId, setWorkspaceId] = useState(WORKSPACES[0].id)
   const [tab, setTab] = useState<MainTab>('agent')
+  const [sendErrorDismissed, setSendErrorDismissed] = useState(false)
 
   const workspace = useMemo(
     () => WORKSPACES.find((w) => w.id === workspaceId) ?? WORKSPACES[0],
@@ -46,6 +49,10 @@ export default function App() {
     workspaceBoot.current = workspace.id
     void resetForWorkspace()
   }, [workspace.id, resetForWorkspace])
+
+  useEffect(() => {
+    setSendErrorDismissed(false)
+  }, [sendError])
 
   const busy = Boolean(activeRun)
   const empty = (activeSession?.messages.length ?? 0) === 0
@@ -103,120 +110,123 @@ export default function App() {
           <div className={styles.topLeft}>
             <button
               type="button"
-              className={styles.menuBtn}
+              className={styles.iconBtn}
               aria-label="Open sidebar"
               onClick={() => setNavOpen(true)}
+              data-mobile-only
             >
               <SidebarIcon size={18} />
             </button>
-            <h1 className={styles.title}>{activeSession?.title ?? 'New session'}</h1>
-            <span className={styles.branch}>
-              <CommitIcon size={14} />
-              <span>{workspace.branch}</span>
-            </span>
-          </div>
-
-          <div className={styles.topRight}>
-            <span className={`${styles.statusBadge} ${busy ? styles.statusLive : ''}`} role="status">
-              <span className={styles.statusDot} aria-hidden="true" />
-              {statusLabel}
-              {busy && activeRun ? ` · step ${activeRun.step}` : null}
-            </span>
-
-            <span className={styles.modelPill}>{activeSession?.model ?? DEFAULT_FALLBACK_MODEL}</span>
-
-            <div className={styles.themeSwitch} role="group" aria-label="Color theme">
+            <div className={styles.tabs} role="tablist" aria-label="Main views">
               <button
                 type="button"
-                className={styles.themeBtn}
-                aria-pressed={theme === 'light'}
-                data-active={theme === 'light' || undefined}
-                onClick={() => setTheme('light')}
+                role="tab"
+                aria-selected={tab === 'agent'}
+                className={`${styles.tab} ${tab === 'agent' ? styles.tabActive : ''}`}
+                onClick={() => setTab('agent')}
               >
-                <SunIcon size={15} />
-                Light
+                <ChatIcon size={14} />
+                Chat
               </button>
               <button
                 type="button"
-                className={styles.themeBtn}
-                aria-pressed={theme === 'dark'}
-                data-active={theme === 'dark' || undefined}
-                onClick={() => setTheme('dark')}
+                role="tab"
+                aria-selected={tab === 'coding'}
+                className={`${styles.tab} ${tab === 'coding' ? styles.tabActive : ''}`}
+                onClick={() => setTab('coding')}
               >
-                <MoonIcon size={15} />
-                Dark
+                <CodeIcon size={14} />
+                Files
               </button>
             </div>
           </div>
+
+          <div className={styles.topRight}>
+            <span
+              className={styles.signal}
+              role="status"
+              aria-label={
+                busy && activeRun
+                  ? `${statusLabel}, step ${activeRun.step}`
+                  : statusLabel
+              }
+              data-tone={busy ? 'live' : bootError ? 'error' : booting ? 'boot' : 'ok'}
+              title={statusLabel}
+            >
+              <span className={styles.signalMark} aria-hidden="true">
+                <span className={styles.signalRing} />
+                <span className={styles.signalRing} />
+                <span className={styles.signalCore} />
+              </span>
+              {(busy || bootError || booting) && (
+                <span className={styles.signalLabel}>
+                  {booting && !busy ? <GlassSpinner size="sm" label={statusLabel} /> : null}
+                  {statusLabel}
+                  {busy && activeRun ? ` · ${activeRun.step}` : null}
+                </span>
+              )}
+            </span>
+
+            <button
+              type="button"
+              className={styles.iconBtn}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              onClick={toggleTheme}
+            >
+              {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
+            </button>
+          </div>
         </header>
 
-        <div className={styles.tabs} role="tablist" aria-label="Main views">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'agent'}
-            className={`${styles.tab} ${tab === 'agent' ? styles.tabActive : ''}`}
-            onClick={() => setTab('agent')}
-          >
-            <ChatIcon size={16} />
-            Agent
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'coding'}
-            className={`${styles.tab} ${tab === 'coding' ? styles.tabActive : ''}`}
-            onClick={() => setTab('coding')}
-          >
-            <CodeIcon size={16} />
-            Coding
-          </button>
-        </div>
-
-        {bootError ? (
-          <div style={{ padding: '2rem', maxWidth: '40rem' }} role="alert">
-            <p>
-              Cannot reach the harness API. Start it from the repo root with{' '}
-              <code>uv run harness</code> (or <code>uv run python -m harness.api</code>), then
-              reload.
-            </p>
-            <p style={{ opacity: 0.7, fontSize: '0.9em' }}>{bootError}</p>
-          </div>
-        ) : tab === 'agent' ? (
-          <>
-            {sendError ? (
-              <div style={{ padding: '0.75rem 1.25rem', color: 'var(--text-muted)' }} role="status">
-                {sendError}
-              </div>
-            ) : null}
-            {booting && empty ? (
-              <div style={{ padding: '2rem', opacity: 0.7 }}>Connecting to harness API…</div>
-            ) : empty && !busy ? (
-              <EmptyState
+        <div className={styles.stage}>
+          {bootError ? (
+            <div className={styles.alertWrap}>
+              <GlassAlert tone="danger" title="Harness API unreachable">
+                Start it from the repo root with <code>uv run harness</code>, then reload.
+                <p className={styles.alertDetail}>{bootError}</p>
+              </GlassAlert>
+            </div>
+          ) : tab === 'agent' ? (
+            <>
+              {sendError && !sendErrorDismissed ? (
+                <div className={styles.banner} role="status">
+                  <span>{sendError}</span>
+                  <button type="button" className={styles.bannerDismiss} onClick={() => setSendErrorDismissed(true)}>
+                    Dismiss
+                  </button>
+                </div>
+              ) : null}
+              {booting && empty ? (
+                <div className={styles.boot} aria-busy="true">
+                  <GlassSpinner size="md" label="Connecting" />
+                  <p>Connecting to harness API…</p>
+                </div>
+              ) : empty && !busy ? (
+                <EmptyState
+                  workspace={workspace}
+                  onSuggest={(prompt) => {
+                    setDraft('')
+                    void send(prompt)
+                  }}
+                />
+              ) : (
+                activeSession && <Transcript session={activeSession} run={activeRun} />
+              )}
+              <Composer
+                busy={busy || booting}
                 workspace={workspace}
-                onSuggest={(prompt) => {
-                  setDraft('')
-                  void send(prompt)
-                }}
+                draft={draft}
+                setDraft={setDraft}
+                onSend={(text) => void send(text)}
+                onStop={stop}
               />
-            ) : (
-              activeSession && <Transcript session={activeSession} run={activeRun} />
-            )}
-            <Composer
-              busy={busy || booting}
-              workspace={workspace}
-              draft={draft}
-              setDraft={setDraft}
-              onSend={(text) => void send(text)}
-              onStop={stop}
-            />
-          </>
-        ) : (
-          <CodingPanel session={activeSession} workspace={workspace} />
-        )}
+            </>
+          ) : (
+            <CodingPanel session={activeSession} workspace={workspace} />
+          )}
+        </div>
       </div>
     </div>
   )
 }
 
-const DEFAULT_FALLBACK_MODEL = 'qwen3:4b'

@@ -10,6 +10,11 @@ body,
   height: 100%;
 }
 
+#root {
+  position: relative;
+  z-index: 1;
+}
+
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -21,16 +26,13 @@ body {
   color: var(--text);
   font-family: var(--font-ui);
   font-size: var(--text-sm);
-  line-height: 1.55;
+  line-height: 1.5;
   font-weight: 400;
-  letter-spacing: 0;
+  letter-spacing: -0.015em;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   overflow: hidden;
-  transition:
-    background-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
 }
 
 h1,
@@ -66,14 +68,21 @@ kbd {
 }
 
 ::selection {
-  background: var(--copper-soft);
+  background: var(--accent-soft);
   color: var(--text);
 }
 
-:focus-visible {
-  outline: 2px solid var(--copper);
+:focus-visible:not(textarea):not(input):not(select) {
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
   border-radius: var(--radius-xs);
+}
+
+textarea:focus,
+textarea:focus-visible,
+input:focus,
+input:focus-visible {
+  outline: none;
 }
 
 * {
@@ -107,17 +116,27 @@ kbd {
 
 .enter {
   animation: enter var(--dur-slow) var(--ease-out) both;
-  animation-delay: calc(min(var(--i, 0), 8) * 32ms);
+  animation-delay: calc(min(var(--i, 0), 8) * 28ms);
 }
 
 @keyframes enter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
   }
 }
 
@@ -138,13 +157,13 @@ kbd {
   height: 1em;
   margin-left: 2px;
   vertical-align: text-bottom;
-  background: var(--copper);
+  background: var(--accent);
   animation: blink-caret 1s steps(1, end) infinite;
 }
 
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 360ms;
+  animation-duration: 280ms;
   animation-timing-function: var(--ease-in-out);
 }
 
@@ -153,11 +172,11 @@ kbd {
 .theme-fading *::before,
 .theme-fading *::after {
   transition:
-    background-color 320ms var(--ease-in-out),
-    border-color 320ms var(--ease-in-out),
-    color 320ms var(--ease-in-out),
-    fill 320ms var(--ease-in-out),
-    stroke 320ms var(--ease-in-out) !important;
+    background-color 280ms var(--ease-in-out),
+    border-color 280ms var(--ease-in-out),
+    color 280ms var(--ease-in-out),
+    fill 280ms var(--ease-in-out),
+    stroke 280ms var(--ease-in-out) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -32,7 +32,9 @@ export function Transcript({ session, run }: { session: Session; run?: RunState 
           if (turn.kind === 'user') {
             return (
               <div key={turn.key} className={`${styles.userRow} enter`} style={style}>
-                <p className={styles.userBubble}>{turn.message.content}</p>
+                <div className={styles.userBubble}>
+                  <p className={styles.userText}>{turn.message.content}</p>
+                </div>
               </div>
             )
           }

@@ -21,6 +21,8 @@ export interface Message {
   content: string
   tool_calls?: ToolCall[]
   tool_result?: ToolResult
+  /** Model thinking for this assistant turn (UI-only; not in API Session yet). */
+  thinking?: string
   created_at: number
   duration_ms?: number
   streaming?: boolean

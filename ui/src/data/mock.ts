@@ -12,7 +12,6 @@ export interface Workspace {
   /** Path passed as `repo` to POST /sessions (resolved by the API process cwd). */
   path: string
   branch: string
-  meta: string
 }
 
 export const WORKSPACES: Workspace[] = [
@@ -21,7 +20,6 @@ export const WORKSPACES: Workspace[] = [
     name: 'calculator',
     path: 'fixtures/calculator',
     branch: 'main',
-    meta: 'fixture · Python',
   },
 ]
 
@@ -32,9 +30,9 @@ export function uid(prefix = 'm'): string {
 }
 
 export const SUGGESTIONS: { label: string; prompt: string }[] = [
-  { label: 'List workspace', prompt: 'What files are in the workspace?' },
-  { label: 'Read README', prompt: 'Read README.md and summarize the known issue.' },
-  { label: 'Search divide', prompt: 'Search the repo for divide and explain the bug.' },
+  { label: 'Explore the repo', prompt: 'List the top-level files and summarize what this project looks like.' },
+  { label: 'Find open issues', prompt: 'Scan the repo for TODOs, FIXMEs, and known issues, then summarize them.' },
+  { label: 'Review recent changes', prompt: 'Show a concise git diff summary of recent local changes.' },
 ]
 
 /** Seed files for the Coding tab before any tool results arrive. */

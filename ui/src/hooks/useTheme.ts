@@ -1,74 +1,58 @@
 import { useCallback, useEffect, useState } from 'react'
-import { flushSync } from 'react-dom'
+import { useOptionalPreferences } from '@/components/glassyui/glass-provider'
 
 export type Theme = 'light' | 'dark'
 
 const STORAGE_KEY = 'cinder-theme'
-const LEGACY_KEY = 'harness-theme'
-const THEME_COLOR: Record<Theme, string> = { dark: '#1a110f', light: '#fff8f6' }
 
-function isTheme(value: unknown): value is Theme {
-  return value === 'light' || value === 'dark'
+const THEME_COLORS: Record<Theme, string> = {
+  light: '#f4f5f7',
+  dark: '#0c0f14',
 }
 
-function initialTheme(): Theme {
-  const fromDom = document.documentElement.dataset.theme
-  if (isTheme(fromDom)) return fromDom
+function readStoredTheme(): Theme | null {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_KEY)
-    if (isTheme(stored)) return stored
+    const value = localStorage.getItem(STORAGE_KEY)
+    if (value === 'light' || value === 'dark') return value
   } catch {
     /* storage unavailable */
   }
-  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+  return null
 }
 
-function applyToDocument(theme: Theme) {
+function systemTheme(): Theme {
+  if (typeof window === 'undefined') return 'light'
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+function applyTheme(theme: Theme) {
   const root = document.documentElement
   root.dataset.theme = theme
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[theme])
-}
-
-type ViewTransitionDocument = Document & {
-  startViewTransition?: (update: () => void) => unknown
+  root.dataset.lgTheme = theme
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLORS[theme])
+  try {
+    localStorage.setItem(STORAGE_KEY, theme)
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 export function useTheme() {
-  const [theme, setThemeState] = useState<Theme>(initialTheme)
+  const [theme, setThemeState] = useState<Theme>(() => readStoredTheme() ?? systemTheme())
+  const { setPreferences } = useOptionalPreferences()
 
   useEffect(() => {
-    applyToDocument(theme)
-    try {
-      localStorage.setItem(STORAGE_KEY, theme)
-    } catch {
-      /* storage unavailable */
-    }
-  }, [theme])
+    applyTheme(theme)
+    setPreferences({ theme })
+  }, [theme, setPreferences])
 
   const setTheme = useCallback((next: Theme) => {
-    const commit = () => {
-      applyToDocument(next)
-      flushSync(() => setThemeState(next))
-    }
-
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const doc = document as ViewTransitionDocument
-
-    if (reduceMotion) {
-      commit()
-    } else if (typeof doc.startViewTransition === 'function') {
-      doc.startViewTransition(commit)
-    } else {
-      const root = document.documentElement
-      root.classList.add('theme-fading')
-      commit()
-      window.setTimeout(() => root.classList.remove('theme-fading'), 420)
-    }
+    setThemeState(next)
   }, [])
 
   const toggleTheme = useCallback(() => {
-    setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light')
-  }, [setTheme])
+    setThemeState((prev) => (prev === 'light' ? 'dark' : 'light'))
+  }, [])
 
   return { theme, setTheme, toggleTheme }
 }

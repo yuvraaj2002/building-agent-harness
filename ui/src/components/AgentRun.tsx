@@ -1,6 +1,7 @@
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useId, useState, type CSSProperties } from 'react'
 import type { Message, RunState, ToolCall } from '../types'
 import { formatDuration } from '../lib/transcript'
+import { ChevronIcon } from './Icons'
 import { Markdown } from './Markdown'
 import { ToolCallBlock, ToolResultBlock } from './ToolBlocks'
 import styles from './AgentRun.module.css'
@@ -18,12 +19,25 @@ function buildSteps(messages: Message[], live?: RunState): Step[] {
   for (const m of messages) if (m.role === 'tool' && m.tool_result) results.set(m.tool_result.tool_call_id, m)
 
   const steps: Step[] = []
-  if (live?.thinking) {
-    steps.push({ kind: 'thinking', key: 'thinking-live', node: 'pending', text: live.thinking, live: true })
+  const liveThinking = live?.thinking?.trim()
+  const pinnedThinking = new Set(
+    messages.filter((m) => m.role === 'assistant' && m.thinking?.trim()).map((m) => m.thinking!.trim()),
+  )
+  if (liveThinking && !pinnedThinking.has(liveThinking)) {
+    steps.push({ kind: 'thinking', key: 'thinking-live', node: 'pending', text: liveThinking, live: true })
   }
 
   for (const m of messages) {
     if (m.role !== 'assistant') continue
+    if (m.thinking?.trim()) {
+      steps.push({
+        kind: 'thinking',
+        key: `${m.id}:thinking`,
+        node: 'muted',
+        text: m.thinking,
+        live: Boolean(live && m.streaming),
+      })
+    }
     if (m.content || m.streaming) steps.push({ kind: 'text', key: `${m.id}:text`, node: 'text', message: m })
     for (const call of m.tool_calls ?? []) {
       steps.push({ kind: 'call', key: `${m.id}:${call.id}`, node: 'call', call })
@@ -34,6 +48,44 @@ function buildSteps(messages: Message[], live?: RunState): Step[] {
     }
   }
   return steps
+}
+
+function ThinkingBlock({ text, live }: { text: string; live: boolean }) {
+  const [open, setOpen] = useState(live)
+  const bodyId = useId()
+
+  useEffect(() => {
+    if (live) setOpen(true)
+  }, [live])
+
+  return (
+    <div
+      className={styles.thinking}
+      aria-label="Model thinking"
+      data-live={live || undefined}
+      data-open={open || undefined}
+    >
+      <button
+        type="button"
+        className={styles.thinkingToggle}
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        aria-controls={bodyId}
+      >
+        <span className={styles.thinkingIcon} aria-hidden="true">
+          ◇
+        </span>
+        <span className={styles.thinkingLabel}>{live ? 'Thinking' : 'Thought'}</span>
+        <span className={styles.thinkingMeta}>{open ? 'Hide' : 'Show'}</span>
+        <ChevronIcon size={16} className={styles.thinkingChevron} />
+      </button>
+      {open ? (
+        <pre className={styles.thinkingBody} id={bodyId}>
+          {text}
+        </pre>
+      ) : null}
+    </div>
+  )
 }
 
 export function AgentRun({
@@ -80,17 +132,7 @@ export function AgentRun({
             data-kind={step.kind}
             style={{ '--i': i < initialCount ? i : 0 } as CSSProperties}
           >
-            {step.kind === 'thinking' && (
-              <section className={styles.thinking} aria-label="Model thinking" data-live={step.live || undefined}>
-                <div className={styles.thinkingHead}>
-                  <span className={styles.thinkingIcon} aria-hidden="true">
-                    ◇
-                  </span>
-                  <span className={styles.thinkingLabel}>{step.live ? 'Thinking' : 'Thought'}</span>
-                </div>
-                <pre className={styles.thinkingBody}>{step.text}</pre>
-              </section>
-            )}
+            {step.kind === 'thinking' && <ThinkingBlock text={step.text} live={step.live} />}
             {step.kind === 'text' && (
               <div className={styles.response}>
                 <Markdown source={step.message.content} streaming={step.message.streaming} />
