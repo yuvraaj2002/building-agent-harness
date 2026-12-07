@@ -13,6 +13,7 @@ export interface ToolResult {
   tool_call_id: string;
   result?: unknown;
   error?: string;
+  error_code?: string | null;
 }
 
 export interface TokenUsage {

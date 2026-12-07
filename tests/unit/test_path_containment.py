@@ -46,16 +46,16 @@ def test_tools_reject_absolute_outside_path(workspace, name):
 
 
 def test_search_never_opens_discovered_outside_link(workspace, monkeypatch):
-    original = Path.read_bytes
+    original = Path.open
     opened = []
 
-    def guarded_read(path):
+    def guarded_read(path, *args, **kwargs):
         resolved = path.resolve()
         assert resolved.is_relative_to(workspace)
         opened.append(resolved)
-        return original(path)
+        return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, 'read_bytes', guarded_read)
+    monkeypatch.setattr(Path, 'open', guarded_read)
     result = build_default_registry(workspace).execute(ToolCall(
         id='search', name='search_files', arguments={'pattern': 'evidence|secret'}))
     assert result.error is None

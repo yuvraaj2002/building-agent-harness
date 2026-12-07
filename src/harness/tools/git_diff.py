@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
+from harness.tools.errors import ToolError
+from harness.tools.process import capture_bounded
 from collections.abc import Callable
 from pathlib import Path
 
@@ -49,7 +50,7 @@ def make_git_diff(workspace: Path) -> Callable[..., str]:
         if max_bytes <= 0:
             raise ValueError("max_bytes must be positive")
         if shutil.which("git") is None:
-            raise RuntimeError("git executable not found on PATH")
+            raise ToolError("dependency_missing", "git executable not found on PATH")
 
         target = resolve_in_workspace(root, path)
         rel = target.relative_to(root).as_posix()
@@ -66,44 +67,27 @@ def make_git_diff(workspace: Path) -> Callable[..., str]:
             argv.append("--cached")
         argv.extend(["--", pathspec])
 
-        completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            argv,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if completed.returncode not in (0, 1):
-            # git diff uses 0 = clean/ok, 1 sometimes for diffs with --exit-code;
-            # without --exit-code, non-zero is an error.
-            err = (completed.stderr or completed.stdout or "git diff failed").strip()
-            raise RuntimeError(err)
-
-        text = completed.stdout or ""
+        code, stdout, stderr, truncated = capture_bounded(argv, max_bytes, 30)
+        if truncated and stderr:
+            raise ToolError("command_failed", stderr.decode("utf-8", errors="replace"))
+        if not truncated and code != 0:
+            detail = (stderr or stdout or b"git diff failed").decode("utf-8", errors="replace").strip()
+            raise ToolError("command_failed", detail)
+        text = stdout.decode("utf-8", errors="replace")
+        if truncated:
+            return f"{text}\n\n[truncated: output exceeded {max_bytes} bytes]"
         if not text.strip():
             kind = "staged" if staged else "unstaged"
             return f"(no {kind} changes under {pathspec})"
-
-        encoded = text.encode("utf-8")
-        if len(encoded) > max_bytes:
-            clipped = encoded[:max_bytes].decode("utf-8", errors="replace")
-            return (
-                f"{clipped}\n\n"
-                f"[truncated: showing {max_bytes} of {len(encoded)} bytes]"
-            )
         return text
 
     return git_diff
 
 
 def _require_git_work_tree(root: Path) -> None:
-    probe = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=10,
+    code, stdout, stderr, truncated = capture_bounded(
+        ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"], 4096, 10,
     )
-    if probe.returncode != 0 or probe.stdout.strip() != "true":
-        detail = (probe.stderr or probe.stdout or "not a git repository").strip()
-        raise RuntimeError(f"workspace is not a git work tree: {detail}")
+    if truncated or code != 0 or stdout.strip() != b"true":
+        detail = (stderr or stdout or b"not a git repository").decode("utf-8", errors="replace").strip()
+        raise ToolError("not_git_repository", f"workspace is not a git work tree: {detail}")

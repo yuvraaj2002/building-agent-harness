@@ -1,4 +1,7 @@
 from pathlib import Path
+import subprocess
+
+from harness.tools.errors import ToolError
 
 from jsonschema import Draft202012Validator, validators
 
@@ -44,6 +47,7 @@ class ToolRegistry:
         if spec is None:
             return ToolResult(
                 tool_call_id=tool_call.id,
+                error_code="unknown_tool",
                 error=f"unknown tool '{tool_call.name}'",
             )
 
@@ -53,15 +57,30 @@ class ToolRegistry:
             location = ".".join(str(part) for part in error.absolute_path) or "arguments"
             return ToolResult(
                 tool_call_id=tool_call.id,
+                error_code="invalid_arguments",
                 error=f"invalid arguments at {location}: {error.message}",
             )
 
         try:
             result = spec.handler(**tool_call.arguments)
-        except TypeError as exc:
-            return ToolResult(tool_call_id=tool_call.id, error=f"invalid arguments: {exc}")
-        except Exception as exc:  # noqa: BLE001 - surface tool failures to the model loop
-            return ToolResult(tool_call_id=tool_call.id, error=str(exc))
+        except Exception as exc:  # noqa: BLE001 - failures become tool observations
+            if isinstance(exc, ToolError):
+                code = exc.code
+            elif isinstance(exc, FileNotFoundError):
+                code = "not_found"
+            elif isinstance(exc, (IsADirectoryError, NotADirectoryError)):
+                code = "wrong_path_type"
+            elif isinstance(exc, PermissionError):
+                code = "permission_denied"
+            elif isinstance(exc, UnicodeError):
+                code = "invalid_encoding"
+            elif isinstance(exc, subprocess.TimeoutExpired):
+                code = "timeout"
+            elif isinstance(exc, OSError):
+                code = "io_error"
+            else:
+                code = "execution_failed"
+            return ToolResult(tool_call_id=tool_call.id, error=str(exc), error_code=code)
 
         return ToolResult(tool_call_id=tool_call.id, result=result)
 

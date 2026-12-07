@@ -1,4 +1,7 @@
+import codecs
 from collections.abc import Callable
+
+from harness.tools.errors import ToolError
 from pathlib import Path
 
 from harness.tools.workspace import resolve_in_workspace
@@ -41,14 +44,16 @@ def make_read_file(workspace: Path) -> Callable[..., str]:
         if not target.is_file():
             raise IsADirectoryError(f"not a file: {path}")
 
-        data = target.read_bytes()
+        with target.open("rb") as stream:
+            data = stream.read(max_bytes + 1)
+            size = target.stat().st_size
         if b"\x00" in data[: min(len(data), max_bytes)]:
-            raise ValueError(f"binary file rejected: {path}")
+            raise ToolError("binary_file", f"binary file rejected: {path}")
 
         chunk = data[:max_bytes]
-        text = chunk.decode("utf-8")
+        text = codecs.getincrementaldecoder("utf-8")().decode(chunk, final=len(data) <= max_bytes)
         if len(data) > max_bytes:
-            return f"{text}\n\n[truncated: showing {max_bytes} of {len(data)} bytes]"
+            return f"{text}\n\n[truncated: showing {max_bytes} of {size} bytes]"
         return text
 
     return read_file

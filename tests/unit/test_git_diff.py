@@ -103,3 +103,12 @@ def test_git_diff_cannot_use_top_pathspec_to_escape_nested_workspace(git_workspa
     assert result.error is None
     assert 'outside nested workspace' not in result.result
     assert 'no unstaged changes' in result.result
+
+
+def test_large_git_diff_is_truncated(git_workspace: Path) -> None:
+    (git_workspace / 'hello.py').write_text('changed\n' * 100_000)
+    result = build_default_registry(git_workspace).execute(ToolCall(
+        id='large', name='git_diff', arguments={'max_bytes': 100}))
+    assert result.error is None
+    assert '[truncated: output exceeded 100 bytes]' in result.result
+    assert len(result.result) < 200

@@ -166,12 +166,13 @@ class AgentRuntime:
                         "arguments": call.arguments,
                     })
                     tool_result = bounded_call(lambda: self.registry.execute(call))
-                    content = (tool_result.error if tool_result.error is not None
+                    content = (f"[{tool_result.error_code}] {tool_result.error}" if tool_result.error is not None
                                else str(tool_result.result))
                     append(Message(role=RoleEnum.TOOL, content=content, name=call.name))
                     emit("tool_result", {
                         "tool_call_id": tool_result.tool_call_id, "name": call.name,
                         "result": tool_result.result, "error": tool_result.error,
+                        "error_code": tool_result.error_code,
                     })
                     active_tool = None
 

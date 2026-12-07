@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import re
+import codecs
+
+from harness.tools.errors import ToolError
 from collections.abc import Callable
 from pathlib import Path
 
@@ -68,7 +71,7 @@ def make_search_files(workspace: Path) -> Callable[..., list[dict[str, object]]]
         try:
             regex = re.compile(pattern)
         except re.error as exc:
-            raise ValueError(f"invalid regex: {exc}") from exc
+            raise ToolError("invalid_regex", f"invalid regex: {exc}") from exc
 
         start = resolve_in_workspace(root, path)
         if not start.exists():
@@ -121,17 +124,19 @@ def _search_file(
     try:
         # Recheck at the point of access, including discovered symlink targets.
         target = resolve_in_workspace(root, str(file_path))
-        data = target.read_bytes()
+        with target.open("rb") as stream:
+            data = stream.read(DEFAULT_MAX_FILE_BYTES + 1)
     except (ValueError, OSError, RuntimeError):
         return [], False
 
-    if len(data) > DEFAULT_MAX_FILE_BYTES:
+    truncated = len(data) > DEFAULT_MAX_FILE_BYTES
+    if truncated:
         data = data[:DEFAULT_MAX_FILE_BYTES]
     if b"\x00" in data:
         return [], False
 
     try:
-        text = data.decode("utf-8")
+        text = codecs.getincrementaldecoder("utf-8")().decode(data, final=not truncated)
     except UnicodeDecodeError:
         return [], False
 

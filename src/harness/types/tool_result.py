@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -13,6 +15,13 @@ class ToolResult(BaseModel):
         default=None,
         description="Human-readable failure reason when execution did not succeed.",
     )
+
+    error_code: Literal[
+        "unknown_tool", "invalid_arguments", "path_outside_workspace", "not_found",
+        "wrong_path_type", "permission_denied", "invalid_encoding", "timeout",
+        "io_error", "execution_failed", "binary_file", "invalid_regex",
+        "dependency_missing", "command_failed", "not_git_repository",
+    ] | None = Field(default=None, description="Stable machine-readable failure code.")
 
     @model_validator(mode="after")
     def require_result_or_error(self) -> "ToolResult":
