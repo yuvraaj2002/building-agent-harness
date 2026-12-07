@@ -1,10 +1,21 @@
 from pathlib import Path
 
+from jsonschema import Draft202012Validator, validators
+
 from harness.tools.git_diff import GIT_DIFF_PARAMETERS, make_git_diff
 from harness.tools.list_files import LIST_FILES_PARAMETERS, make_list_files
 from harness.tools.read_file import READ_FILE_PARAMETERS, make_read_file
 from harness.tools.search_files import SEARCH_FILES_PARAMETERS, make_search_files
 from harness.types import ToolCall, ToolResult, ToolSpec
+
+
+# Tool handlers expect Python integers, not JSON numbers such as 1.0 or booleans.
+ArgumentValidator = validators.extend(
+    Draft202012Validator,
+    type_checker=Draft202012Validator.TYPE_CHECKER.redefine(
+        "integer", lambda checker, value: type(value) is int,
+    ),
+)
 
 
 class ToolRegistry:
@@ -16,6 +27,7 @@ class ToolRegistry:
     def register(self, spec: ToolSpec) -> None:
         if spec.name in self._tools:
             raise ValueError(f"tool already registered: {spec.name}")
+        ArgumentValidator.check_schema(spec.parameters)
         self._tools[spec.name] = spec
 
     def get(self, name: str) -> ToolSpec | None:
@@ -33,6 +45,15 @@ class ToolRegistry:
             return ToolResult(
                 tool_call_id=tool_call.id,
                 error=f"unknown tool '{tool_call.name}'",
+            )
+
+        errors = list(ArgumentValidator(spec.parameters).iter_errors(tool_call.arguments))
+        if errors:
+            error = errors[0]
+            location = ".".join(str(part) for part in error.absolute_path) or "arguments"
+            return ToolResult(
+                tool_call_id=tool_call.id,
+                error=f"invalid arguments at {location}: {error.message}",
             )
 
         try:

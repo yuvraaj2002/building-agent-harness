@@ -25,17 +25,24 @@ SKIP_DIR_NAMES = {
 
 SEARCH_FILES_PARAMETERS: dict[str, object] = {
     "type": "object",
+    "additionalProperties": False,
     "properties": {
         "pattern": {
             "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
             "description": "Python regex to search for inside text files.",
         },
         "path": {
             "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
             "description": "Workspace-relative directory or file to search under. Defaults to '.'.",
         },
         "max_matches": {
             "type": "integer",
+            "minimum": 1,
+            "maximum": DEFAULT_MAX_MATCHES,
             "description": f"Maximum matches to return (default {DEFAULT_MAX_MATCHES}).",
         },
     },

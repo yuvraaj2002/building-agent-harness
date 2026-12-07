@@ -7,13 +7,18 @@ DEFAULT_MAX_BYTES = 50_000
 
 READ_FILE_PARAMETERS: dict[str, object] = {
     "type": "object",
+    "additionalProperties": False,
     "properties": {
         "path": {
             "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
             "description": "File path relative to the workspace root.",
         },
         "max_bytes": {
             "type": "integer",
+            "minimum": 1,
+            "maximum": DEFAULT_MAX_BYTES,
             "description": f"Maximum bytes to read (default {DEFAULT_MAX_BYTES}).",
         },
     },

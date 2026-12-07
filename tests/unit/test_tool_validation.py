@@ -1,0 +1,86 @@
+from unittest.mock import Mock
+
+import pytest
+from jsonschema.exceptions import SchemaError
+
+from harness.tools import ToolRegistry, build_default_registry
+from harness.types import ToolCall, ToolSpec
+
+
+@pytest.mark.parametrize(('name', 'arguments'), [
+    ('read_file', {}),
+    ('search_files', {}),
+    ('read_file', {'path': None}),
+    ('read_file', {'path': 123}),
+    ('list_files', {'path': []}),
+    ('read_file', {'path': ''}),
+    ('list_files', {'path': 'x' * 4097}),
+    ('search_files', {'pattern': ''}),
+    ('search_files', {'pattern': 'x' * 4097}),
+    ('read_file', {'path': 'a', 'max_bytes': True}),
+    ('read_file', {'path': 'a', 'max_bytes': 1.0}),
+    ('read_file', {'path': 'a', 'max_bytes': '10'}),
+    ('read_file', {'path': 'a', 'max_bytes': 0}),
+    ('read_file', {'path': 'a', 'max_bytes': -1}),
+    ('read_file', {'path': 'a', 'max_bytes': 50001}),
+    ('git_diff', {'staged': 'false'}),
+    ('git_diff', {'staged': 1}),
+    ('git_diff', {'max_bytes': 50001}),
+    ('search_files', {'pattern': 'x', 'max_matches': False}),
+    ('search_files', {'pattern': 'x', 'max_matches': 1.5}),
+    ('search_files', {'pattern': 'x', 'max_matches': 0}),
+    ('search_files', {'pattern': 'x', 'max_matches': 51}),
+    *[(name, {'unexpected': 'value'}) for name in
+      ('list_files', 'git_diff')],
+    ('read_file', {'path': 'a', 'unexpected': True}),
+    ('search_files', {'pattern': 'x', 'unexpected': True}),
+])
+def test_invalid_arguments_never_reach_handler(tmp_path, name, arguments):
+    spec = build_default_registry(tmp_path).get(name)
+    handler = Mock(side_effect=AssertionError('handler must not run'))
+    registry = ToolRegistry()
+    registry.register(ToolSpec(name, spec.description, spec.parameters, handler))
+
+    result = registry.execute(ToolCall(id='invalid', name=name, arguments=arguments))
+
+    assert result.tool_call_id == 'invalid'
+    assert result.result is None
+    assert result.error.startswith('invalid arguments')
+    handler.assert_not_called()
+
+
+@pytest.mark.parametrize(('name', 'arguments'), [
+    ('list_files', {}),
+    ('git_diff', {}),
+    ('git_diff', {'staged': False, 'max_bytes': 1}),
+    ('git_diff', {'staged': True, 'max_bytes': 50000}),
+    ('read_file', {'path': 'a'}),
+    ('read_file', {'path': 'a', 'max_bytes': 1}),
+    ('read_file', {'path': 'a', 'max_bytes': 50000}),
+    ('search_files', {'pattern': 'x'}),
+    ('search_files', {'pattern': 'x', 'max_matches': 1}),
+    ('search_files', {'pattern': 'x', 'max_matches': 50}),
+])
+def test_valid_arguments_reach_handler_unchanged(tmp_path, name, arguments):
+    spec = build_default_registry(tmp_path).get(name)
+    handler = Mock(return_value='ok')
+    registry = ToolRegistry()
+    registry.register(ToolSpec(name, spec.description, spec.parameters, handler))
+
+    result = registry.execute(ToolCall(id='valid', name=name, arguments=arguments))
+
+    assert result.error is None
+    assert result.result == 'ok'
+    handler.assert_called_once_with(**arguments)
+
+
+def test_registry_rejects_invalid_schema():
+    registry = ToolRegistry()
+    with pytest.raises(SchemaError):
+        registry.register(ToolSpec('broken', '', {'type': 'invalid'}, Mock()))
+
+
+def test_unknown_tool_is_rejected():
+    result = ToolRegistry().execute(ToolCall(id='unknown', name='shell'))
+    assert result.tool_call_id == 'unknown'
+    assert 'unknown tool' in result.error

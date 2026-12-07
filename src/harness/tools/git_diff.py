@@ -11,9 +11,12 @@ DEFAULT_MAX_BYTES = 50_000
 
 GIT_DIFF_PARAMETERS: dict[str, object] = {
     "type": "object",
+    "additionalProperties": False,
     "properties": {
         "path": {
             "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
             "description": (
                 "Workspace-relative file or directory to limit the diff. Defaults to '.'."
             ),
@@ -24,6 +27,8 @@ GIT_DIFF_PARAMETERS: dict[str, object] = {
         },
         "max_bytes": {
             "type": "integer",
+            "minimum": 1,
+            "maximum": DEFAULT_MAX_BYTES,
             "description": f"Maximum bytes to return (default {DEFAULT_MAX_BYTES}).",
         },
     },

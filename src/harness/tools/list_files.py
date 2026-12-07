@@ -6,9 +6,12 @@ from harness.tools.workspace import resolve_in_workspace
 
 LIST_FILES_PARAMETERS: dict[str, object] = {
     "type": "object",
+    "additionalProperties": False,
     "properties": {
         "path": {
             "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
             "description": "Directory relative to the workspace root. Defaults to '.'.",
         },
     },
