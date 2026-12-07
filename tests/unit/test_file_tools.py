@@ -13,7 +13,7 @@ def test_default_registry_without_workspace_is_empty() -> None:
 
 def test_default_registry_with_workspace_registers_file_tools() -> None:
     registry = build_default_registry(workspace=FIXTURE)
-    assert registry.names() == ["list_files", "read_file"]
+    assert registry.names() == ["list_files", "read_file", "search_files"]
 
 
 def test_list_files_lists_calculator_fixture() -> None:
@@ -59,3 +59,47 @@ def test_list_files_rejects_missing_directory() -> None:
     assert result.result is None
     assert result.error is not None
     assert "not found" in result.error.lower()
+
+
+def test_search_files_finds_divide_by_regex() -> None:
+    registry = build_default_registry(workspace=FIXTURE)
+    result = registry.execute(
+        ToolCall(
+            id="c5",
+            name="search_files",
+            arguments={"pattern": r"def divide|ZeroDivision|Intentionally unsafe"},
+        )
+    )
+
+    assert result.error is None
+    assert isinstance(result.result, list)
+    assert result.result
+    paths = {row["path"] for row in result.result}
+    assert "calculator.py" in paths
+    assert any("divide" in str(row["text"]) for row in result.result)
+
+
+def test_search_files_rejects_invalid_regex() -> None:
+    registry = build_default_registry(workspace=FIXTURE)
+    result = registry.execute(
+        ToolCall(id="c6", name="search_files", arguments={"pattern": "("})
+    )
+
+    assert result.result is None
+    assert result.error is not None
+    assert "invalid regex" in result.error
+
+
+def test_search_files_rejects_path_escape() -> None:
+    registry = build_default_registry(workspace=FIXTURE)
+    result = registry.execute(
+        ToolCall(
+            id="c7",
+            name="search_files",
+            arguments={"pattern": "divide", "path": "../"},
+        )
+    )
+
+    assert result.result is None
+    assert result.error is not None
+    assert "escapes workspace" in result.error

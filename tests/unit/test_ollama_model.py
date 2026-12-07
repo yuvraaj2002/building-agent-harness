@@ -139,7 +139,7 @@ def test_ollama_generate_posts_chat_payload() -> None:
     assert body["think"] is False
     assert body["messages"][0]["role"] == "system"
     tool_names = [tool["function"]["name"] for tool in body["tools"]]
-    assert tool_names == ["list_files", "read_file"]
+    assert tool_names == ["list_files", "read_file", "search_files"]
 
 
 def test_ollama_generate_wraps_http_errors() -> None:

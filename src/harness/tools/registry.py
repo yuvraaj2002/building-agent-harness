@@ -2,6 +2,7 @@ from pathlib import Path
 
 from harness.tools.list_files import LIST_FILES_PARAMETERS, make_list_files
 from harness.tools.read_file import READ_FILE_PARAMETERS, make_read_file
+from harness.tools.search_files import SEARCH_FILES_PARAMETERS, make_search_files
 from harness.types import ToolCall, ToolResult, ToolSpec
 
 
@@ -66,6 +67,17 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
                 description="Read a UTF-8 text file under the workspace (bounded size).",
                 parameters=READ_FILE_PARAMETERS,
                 handler=make_read_file(root),
+            )
+        )
+        registry.register(
+            ToolSpec(
+                name="search_files",
+                description=(
+                    "Search workspace text files with a Python regex; "
+                    "returns path, line, and matching line text."
+                ),
+                parameters=SEARCH_FILES_PARAMETERS,
+                handler=make_search_files(root),
             )
         )
 

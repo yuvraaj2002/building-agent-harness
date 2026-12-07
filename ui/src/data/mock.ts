@@ -1,6 +1,6 @@
 export const MODEL_NAME = 'cinder-reasoner-32b'
 export const APP_VERSION = 'v0.9.4'
-export const REGISTERED_TOOLS = ['list_files', 'read_file']
+export const REGISTERED_TOOLS = ['list_files', 'read_file', 'search_files']
 
 export interface Workspace {
   id: string

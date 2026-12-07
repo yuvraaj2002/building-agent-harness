@@ -50,7 +50,10 @@ def run(
     ] = None,
     repo: Annotated[
         Optional[Path],
-        typer.Option("--repo", help="Workspace root for list_files / read_file tools."),
+        typer.Option(
+            "--repo",
+            help="Workspace root for list_files / read_file / search_files tools.",
+        ),
     ] = None,
     provider: Annotated[
         Provider,
