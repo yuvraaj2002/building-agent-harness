@@ -89,3 +89,17 @@ def test_git_diff_requires_git_work_tree(tmp_path: Path) -> None:
     assert result.result is None
     assert result.error is not None
     assert "git work tree" in result.error
+
+
+def test_git_diff_cannot_use_top_pathspec_to_escape_nested_workspace(git_workspace):
+    nested = git_workspace / 'nested'
+    nested.mkdir()
+    (nested / 'local.txt').write_text('local\n')
+    _git(git_workspace, 'add', 'nested/local.txt')
+    _git(git_workspace, 'commit', '-m', 'nested fixture')
+    (git_workspace / 'hello.py').write_text('outside nested workspace\n')
+    result = build_default_registry(nested).execute(ToolCall(
+        id='magic', name='git_diff', arguments={'path': ':(top)hello.py'}))
+    assert result.error is None
+    assert 'outside nested workspace' not in result.result
+    assert 'no unstaged changes' in result.result

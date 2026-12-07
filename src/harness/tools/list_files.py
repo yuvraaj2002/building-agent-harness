@@ -33,8 +33,12 @@ def make_list_files(workspace: Path) -> Callable[..., list[str]]:
 
         names: list[str] = []
         for entry in sorted(target.iterdir(), key=lambda p: p.name.lower()):
+            try:
+                checked = resolve_in_workspace(root, str(entry))
+            except (ValueError, OSError, RuntimeError):
+                continue
             rel = entry.relative_to(root).as_posix()
-            if entry.is_dir():
+            if checked.is_dir():
                 names.append(f"{rel}/")
             else:
                 names.append(rel)

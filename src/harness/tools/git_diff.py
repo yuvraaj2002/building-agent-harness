@@ -60,7 +60,8 @@ def make_git_diff(workspace: Path) -> Callable[..., str]:
 
         _require_git_work_tree(root)
 
-        argv = ["git", "-C", str(root), "diff", "--no-ext-diff", "--no-color"]
+        argv = ["git", "--literal-pathspecs", "-C", str(root), "diff",
+                "--no-ext-diff", "--no-textconv", "--no-color"]
         if staged:
             argv.append("--cached")
         argv.extend(["--", pathspec])

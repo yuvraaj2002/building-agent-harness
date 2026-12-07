@@ -95,7 +95,12 @@ def _iter_text_files(root: Path, start: Path) -> list[Path]:
 
     files: list[Path] = []
     for path in sorted(start.rglob("*"), key=lambda p: p.as_posix().lower()):
-        if not path.is_file():
+        try:
+            checked = resolve_in_workspace(root, str(path))
+        except (ValueError, OSError, RuntimeError):
+            # Discovered links outside the workspace are not search candidates.
+            continue
+        if not checked.is_file():
             continue
         if any(part in SKIP_DIR_NAMES for part in path.relative_to(root).parts):
             continue
@@ -114,8 +119,10 @@ def _search_file(
         return [], True
 
     try:
-        data = file_path.read_bytes()
-    except OSError:
+        # Recheck at the point of access, including discovered symlink targets.
+        target = resolve_in_workspace(root, str(file_path))
+        data = target.read_bytes()
+    except (ValueError, OSError, RuntimeError):
         return [], False
 
     if len(data) > DEFAULT_MAX_FILE_BYTES:

@@ -2,7 +2,11 @@ from pathlib import Path
 
 
 def resolve_in_workspace(workspace: Path, relative_path: str) -> Path:
-    """Resolve a path under workspace; reject escapes and missing parents via resolve()."""
+    """Resolve traversal and symlinks, then require containment under workspace.
+
+    Missing paths are left for the caller to report. This is application-level
+    validation, not protection against concurrent filesystem replacement.
+    """
     root = workspace.resolve()
     candidate = (root / relative_path).resolve()
     try:
