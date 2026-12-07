@@ -1,7 +1,13 @@
+from datetime import datetime, timezone
+
 from pydantic import BaseModel, Field
 
 from harness.enums import RoleEnum
 from harness.types.tool_call import ToolCall
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class Message(BaseModel):
@@ -16,4 +22,8 @@ class Message(BaseModel):
     tool_calls: list[ToolCall] = Field(
         default_factory=list,
         description="Tool invocations proposed on assistant turns; empty for other roles.",
+    )
+    created_at: datetime = Field(
+        default_factory=_utc_now,
+        description="UTC time this message was created.",
     )

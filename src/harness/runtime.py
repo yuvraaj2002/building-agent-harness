@@ -20,7 +20,7 @@ class AgentRuntime:
 
         while True:
             response = self.model.generate(session.messages)
-            session.messages.append(response)
+            session.append_message(response)
             produced.append(response)
 
             if not response.tool_calls:
@@ -38,7 +38,7 @@ class AgentRuntime:
                     content=content,
                     name=tool_call.name,
                 )
-                session.messages.append(tool_message)
+                session.append_message(tool_message)
                 produced.append(tool_message)
 
         return produced

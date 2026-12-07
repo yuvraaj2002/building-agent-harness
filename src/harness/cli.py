@@ -36,7 +36,7 @@ def _print_produced(messages: list[Message]) -> None:
 
 
 def _handle_user_turn(session: Session, runtime: AgentRuntime, text: str) -> None:
-    session.messages.append(Message(role=RoleEnum.USER, content=text))
+    session.append_message(Message(role=RoleEnum.USER, content=text))
     typer.echo(f"[{len(session.messages)}] user: {text}")
     produced = runtime.advance(session)
     _print_produced(produced)
@@ -79,14 +79,21 @@ def run(
     if workspace is not None and not workspace.is_dir():
         raise typer.BadParameter(f"not a directory: {workspace}", param_hint="--repo")
 
-    session = Session(id=str(uuid4()), messages=[])
     registry = build_default_registry(workspace=workspace)
 
     if provider is Provider.fake:
         llm: FakeModel | OllamaModel = FakeModel()
+        model_label = "fake-model"
     else:
         llm = OllamaModel(registry, model=model, host=host)
+        model_label = model
 
+    session = Session(
+        id=str(uuid4()),
+        messages=[],
+        model=model_label,
+        workspace=str(workspace) if workspace is not None else None,
+    )
     runtime = AgentRuntime(model=llm, registry=registry)
     typer.echo(f"session: {session.id}")
     typer.echo(f"provider: {provider.value}")
@@ -119,7 +126,38 @@ def run(
         if isinstance(llm, OllamaModel):
             llm.close()
 
-    typer.echo(f"ended — {len(session.messages)} message(s) in session {session.id}")
+    typer.echo(
+        f"ended — {len(session.messages)} message(s) in session {session.id} "
+        f"(tokens in/out/total: {session.input_tokens}/{session.output_tokens}/{session.total_tokens})"
+    )
+
+
+@app.command()
+def serve(
+    host: Annotated[
+        str,
+        typer.Option("--host", help="Bind address for the HTTP API."),
+    ] = "127.0.0.1",
+    port: Annotated[
+        int,
+        typer.Option("--port", help="Bind port for the HTTP API."),
+    ] = 8000,
+    reload: Annotated[
+        bool,
+        typer.Option("--reload", help="Auto-reload on code changes (dev only)."),
+    ] = False,
+) -> None:
+    """Run the FastAPI bridge (UI → harness). Starts with /health only."""
+    import uvicorn
+
+    typer.echo(f"API listening on http://{host}:{port}")
+    typer.echo(f"health: http://{host}:{port}/health")
+    uvicorn.run(
+        "harness.api.app:app",
+        host=host,
+        port=port,
+        reload=reload,
+    )
 
 
 @app.command()
@@ -130,3 +168,4 @@ def version() -> None:
 
 if __name__ == "__main__":
     app()
+
