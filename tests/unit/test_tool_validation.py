@@ -9,6 +9,13 @@ from harness.types import ToolCall, ToolSpec
 
 @pytest.mark.parametrize(('name', 'arguments'), [
     ('read_file', {}),
+    *[('list_files', {'offset': value}) for value in (-1, True, 1.5, '2', None)],
+    *[('list_files', {'limit': value}) for value in (0, 101, True, 1.5, '2', None)],
+    *[('read_file', {'path': 'a', key: value})
+      for key in ('start_line', 'end_line')
+      for value in (0, -1, True, 1.5, '2', None, 1_000_001)],
+    *[('search_files', {'pattern': 'x', 'offset': value})
+      for value in (-1, True, 1.5, '2', None)],
     ('search_files', {}),
     ('read_file', {'path': None}),
     ('read_file', {'path': 123}),
@@ -51,11 +58,16 @@ def test_invalid_arguments_never_reach_handler(tmp_path, name, arguments):
 
 @pytest.mark.parametrize(('name', 'arguments'), [
     ('list_files', {}),
+    ('list_files', {'offset': 0, 'limit': 1}),
+    ('list_files', {'offset': 1000, 'limit': 100}),
     ('git_diff', {}),
     ('git_diff', {'staged': False, 'max_bytes': 1}),
     ('git_diff', {'staged': True, 'max_bytes': 50000}),
     ('read_file', {'path': 'a'}),
     ('read_file', {'path': 'a', 'max_bytes': 1}),
+    ('read_file', {'path': 'a', 'start_line': 1, 'end_line': 1_000_000}),
+    ('search_files', {'pattern': 'x', 'offset': 0}),
+    ('search_files', {'pattern': 'x', 'offset': 1_000_001}),
     ('read_file', {'path': 'a', 'max_bytes': 50000}),
     ('search_files', {'pattern': 'x'}),
     ('search_files', {'pattern': 'x', 'max_matches': 1}),

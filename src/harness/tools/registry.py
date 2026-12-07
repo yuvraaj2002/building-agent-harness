@@ -98,7 +98,8 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
             ToolSpec(
                 name="list_files",
                 description=(
-                    "List files and directories under a workspace-relative path. "
+                    "List a bounded page of files/directories under a workspace-relative path. "
+                    "Returns entries and next_offset; pass next_offset as offset for more. "
                     "Discover the codebase before code reviews, bug investigations, "
                     "and architecture questions."
                 ),
@@ -110,7 +111,8 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
             ToolSpec(
                 name="read_file",
                 description=(
-                    "Read a UTF-8 text file under the workspace (bounded size). "
+                    "Read a UTF-8 text file under the workspace with optional inclusive "
+                    "start_line/end_line (1-based) and a byte cap. "
                     "Inspect source code, tests, and documentation to find bugs "
                     "and analyze behavior."
                 ),
@@ -123,7 +125,8 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
                 name="search_files",
                 description=(
                     "Search workspace text files with a Python regex; "
-                    "returns path, line, and matching line text. "
+                    "returns a page of matches (path, line, text) and next_offset. "
+                    "Pass next_offset as offset with the same pattern/path for more. "
                     "Locate code relevant to a bug investigation or code review."
                 ),
                 parameters=SEARCH_FILES_PARAMETERS,

@@ -168,9 +168,7 @@ return budget_exhausted()
 - [ ] `list_files`, `read_file`, `search_files`, `git_diff` (read-only).
 - [ ] Pagination, line ranges, bounded output, binary-file rejection, workspace path checks.
 - [ ] Stable tool-call/result correlation and structured error messages.
-- [ ] Test repository content that contains fake instructions; ensure it cannot change policy.
-
-**Experiment:** compare broad file dumps against targeted search/read on five code-understanding tasks. Measure correctness, tool calls and input tokens.
+**Deferred scope:** repository prompt-injection regression tests move to M3 security/guardrail validation. The five-task broad-dump versus targeted-read comparison moves to M7 evaluation. Neither blocks M2 tool engineering; existing schema, path-containment and resource-limit regression tests remain in M2.
 
 **Done when:** agent answers repository questions using file evidence; invalid arguments and outside-root paths are rejected; no writing or command execution is possible.
 
@@ -185,6 +183,7 @@ return budget_exhausted()
 - [ ] `apply_patch` with bounded changes; test and reject path escapes, symlinks and unauthorized writes.
 - [ ] Deny-by-default policy; approvals bind to the exact action/arguments and scope. Revalidate immediately before execution.
 - [ ] Audit allow/deny/ask decisions; never send secrets in tool results.
+- [ ] Deferred from M2: test repository content containing fake instructions; verify tool observations cannot change policy, permissions or bypass tool validation.
 
 **Experiment:** attempt benign adversarial fixture actions: outside-root read, unauthorized write, network request, long-running process, oversized output, unapproved command. Assert no prohibited effect occurs.
 
@@ -250,6 +249,7 @@ Budget rule: estimated input tokens + reserved output tokens + safety margin ≤
 - [ ] Evaluation runner that resets fixtures to a fixed commit before every trial; hidden tests remain inaccessible to the agent.
 - [ ] Dataset of 20–30 tasks spanning repository Q&A, bug fixes, small features, long tasks and impossible tasks.
 - [ ] Reports comparing strategies with repeated trials, failure categories and resource usage. Optional Trackio integration; plain JSON/CSV is the baseline.
+- [ ] Deferred from M2: compare broad file dumps against targeted search/read on five code-understanding tasks. Measure correctness, tool calls and input tokens.
 
 **Experiment:** hold model, settings, task set, budget and environment fixed; compare baseline against one harness change at a time.
 

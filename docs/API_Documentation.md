@@ -167,6 +167,55 @@ UI default is `qwen3:4b` (`VITE_HARNESS_MODEL` to select another installed Ollam
 
 Workspace tools (`list_files`, `read_file`, `search_files`, `git_diff`) come from `session.workspace` (set via `repo` on create).
 
+**Paginated directory listing**
+
+`list_files` accepts optional `path` (default `"."`), `offset` (nonnegative integer,
+default `0`) and `limit` (integer `1`–`100`, default `100`). It returns
+`{"entries":["src/","README.md"],"next_offset":2}` when further entries exist.
+Pass `next_offset` as the next call's `offset` with the same path; `null` means
+there are no further eligible entries. Entries are ordered by case-insensitive
+name with an exact-name tiebreak, and directories retain a trailing slash.
+Outside-workspace symlinks are omitted and do not consume offsets. Workspace
+changes between calls can shift offsets. This replaces the previous bare-list
+result. Output is bounded to one page; sorting still enumerates the directory.
+
+**Targeted repository reads**
+
+`search_files` accepts `offset` (nonnegative integer, default `0`) and
+`max_matches` (page size, `1`–`50`, default `50`), along with `pattern` and
+optional `path`. Its result is an object:
+
+```json
+{
+  "matches": [{"path": "src/example.py", "line": 12, "text": "def example():"}],
+  "next_offset": 1,
+  "files_truncated": 0
+}
+```
+
+For a page size of 1 with further matches, the example above returns offset 1.
+`next_offset` equals the supplied
+`offset` plus the number of returned matches. Pass it as the next call's `offset`
+with the same pattern and path. `next_offset: null` means no more matches in the
+searchable prefixes. Ordering is deterministic by file path, then line number.
+Offset pagination rescans earlier matches; changes to workspace contents between
+calls can shift results. `files_truncated` counts visited files exceeding the
+50,000-byte per-file scan cap, including files visited for lookahead; it is not a
+whole-workspace count. Search results previously returned a bare list; consumers
+must now read the `matches` field.
+
+`read_file` accepts optional inclusive, 1-based `start_line` and `end_line`.
+Omit `start_line` to begin at line 1; omit `end_line` to continue toward EOF.
+For example, `{"path":"src/example.py","start_line":100,"end_line":150}`
+requests lines 100–150. The existing `max_bytes` (`1`–`50,000`) still caps the
+selected content, and a truncation notice indicates when the range exceeds it.
+The tool returns text. Reversed line ranges produce `invalid_arguments`.
+Line arguments must be integers from `1` to `1,000,000`; a start beyond EOF
+returns an empty string. Lines are separated by LF, with CRLF preserved.
+Earlier lines are scanned with bounded buffers rather than loaded into memory,
+so locating late lines can read more bytes than the selected-content cap.
+
+
 **Request body**
 
 ```json

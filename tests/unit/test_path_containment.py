@@ -60,18 +60,18 @@ def test_search_never_opens_discovered_outside_link(workspace, monkeypatch):
         id='search', name='search_files', arguments={'pattern': 'evidence|secret'}))
     assert result.error is None
     assert opened
-    assert result.result
-    assert all('secret' not in row['text'] for row in result.result)
+    assert result.result["matches"]
+    assert all('secret' not in row['text'] for row in result.result["matches"])
 
 
 def test_listing_omits_outside_links(workspace):
     result = build_default_registry(workspace).execute(
         ToolCall(id='list', name='list_files'))
     assert result.error is None
-    assert 'file-link' not in result.result
-    assert 'dir-link/' not in result.result
-    assert 'inside.txt' in result.result
-    assert 'safe-link' in result.result
+    assert 'file-link' not in result.result["entries"]
+    assert 'dir-link/' not in result.result["entries"]
+    assert 'inside.txt' in result.result["entries"]
+    assert 'safe-link' in result.result["entries"]
 
 
 @pytest.mark.parametrize('path', ['inside.txt', 'safe-link', './inside.txt', 'sub/../inside.txt'])

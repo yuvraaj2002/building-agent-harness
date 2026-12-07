@@ -52,7 +52,7 @@ def test_file_reads_are_bounded(tmp_path, monkeypatch):
     read = registry.execute(ToolCall(id='r', name='read_file', arguments={'path': 'large', 'max_bytes': 20}))
     search = registry.execute(ToolCall(id='s', name='search_files', arguments={'pattern': 'a'}))
     assert read.error is None and 'truncated' in read.result
-    assert search.error is None and search.result
+    assert search.error is None and search.result["matches"]
     assert reads == [21, 50_001]
 
 

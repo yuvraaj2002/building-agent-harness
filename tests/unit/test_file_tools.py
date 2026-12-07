@@ -21,10 +21,10 @@ def test_list_files_lists_calculator_fixture() -> None:
     result = registry.execute(ToolCall(id="c1", name="list_files", arguments={"path": "."}))
 
     assert result.error is None
-    assert isinstance(result.result, list)
-    assert "calculator.py" in result.result
-    assert "test_calculator.py" in result.result
-    assert "README.md" in result.result
+    assert isinstance(result.result, dict)
+    assert "calculator.py" in result.result["entries"]
+    assert "test_calculator.py" in result.result["entries"]
+    assert "README.md" in result.result["entries"]
 
 
 def test_read_file_returns_calculator_source() -> None:
@@ -72,11 +72,11 @@ def test_search_files_finds_divide_by_regex() -> None:
     )
 
     assert result.error is None
-    assert isinstance(result.result, list)
-    assert result.result
-    paths = {row["path"] for row in result.result}
+    assert isinstance(result.result, dict)
+    assert result.result["matches"]
+    paths = {row["path"] for row in result.result["matches"]}
     assert "calculator.py" in paths
-    assert any("divide" in str(row["text"]) for row in result.result)
+    assert any("divide" in str(row["text"]) for row in result.result["matches"])
 
 
 def test_search_files_rejects_invalid_regex() -> None:

@@ -97,8 +97,8 @@ def test_registry_execute_returns_tool_result_with_matching_id() -> None:
     tool_result = registry.execute(tool_call)
 
     assert tool_result.tool_call_id == "call_9"
-    assert isinstance(tool_result.result, list)
-    assert "calculator.py" in tool_result.result
+    assert isinstance(tool_result.result, dict)
+    assert "calculator.py" in tool_result.result["entries"]
     assert tool_result.error is None
 
 

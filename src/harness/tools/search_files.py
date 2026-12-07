@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import re
 import codecs
-
-from harness.tools.errors import ToolError
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
+from harness.tools.errors import ToolError
 from harness.tools.workspace import resolve_in_workspace
 
 DEFAULT_MAX_MATCHES = 50
@@ -42,6 +41,11 @@ SEARCH_FILES_PARAMETERS: dict[str, object] = {
             "maxLength": 4096,
             "description": "Workspace-relative directory or file to search under. Defaults to '.'.",
         },
+        "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Matching lines to skip (default 0). Use next_offset with unchanged arguments and workspace.",
+        },
         "max_matches": {
             "type": "integer",
             "minimum": 1,
@@ -53,7 +57,7 @@ SEARCH_FILES_PARAMETERS: dict[str, object] = {
 }
 
 
-def make_search_files(workspace: Path) -> Callable[..., list[dict[str, object]]]:
+def make_search_files(workspace: Path) -> Callable[..., dict[str, object]]:
     """Build a search_files tool bound to a workspace root."""
 
     root = workspace.resolve()
@@ -62,9 +66,12 @@ def make_search_files(workspace: Path) -> Callable[..., list[dict[str, object]]]
         pattern: str,
         path: str = ".",
         max_matches: int = DEFAULT_MAX_MATCHES,
-    ) -> list[dict[str, object]]:
+        offset: int = 0,
+    ) -> dict[str, object]:
         if not pattern:
             raise ValueError("pattern must be a non-empty string")
+        if offset < 0:
+            raise ValueError("offset must be nonnegative")
         if max_matches <= 0:
             raise ValueError("max_matches must be positive")
 
@@ -78,16 +85,25 @@ def make_search_files(workspace: Path) -> Callable[..., list[dict[str, object]]]
             raise FileNotFoundError(f"path not found: {path}")
 
         matches: list[dict[str, object]] = []
-
+        skipped = 0
+        truncated_files = 0
         for file_path in _iter_text_files(root, start):
-            file_matches, hit_cap = _search_file(
-                root, file_path, regex, remaining=max_matches - len(matches)
-            )
-            matches.extend(file_matches)
-            if hit_cap or len(matches) >= max_matches:
-                break
+            file_matches, file_truncated = _search_file(root, file_path, regex)
+            truncated_files += int(file_truncated)
+            for match in file_matches:
+                if skipped < offset:
+                    skipped += 1
+                    continue
+                if len(matches) == max_matches:
+                    return {
+                        "matches": matches,
+                        "next_offset": offset + len(matches),
+                        "files_truncated": truncated_files,
+                    }
+                matches.append(match)
 
-        return matches
+        return {"matches": matches, "next_offset": None,
+                "files_truncated": truncated_files}
 
     return search_files
 
@@ -97,7 +113,7 @@ def _iter_text_files(root: Path, start: Path) -> list[Path]:
         return [start]
 
     files: list[Path] = []
-    for path in sorted(start.rglob("*"), key=lambda p: p.as_posix().lower()):
+    for path in sorted(start.rglob("*"), key=lambda p: (p.as_posix().casefold(), p.as_posix())):
         try:
             checked = resolve_in_workspace(root, str(path))
         except (ValueError, OSError, RuntimeError):
@@ -115,37 +131,36 @@ def _search_file(
     root: Path,
     file_path: Path,
     regex: re.Pattern[str],
-    *,
-    remaining: int,
-) -> tuple[list[dict[str, object]], bool]:
-    if remaining <= 0:
-        return [], True
-
+) -> tuple[Iterator[dict[str, object]], bool]:
     try:
         # Recheck at the point of access, including discovered symlink targets.
         target = resolve_in_workspace(root, str(file_path))
         with target.open("rb") as stream:
             data = stream.read(DEFAULT_MAX_FILE_BYTES + 1)
     except (ValueError, OSError, RuntimeError):
-        return [], False
+        return iter(()), False
 
     truncated = len(data) > DEFAULT_MAX_FILE_BYTES
     if truncated:
         data = data[:DEFAULT_MAX_FILE_BYTES]
     if b"\x00" in data:
-        return [], False
+        return iter(()), truncated
 
     try:
         text = codecs.getincrementaldecoder("utf-8")().decode(data, final=not truncated)
     except UnicodeDecodeError:
-        return [], False
+        return iter(()), truncated
 
     rel = file_path.relative_to(root).as_posix()
-    found: list[dict[str, object]] = []
-    for line_no, line in enumerate(text.splitlines(), start=1):
-        if regex.search(line) is None:
-            continue
-        found.append({"path": rel, "line": line_no, "text": line.rstrip()[:240]})
-        if len(found) >= remaining:
-            return found, True
-    return found, False
+
+    def matches() -> Iterator[dict[str, object]]:
+        # Match read_file line numbering: only LF ends a line (including CRLF).
+        lines = text.split("\n")
+        if lines[-1] == "":
+            lines.pop()
+        for line_no, line in enumerate(lines, start=1):
+            line = line.removesuffix("\r")
+            if regex.search(line) is not None:
+                yield {"path": rel, "line": line_no, "text": line.rstrip()[:240]}
+
+    return matches(), truncated

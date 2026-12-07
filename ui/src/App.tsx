@@ -521,20 +521,7 @@ export default function App() {
               {empty ? "New chat" : session?.title}
             </span>
           </div>
-          <div className="topbar-right">
-            <span className="read-only-badge">
-              <span />
-              Read-only
-            </span>
-            <button
-              className="icon-button"
-              aria-label="Open settings"
-              title="Settings"
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Settings2 size={16} />
-            </button>
-          </div>
+
         </header>
         {error && (
           <div className="connection-banner" role="alert">

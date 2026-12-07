@@ -4,10 +4,20 @@ from pathlib import Path
 from harness.tools.workspace import resolve_in_workspace
 
 
+DEFAULT_LIMIT = 100
+
 LIST_FILES_PARAMETERS: dict[str, object] = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
+        "offset": {
+            "type": "integer", "minimum": 0,
+            "description": "Eligible entries to skip (default 0). Use next_offset for the next page.",
+        },
+        "limit": {
+            "type": "integer", "minimum": 1, "maximum": DEFAULT_LIMIT,
+            "description": "Maximum entries per page (default and maximum 100).",
+        },
         "path": {
             "type": "string",
             "minLength": 1,
@@ -19,12 +29,12 @@ LIST_FILES_PARAMETERS: dict[str, object] = {
 }
 
 
-def make_list_files(workspace: Path) -> Callable[..., list[str]]:
+def make_list_files(workspace: Path) -> Callable[..., dict[str, object]]:
     """Build a list_files tool bound to a workspace root."""
 
     root = workspace.resolve()
 
-    def list_files(path: str = ".") -> list[str]:
+    def list_files(path: str = ".", offset: int = 0, limit: int = DEFAULT_LIMIT) -> dict[str, object]:
         target = resolve_in_workspace(root, path)
         if not target.exists():
             raise FileNotFoundError(f"directory not found: {path}")
@@ -32,16 +42,22 @@ def make_list_files(workspace: Path) -> Callable[..., list[str]]:
             raise NotADirectoryError(f"not a directory: {path}")
 
         names: list[str] = []
-        for entry in sorted(target.iterdir(), key=lambda p: p.name.lower()):
+        skipped = 0
+        for entry in sorted(target.iterdir(), key=lambda p: (p.name.casefold(), p.name)):
             try:
                 checked = resolve_in_workspace(root, str(entry))
             except (ValueError, OSError, RuntimeError):
                 continue
+            if skipped < offset:
+                skipped += 1
+                continue
+            if len(names) == limit:
+                return {"entries": names, "next_offset": offset + len(names)}
             rel = entry.relative_to(root).as_posix()
             if checked.is_dir():
                 names.append(f"{rel}/")
             else:
                 names.append(rel)
-        return names
+        return {"entries": names, "next_offset": None}
 
     return list_files
