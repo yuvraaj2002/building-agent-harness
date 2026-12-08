@@ -405,10 +405,11 @@ kbd {
   background: var(--accent);
   border-radius: 50%;
 }
-/* A faint dot texture lives behind content; panels retain solid surfaces. */
+/* The static dots remain available when pointer animation is disabled. */
 .main-stage {
   background-image: radial-gradient(circle, var(--texture-dot) 0.7px, transparent 0.9px);
   background-size: 18px 18px;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1970,4 +1971,45 @@ h1 {
   max-height: 180px;
   overflow: auto;
   overflow-wrap: anywhere;
+}
+
+/* Automatic corner glow stays behind content and cannot intercept clicks. */
+.interactive-texture {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 350ms ease;
+  --texture-glow: #3b82f62e;
+  --texture-active-dot: #2563eb70;
+}
+.interactive-texture[data-active] {
+  opacity: 1;
+}
+.interactive-texture::before,
+.interactive-texture::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.interactive-texture::before {
+  background: radial-gradient(340px circle at var(--glow-x, 93%) var(--glow-y, 93%), var(--texture-glow) 0%, color-mix(in srgb, var(--texture-glow) 60%, transparent) 35%, transparent 100%);
+}
+.interactive-texture::after {
+  background-image: radial-gradient(circle, var(--texture-active-dot) 1.2px, transparent 1.6px);
+  background-size: 18px 18px;
+  mask-image: radial-gradient(240px circle at var(--glow-x, 93%) var(--glow-y, 93%), #000, transparent 100%);
+}
+:root[data-theme="dark"] .interactive-texture {
+  --texture-glow: #3b82f624;
+  --texture-active-dot: #93c5fd60;
+}
+@media (prefers-reduced-motion: reduce) {
+  .interactive-texture {
+    display: none;
+    transition: none;
+  }
 }

@@ -20,6 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { InteractiveTexture } from "./components/InteractiveTexture";
 import { DeleteChatDialog } from "./components/DeleteChatDialog";
 import type { Session } from "./types";
 import { Composer } from "./components/Composer";
@@ -563,6 +564,7 @@ export default function App() {
           </div>
         )}
         <div className={`main-stage ${empty ? "is-empty" : ""}`}>
+          <InteractiveTexture />
           {empty ? (
             <div className="welcome">
               <div className="welcome-inner">
