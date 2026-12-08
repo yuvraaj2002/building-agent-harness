@@ -207,6 +207,8 @@ return budget_exhausted()
 
 ### M5 — Context engineering
 
+Session context-management decisions are recorded in [the design document](docs/session-context-management-design.md). Status: documented for review; implementation deferred. Cross-session memory remains separate in M6.
+
 **Learn:** tokenization, context windows, input vs output token budgets, prompt layout, recency/relevance, context pollution, truncation, summarization/compaction and retrieval. Distinguish the context window from persistent storage.
 
 **Build:**
