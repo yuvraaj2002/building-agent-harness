@@ -28,6 +28,8 @@ import { useHarness } from "./hooks/useHarness";
 import { readPreferences, repoName, TOOLS, type Preferences } from "./config";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
 
+import { inspectWorkspace, type WorkspaceInspection } from "./api/client";
+
 const suggestions = [
   {
     icon: Folder,
@@ -67,6 +69,23 @@ function SettingsDialog({
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState("");
   const desktop = isTauri();
+  const [inspection, setInspection] = useState<WorkspaceInspection | null>(null);
+  const [inspectionError, setInspectionError] = useState("");
+  const [inspecting, setInspecting] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setInspection(null);
+      setInspectionError("");
+      setInspecting(true);
+      void inspectWorkspace(values.repo.trim()).then((result) => {
+        if (active) setInspection(result);
+      }).catch((err: unknown) => {
+        if (active) setInspectionError(err instanceof Error ? err.message : String(err));
+      }).finally(() => { if (active) setInspecting(false); });
+    }, 300);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [values.repo]);
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
@@ -147,6 +166,19 @@ function SettingsDialog({
               : "A local directory accessible to the harness server."}
           </small>
         </div>
+        <div aria-live="polite">
+          {inspecting && <p>Inspecting repository…</p>}
+          {inspectionError && <p className="field-error" role="alert">{inspectionError}</p>}
+          {inspection && <div className="settings-field">
+            <p>Repository: {inspection.repository_root}</p>
+            <p>{inspection.head ? `Latest commit: ${inspection.head.slice(0, 12)}` : "No commits yet. An initial commit is needed for future isolated sessions."}</p>
+            <p>{inspection.dirty ? "Local changes detected" : "Working tree is clean"}: {inspection.staged.length} staged, {inspection.unstaged.length} unstaged, {inspection.untracked.length} untracked.</p>
+            {inspection.dirty && <details><summary>Changed files</summary>
+              {(["staged", "unstaged", "untracked"] as const).map((kind) => <div key={kind}><strong>{kind}</strong><ul>{inspection[kind].map((path) => <li key={path}>{path}</li>)}</ul></div>)}
+            </details>}
+            <small>Inspection only. Chats currently use the selected folder directly, including local changes. Isolated sessions from a committed snapshot will be added next.</small>
+          </div>}
+        </div>
         <div className="settings-note">
           <Folder size={15} />
           <p>Changing the workspace opens a new chat.</p>
@@ -176,6 +208,7 @@ export default function App() {
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedWorkspace, setSelectedWorkspace] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [modelChanging, setModelChanging] = useState(false);
   const [pickingWorkspace, setPickingWorkspace] = useState(false);
@@ -269,21 +302,8 @@ export default function App() {
     try {
       const folder = await pickWorkspaceDirectory();
       if (!folder || folder === currentRepo) return;
-      const next = { ...preferences, repo: folder, model: currentModel };
-      if (
-        !(await newSession({
-          repo: folder,
-          model: currentModel,
-        }))
-      )
-        return;
-      setDraft("");
-      setPreferences(next);
-      try {
-        localStorage.setItem("harness.preferences", JSON.stringify(next));
-      } catch {
-        /* optional */
-      }
+      setSelectedWorkspace(folder);
+      setSettingsOpen(true);
     } finally {
       setPickingWorkspace(false);
     }
@@ -327,6 +347,7 @@ export default function App() {
     } catch {
       /* optional */
     }
+    setSelectedWorkspace(null);
     setSettingsOpen(false);
   };
 
@@ -656,11 +677,11 @@ export default function App() {
         <SettingsDialog
           preferences={{
             ...preferences,
-            repo: currentRepo,
+            repo: selectedWorkspace ?? currentRepo,
             model: currentModel,
           }}
           onSave={saveSettings}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => { setSettingsOpen(false); setSelectedWorkspace(null); }}
         />
       )}
     </div>

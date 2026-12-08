@@ -25,6 +25,7 @@ Keep this file updated as endpoints land. Design context: [ui-sse-bridge-plan.md
 | Method | Path | Status |
 |--------|------|--------|
 | `GET` | `/health` | Live |
+| `POST` | `/workspaces/inspect` | Live |
 | `POST` | `/sessions` | Live |
 | `GET` | `/sessions/{session_id}` | Live |
 | `POST` | `/sessions/{session_id}/messages` | Live (SSE) |
@@ -43,6 +44,40 @@ Liveness check.
 ```json
 { "status": "ok" }
 ```
+
+---
+
+### `POST /workspaces/inspect`
+
+Inspect a local Git repository without changing files, creating a session or creating a worktree.
+
+**Request**
+
+```json
+{ "path": "/path/to/project" }
+```
+
+`path` is required (1–4096 characters). Relative paths resolve against the server's working directory; `~` is expanded. Selecting a subdirectory inspects the entire containing repository.
+
+**Response `200`**
+
+```json
+{
+  "path": "/path/to/project",
+  "repository_root": "/path/to/project",
+  "head": "0123456789abcdef0123456789abcdef01234567",
+  "staged": ["src/staged.py"],
+  "unstaged": ["src/edited.py"],
+  "untracked": ["new-file.txt"],
+  "dirty": true
+}
+```
+
+`head` is the full current HEAD commit ID, or `null` for a repository without commits. Paths are relative to the repository root. A file can appear in both staged and unstaged lists. Renames report the destination path. Ignored files are excluded. `dirty` means at least one of these lists is nonempty; it does not indicate ignored-file presence. Inspection is a point-in-time observation, not authorization or a reservation of repository state.
+
+**Errors:** `400` invalid/non-directory path, non-Git repository or Git inspection failure; `408` Git command timeout (10 seconds per command); `413` inspection output exceeds 2 MB per stream; `422` invalid request body; `503` Git unavailable.
+
+**UI integration:** workspace selection opens the workspace settings dialog and automatically inspects the path, displaying the baseline commit, change counts and expandable file lists. Inspection failures are displayed there. This is informational: existing session creation still uses the selected folder directly, including its local changes. Snapshot confirmation, commit binding and worktree creation are deferred to the next session API change.
 
 ---
 

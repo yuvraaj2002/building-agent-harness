@@ -102,3 +102,23 @@ export async function getModelContext(model: string): Promise<ModelContext> {
   if (!response.ok) throw new Error(await parseError(response));
   return response.json() as Promise<ModelContext>;
 }
+
+export interface WorkspaceInspection {
+  path: string;
+  repository_root: string;
+  head: string | null;
+  staged: string[];
+  unstaged: string[];
+  untracked: string[];
+  dirty: boolean;
+}
+
+export async function inspectWorkspace(path: string): Promise<WorkspaceInspection> {
+  const response = await fetch(`${API_BASE}/workspaces/inspect`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<WorkspaceInspection>;
+}

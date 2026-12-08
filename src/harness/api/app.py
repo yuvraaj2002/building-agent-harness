@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from harness.api.routes.health import router as health_router
 from harness.api.routes.models import router as models_router
 from harness.api.routes.sessions import router as sessions_router
+from harness.api.routes.workspaces import router as workspaces_router
 from harness.api.store import SessionStore
 
 DEFAULT_DB_PATH = Path(".harness/sessions.db")
@@ -45,6 +46,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    application.include_router(workspaces_router)
     application.include_router(health_router)
     application.include_router(models_router)
     application.include_router(sessions_router)
