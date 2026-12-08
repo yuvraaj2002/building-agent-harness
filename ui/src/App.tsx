@@ -20,6 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import { InteractiveTexture } from "./components/InteractiveTexture";
 import { DeleteChatDialog } from "./components/DeleteChatDialog";
 import type { Session } from "./types";
@@ -49,9 +50,9 @@ const suggestions = [
   {
     icon: GitBranch,
     label: "Take a closer look",
-    description: "Review your local changes",
+    description: "Understand the latest commit",
     prompt:
-      "Inspect the current git diff and review the changes for correctness, potential bugs, and missing tests.",
+      "Explore the code relevant to the latest commit and explain its behavior with file evidence.",
   },
 ];
 
@@ -126,7 +127,7 @@ function SettingsDialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (saving || !currentInspection?.head || inspecting || (currentInspection.dirty && !excludeChanges)) return;
+          if (saving || !values.model.trim() || !currentInspection?.head || inspecting || (currentInspection.dirty && !excludeChanges)) return;
           setSaving(true);
           setError("");
           void onSave({ ...values, repo: currentInspection.repository_root }, currentInspection.head, excludeChanges)
@@ -178,6 +179,13 @@ function SettingsDialog({
               : "A local directory accessible to the harness server."}
           </small>
         </div>
+        <div className="settings-field">
+          <label htmlFor="setup-model">Ollama model</label>
+          <input id="setup-model" required disabled={saving} value={values.model}
+            onChange={(event) => setValues({ ...values, model: event.target.value })}
+            placeholder="qwen3:4b" />
+          <small>Use the exact name of a model installed in your local Ollama.</small>
+        </div>
         <div aria-live="polite">
           {inspecting && <p>Inspecting repository…</p>}
           {inspectionError && <p className="field-error" role="alert">{inspectionError}</p>}
@@ -209,7 +217,7 @@ function SettingsDialog({
           <button type="button" className="secondary-button" disabled={saving} onClick={onClose}>
             Cancel
           </button>
-          <button className="primary-button" disabled={saving || inspecting || !currentInspection?.head || (currentInspection.dirty && !excludeChanges)}>
+          <button className="primary-button" disabled={saving || inspecting || !values.model.trim() || !currentInspection?.head || (currentInspection.dirty && !excludeChanges)}>
             {saving ? "Creating workspace…" : "Start from this commit"}
             <ArrowRight size={14} />
           </button>
@@ -314,7 +322,7 @@ export default function App() {
     setPickingWorkspace(true);
     try {
       const folder = await pickWorkspaceDirectory();
-      if (!folder || folder === currentRepo) return;
+      if (!folder) return;
       setSelectedWorkspace(folder);
       setSettingsOpen(true);
     } finally {
@@ -565,7 +573,9 @@ export default function App() {
         )}
         <div className={`main-stage ${empty ? "is-empty" : ""}`}>
           <InteractiveTexture />
-          {empty ? (
+          {empty && !session?.workspace ? (
+            <WelcomeScreen model={currentModel} booting={booting} error={error} onStart={startNew} />
+          ) : empty ? (
             <div className="welcome">
               <div className="welcome-inner">
                 <div className="welcome-mark">
@@ -618,7 +628,7 @@ export default function App() {
           ) : (
             session && <Conversation session={session} run={activeRun} />
           )}
-          <div className="bottom-zone">
+          {(!empty || session?.workspace) && <div className="bottom-zone">
             <Composer
               draft={draft}
               setDraft={setDraft}
@@ -655,7 +665,7 @@ export default function App() {
                       : "Ready"}
               </span>
             </div>
-          </div>
+          </div>}
         </div>
       </main>
       {deleteTarget && (
