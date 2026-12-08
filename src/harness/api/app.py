@@ -10,6 +10,7 @@ from harness.api.routes.models import router as models_router
 from harness.api.routes.sessions import router as sessions_router
 from harness.api.routes.workspaces import router as workspaces_router
 from harness.api.store import SessionStore
+from harness.memory import TranscriptStore
 
 DEFAULT_DB_PATH = Path(".harness/sessions.db")
 
@@ -25,6 +26,7 @@ async def lifespan(application: FastAPI):
     db_path = Path(os.environ.get("HARNESS_DB_PATH", str(DEFAULT_DB_PATH))).expanduser()
     store = SessionStore(db_path)
     application.state.sessions = store
+    application.state.transcripts = TranscriptStore()
     try:
         yield
     finally:

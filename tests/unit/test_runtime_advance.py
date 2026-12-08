@@ -67,8 +67,8 @@ def test_advance_runs_tool_call_then_final_assistant_reply() -> None:
 
     assert session.messages[0].role == RoleEnum.USER
     assert session.messages[1:] == produced
-    # The response fixture streams a content delta, then runtime emits the final assistant marker.
-    assert events == ["tool_call", "tool_result", "assistant", "assistant"]
+    # Full assistant messages surround tool execution; content deltas remain separate events.
+    assert events == ["assistant_message", "tool_call", "tool_result", "assistant", "assistant_message"]
 
 
 
@@ -139,7 +139,7 @@ def test_budget_stops_all_proposals_on_last_step_and_resets_next_turn() -> None:
     runtime.advance(session, on_event=events.append)
     assert model.calls == 2
     assert executed == [0, 1]
-    assert [e.type for e in events] == ["tool_call", "tool_result", "tool_call", "tool_result", "budget_exhausted"]
+    assert [e.type for e in events] == ["assistant_message", "tool_call", "tool_result", "tool_call", "tool_result", "assistant_message", "assistant_message", "budget_exhausted"]
     stop = events[-1]
     assert stop.data["steps_used"] == stop.data["max_steps"] == 2
     assert len(stop.data["skipped_tool_calls"]) == 2
@@ -192,14 +192,14 @@ def test_deadline_returns_while_model_is_blocked_and_discards_late_tokens() -> N
         started = time.monotonic()
         runtime.advance(session, on_event=events.append)
         assert time.monotonic() - started < 1
-        assert [event.type for event in events] == ["run_timeout"]
+        assert [event.type for event in events] == ["assistant_message", "run_timeout"]
         assert not runtime.is_idle()
         assert session.messages[-1].stop_reason == "run_timeout"
         assert "late answer" not in session.messages[-1].content
     finally:
         release.set()
         runtime.wait_for_idle()
-    assert [event.type for event in events] == ["run_timeout"]
+    assert [event.type for event in events] == ["assistant_message", "run_timeout"]
     assert runtime.is_idle()
 
 
@@ -242,7 +242,7 @@ def test_deadline_covers_tools_and_records_unstarted_batch_members() -> None:
         assert session.messages[-2].stop_reason == "run_timeout"
         assert events[-1].type == "run_timeout"
         assert events[-1].data["in_flight_tool_call"]["id"] == "0"
-        assert events[-2].data["status"] == "outcome_unknown"
+        assert next(e for e in events if e.type == "tool_result").data["status"] == "outcome_unknown"
     finally:
         release.set()
         runtime.wait_for_idle()

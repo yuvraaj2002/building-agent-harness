@@ -151,3 +151,69 @@ def test_delete_between_fetch_and_run_claim_cannot_resurrect_session(tmp_path: P
         assert response.status_code == 404
         assert original_get(sid) is None
         assert sid not in store._busy
+
+
+def test_session_transcripts_use_original_repo_and_delete_with_session(tmp_path, monkeypatch):
+    from harness.memory import workspace_id
+    from harness.memory.transcript import Transcript
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    sha = commit_repo(repo)
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
+    app = create_app()
+    with TestClient(app) as client:
+        body = {"repo": str(repo), "baseline_sha": sha}
+        first = client.post("/sessions", json=body).json()
+        second = client.post("/sessions", json=body).json()
+        directory = app.state.transcripts.data_root / "workspaces" / workspace_id(repo) / "sessions"
+        path = directory / first["id"] / "transcript.jsonl"
+        events = Transcript(path).read_events()
+        assert len(events) == 1
+        assert events[0].type == "session_started"
+        assert events[0].payload["session_id"] == first["id"]
+        assert events[0].payload["source_repo"] == str(repo.resolve())
+        assert events[0].payload["workspace"] == first["workspace"]
+        assert events[0].payload["baseline_sha"] == sha
+        assert not path.is_relative_to(repo)
+        second_path = directory / second["id"] / "transcript.jsonl"
+        assert second_path.exists()
+        assert app.state.sessions.begin_run(first["id"])
+        assert client.delete(f"/sessions/{first['id']}").status_code == 409
+        assert path.exists()
+        app.state.sessions.end_run(first["id"])
+        assert client.delete(f"/sessions/{first['id']}").status_code == 204
+        assert not path.exists()
+        assert second_path.exists()
+
+
+def test_unbound_session_has_start_event(tmp_path, monkeypatch):
+    from harness.memory.transcript import Transcript
+
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
+    app = create_app()
+    with TestClient(app) as client:
+        response = client.post("/sessions", json={})
+        assert response.status_code == 201
+        sid = response.json()["id"]
+        path = app.state.transcripts.data_root / "unbound" / "sessions" / sid / "transcript.jsonl"
+        assert Transcript(path).read_events()[0].payload["source_repo"] is None
+
+
+def test_transcript_write_failure_does_not_create_session_or_leave_worktree(tmp_path, monkeypatch):
+    from harness.memory.transcript import Transcript
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    sha = commit_repo(repo)
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+    monkeypatch.setattr(Transcript, "append", fail)
+    app = create_app()
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha})
+        assert response.status_code == 500
+        assert app.state.sessions._conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+        assert not list(app.state.transcripts.data_root.rglob("transcript.jsonl"))
+        assert not list((tmp_path / "workspaces").iterdir())

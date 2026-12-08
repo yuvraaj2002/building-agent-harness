@@ -10,13 +10,15 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 
-from harness.api.deps import get_session_store
+from harness.api.deps import get_session_store, get_transcript_store
 from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas import CreateMessageRequest, CreateSessionRequest
 from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
 from harness.events import RuntimeEvent
 from harness.providers import OllamaModel
+from harness.memory import TranscriptStore
+from harness.memory.event_handler import SessionEventHandler, TranscriptRecordingError
 from harness.types import Message, Session
 from harness.workspaces.manager import create_worktree, remove_worktree, workspace_root
 
@@ -34,25 +36,41 @@ def _sse(event: str, data: dict) -> str:
 def create_session(
     body: CreateSessionRequest,
     store: SessionStore = Depends(get_session_store),
+    transcripts: TranscriptStore = Depends(get_transcript_store),
 ) -> Session:
-    """Create a new harness session and persist it in SQLite."""
-    if body.repo is None:
-        return store.create(model=body.model)
-
-    assert body.baseline_sha is not None  # enforced by request validation
+    """Create a session, its worktree (if bound), and a durable start event."""
     session_id = str(uuid4())
-    destination = workspace_root(store.db_path) / session_id
-    source = create_worktree(body.repo, body.baseline_sha, body.exclude_local_changes, destination)
+    destination = None
+    source = None
+    transcript = None
+    if body.repo is not None:
+        assert body.baseline_sha is not None
+        destination = workspace_root(store.db_path) / session_id
+        source = create_worktree(body.repo, body.baseline_sha, body.exclude_local_changes, destination)
     try:
+        if destination is not None and transcripts.data_root.resolve().is_relative_to(destination.resolve()):
+            raise ValueError("transcript data directory must be outside the session worktree")
+        transcript = transcripts.open_session(workspace_root=source, session_id=session_id)
+        SessionEventHandler(transcript, session_id=session_id).emit(RuntimeEvent(type="session_started", data={
+            "session_id": session_id,
+            "source_repo": source,
+            "workspace": str(destination) if destination is not None else None,
+            "baseline_sha": body.baseline_sha,
+            "model": body.model,
+        }))
         return store.create(
-            session_id=session_id, model=body.model, workspace=str(destination),
+            session_id=session_id, model=body.model,
+            workspace=str(destination) if destination is not None else None,
             source_repo=source, baseline_sha=body.baseline_sha,
         )
     except Exception:
         try:
-            remove_worktree(Path(source), destination)
+            if transcript is not None:
+                transcript.path.unlink(missing_ok=True)
+            if source is not None and destination is not None:
+                remove_worktree(Path(source), destination)
         except Exception as cleanup_error:
-            raise HTTPException(500, f"Session save failed and worktree cleanup failed at {destination}.") from cleanup_error
+            raise HTTPException(500, "Session creation failed and resource cleanup failed.") from cleanup_error
         raise
 
 
@@ -75,8 +93,14 @@ def get_session(
 def delete_session(
     session_id: str,
     store: SessionStore = Depends(get_session_store),
+    transcripts: TranscriptStore = Depends(get_transcript_store),
 ) -> Response:
     """Delete a session and its transcript; reject active or finishing runs."""
+    session = store.get(session_id)
+    transcript_path = (
+        transcripts.session_path(workspace_root=session.source_repo or session.workspace, session_id=session_id)
+        if session is not None else None
+    )
     try:
         deleted = store.delete(session_id)
     except SessionInUseError:
@@ -89,6 +113,8 @@ def delete_session(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"session not found: {session_id}",
         )
+    if transcript_path is not None:
+        transcript_path.unlink(missing_ok=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -97,6 +123,7 @@ def post_message(
     session_id: str,
     body: CreateMessageRequest,
     store: SessionStore = Depends(get_session_store),
+    transcripts: TranscriptStore = Depends(get_transcript_store),
 ) -> StreamingResponse:
     """Append a user message, run AgentRuntime, stream harness events as SSE."""
     text = body.content.strip()
@@ -128,37 +155,44 @@ def post_message(
         )
 
     run_id = str(uuid4())
+    events: Queue[RuntimeEvent | object] = Queue()
+    disconnected = threading.Event()
+    outcome = {"status": "ok"}
+
+    def forward(event: RuntimeEvent) -> None:
+        if event.type in {"budget_exhausted", "run_timeout"}:
+            outcome["status"] = event.type
+        if not disconnected.is_set():
+            events.put(event)
+
+    turn_start = len(session.messages)
+    handler = None
+    model = None
     try:
-        session.append_message(Message(role=RoleEnum.USER, content=text))
+        transcript = transcripts.open_session(
+            workspace_root=session.source_repo or session.workspace, session_id=session_id,
+        )
+        handler = SessionEventHandler(transcript, session_id=session_id, run_id=run_id, forward=forward)
+        message = Message(role=RoleEnum.USER, content=text)
+        handler.emit(RuntimeEvent(type="user_message", data={
+            "message": message.model_dump(mode="json"), "message_index": len(session.messages),
+        }))
+        session.append_message(message)
         store.save(session)
         runtime, model, _registry = build_runtime_for_session(
             session, max_steps=body.max_steps, max_run_seconds=body.max_run_seconds,
         )
-    except Exception:
-        store.end_run(session_id)
-        raise
-
-    events: Queue[RuntimeEvent | object] = Queue()
-    errors: list[BaseException] = []
-
-    outcome = {"status": "ok"}
-
-    def on_event(event: RuntimeEvent) -> None:
-        if event.type in {"budget_exhausted", "run_timeout"}:
-            outcome["status"] = event.type
-        events.put(event)
-
-    def run_advance() -> None:
+    except Exception as exc:
         try:
-            runtime.advance(session, on_event=on_event)
-        except BaseException as exc:  # noqa: BLE001 - delivered on the SSE channel
-            errors.append(exc)
+            if handler is not None:
+                handler.finish_error(exc, {"run_id": run_id, "status": "error", "usage": None})
         finally:
-            try:
-                store.save(session)
-            except Exception as exc:
-                errors.append(exc)
-            events.put(_SENTINEL)
+            store.end_run(session_id)
+        if isinstance(exc, TranscriptRecordingError):
+            raise HTTPException(500, detail={
+                "code": "transcript_recording_failed", "message": str(exc),
+            }) from exc
+        raise
 
     def done_payload(run_status: str) -> dict:
         return {
@@ -166,44 +200,76 @@ def post_message(
             "usage": runtime.last_run_usage.model_dump(mode="json") if runtime.last_run_usage else None,
         }
 
-    def event_stream() -> Iterator[str]:
-        worker = threading.Thread(target=run_advance, name=f"harness-run-{run_id}", daemon=True)
+    def cleanup() -> None:
+        # A deadline cannot kill arbitrary Python tools. Keep the guard/client
+        # until actual operations finish, independently of the SSE connection.
         try:
-            yield _sse("run_started", {"run_id": run_id, "session_id": session_id})
-            worker.start()
+            runtime.wait_for_idle()
+        finally:
+            try:
+                if isinstance(model, OllamaModel):
+                    model.close()
+            finally:
+                store.end_run(session_id)
+
+    def run_advance() -> None:
+        errors: list[BaseException] = []
+        try:
+            handler.emit(RuntimeEvent(type="run_started", data={"run_id": run_id, "session_id": session_id}))
+            runtime.advance(session, on_event=handler.emit)
+        except BaseException as exc:  # noqa: BLE001 - delivered on the SSE channel
+            errors.append(exc)
+        finally:
+            try:
+                store.save(session)
+            except Exception as exc:
+                errors.append(exc)
+            try:
+                # Runtime finalization adds run_usage to the last assistant message.
+                if not handler.failed:
+                    for index in range(len(session.messages) - 1, turn_start - 1, -1):
+                        message = session.messages[index]
+                        if message.role == RoleEnum.ASSISTANT:
+                            handler.emit(RuntimeEvent(type="message_updated", data={
+                                "message_index": index, "message": message.model_dump(mode="json"),
+                            }))
+                            break
+                if errors:
+                    handler.finish_error(errors[0], done_payload("error"))
+                else:
+                    handler.emit(RuntimeEvent(type="done", data=done_payload(outcome["status"])))
+            except Exception as exc:
+                handler.finish_error(exc, done_payload("error"))
+            finally:
+                if runtime.is_idle():
+                    try:
+                        cleanup()
+                    finally:
+                        events.put(_SENTINEL)
+                else:
+                    events.put(_SENTINEL)
+                    cleanup()
+
+    worker = threading.Thread(target=run_advance, name=f"harness-run-{run_id}", daemon=True)
+    try:
+        worker.start()
+    except Exception as exc:
+        try:
+            handler.finish_error(exc, done_payload("error"))
+        finally:
+            cleanup()
+        raise
+
+    def event_stream() -> Iterator[str]:
+        try:
             while True:
                 item = events.get()
                 if item is _SENTINEL:
                     break
                 assert isinstance(item, RuntimeEvent)
                 yield _sse(item.type, item.data)
-
-            worker.join(timeout=1)
-            if errors:
-                yield _sse("error", {"message": str(errors[0])})
-                yield _sse("done", done_payload("error"))
-            else:
-                yield _sse("done", done_payload(outcome["status"]))
-        except Exception as exc:  # noqa: BLE001 - surface stream failures on the SSE channel
-            yield _sse("error", {"message": str(exc)})
-            yield _sse("done", done_payload("error"))
         finally:
-            def cleanup() -> None:
-                if worker.ident is not None:
-                    worker.join()
-                runtime.wait_for_idle()
-                try:
-                    if isinstance(model, OllamaModel):
-                        model.close()
-                finally:
-                    store.end_run(session_id)
-
-            # A deadline stops waiting, but cannot kill arbitrary Python tools.
-            # Retain the session lock/client until the actual operation finishes.
-            if not worker.is_alive() and runtime.is_idle():
-                cleanup()
-            else:
-                threading.Thread(target=cleanup, name=f"harness-cleanup-{run_id}", daemon=True).start()
+            disconnected.set()
 
     return StreamingResponse(
         event_stream(),

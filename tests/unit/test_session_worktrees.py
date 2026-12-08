@@ -107,6 +107,7 @@ def test_save_failure_removes_worktree_and_registration(setup, monkeypatch):
     assert client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha}).status_code == 500
     assert git(repo, "worktree", "list", "--porcelain") == before
     assert not list((app.state.sessions.db_path.parent / "workspaces").iterdir())
+    assert not list(app.state.transcripts.data_root.rglob("transcript.jsonl"))
 
 
 def test_checkout_failure_cleans_partial_worktree(setup, monkeypatch):

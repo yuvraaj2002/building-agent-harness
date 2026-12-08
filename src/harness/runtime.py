@@ -112,7 +112,12 @@ class AgentRuntime:
                 raise result  # type: ignore[misc]
             return result  # type: ignore[return-value]
 
-        def append(message: Message) -> None:
+        def append(message: Message, *, final_response: bool = False) -> None:
+            if message.role == RoleEnum.ASSISTANT:
+                emit("assistant_message", {
+                    "message": message.model_dump(mode="json"),
+                    "message_index": len(session.messages), "final_response": final_response,
+                })
             session.append_message(message)
             produced.append(message)
 
@@ -133,13 +138,13 @@ class AgentRuntime:
                         input_tokens=response.usage.input_tokens or 0,
                         output_tokens=response.usage.output_tokens or 0,
                     )
-                append(response)
                 pending = list(response.tool_calls)
 
                 if pending and step == self.max_steps:
                     response.skipped_tool_calls = pending
                     response.tool_calls = []
                     response.stop_reason = "budget_exhausted"
+                    append(response)
                     notice = (
                         f"Stopped: model step limit reached ({step}/{self.max_steps}). "
                         "The following tool calls were requested but not executed:\n"
@@ -157,6 +162,7 @@ class AgentRuntime:
                     })
                     break
 
+                append(response, final_response=not pending)
                 while pending:
                     check_deadline()
                     active_tool = pending.pop(0)
@@ -168,17 +174,19 @@ class AgentRuntime:
                     tool_result = bounded_call(lambda: self.registry.execute(call))
                     content = (f"[{tool_result.error_code}] {tool_result.error}" if tool_result.error is not None
                                else str(tool_result.result))
-                    append(Message(role=RoleEnum.TOOL, content=content, name=call.name))
+                    tool_message = Message(role=RoleEnum.TOOL, content=content, name=call.name)
                     emit("tool_result", {
                         "tool_call_id": tool_result.tool_call_id, "name": call.name,
                         "result": tool_result.result, "error": tool_result.error,
                         "error_code": tool_result.error_code,
+                        "message": tool_message.model_dump(mode="json"),
+                        "message_index": len(session.messages),
                     })
+                    append(tool_message)
                     active_tool = None
 
                 if response.tool_calls:
                     continue
-                emit("assistant", {"content": response.content})
                 break
         except RunDeadlineExceeded:
             # Serialize the terminal event against any in-flight token callback.
@@ -190,15 +198,22 @@ class AgentRuntime:
                 response.tool_calls = [call for call in response.tool_calls
                                        if id(call) not in skipped_ids]
                 response.skipped_tool_calls.extend(skipped)
+                emit("message_updated", {
+                    "message": response.model_dump(mode="json"),
+                    "message_index": next(i for i, m in enumerate(session.messages) if m is response),
+                })
             if active_tool is not None:
                 # This is an observation of uncertainty, not a claim of rollback.
                 error = "Run deadline exceeded; tool result unavailable. Execution may still be finishing."
-                append(Message(role=RoleEnum.TOOL, name=active_tool.name,
-                               content=error, stop_reason="run_timeout"))
+                tool_message = Message(role=RoleEnum.TOOL, name=active_tool.name,
+                                       content=error, stop_reason="run_timeout")
                 emit("tool_result", {
                     "tool_call_id": active_tool.id, "name": active_tool.name,
                     "result": None, "error": error, "status": "outcome_unknown",
+                    "message": tool_message.model_dump(mode="json"),
+                    "message_index": len(session.messages),
                 })
+                append(tool_message)
             notice = f"Stopped: run time limit reached ({self.max_run_seconds:g}s)."
             if skipped:
                 notice += " Requested tools not executed:\n" + "\n".join(

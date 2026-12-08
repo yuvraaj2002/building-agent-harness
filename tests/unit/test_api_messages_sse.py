@@ -166,6 +166,11 @@ def test_budget_event_and_skipped_proposals_persist(tmp_path: Path, monkeypatch,
         assert messages[-2]["skipped_tool_calls"] == skipped
         assert not any(m["role"] == "tool" for m in messages)
         assert "not executed" in messages[-1]["content"]
+        recorded = transcript_records(client.app, {"id": sid, **client.get(f"/sessions/{sid}").json()})
+        assert recorded[-1].payload["status"] == "budget_exhausted"
+        proposal = next(e.payload["message"] for e in recorded if e.type == "assistant_message")
+        assert proposal["tool_calls"] == []
+        assert proposal["skipped_tool_calls"] == skipped
         # A later turn gets a fresh budget and a complete tool/result exchange.
         followup = client.post(f"/sessions/{sid}/messages", json={"content": "try again", "max_steps": 2})
         assert _parse_sse(followup.text)[-1][1]["status"] == "ok"
@@ -224,6 +229,9 @@ def test_run_timeout_stream_persistence_and_busy_until_operation_finishes(tmp_pa
             assert events[1][1]["max_run_seconds"] == 0.03
             messages = client.get(f"/sessions/{sid}").json()["messages"]
             assert messages[-1]["stop_reason"] == "run_timeout"
+            recorded = transcript_records(client.app, {"id": sid})
+            assert recorded[-1].payload["status"] == "run_timeout"
+            assert any(e.type == "assistant_message" and e.payload["message"]["stop_reason"] == "run_timeout" for e in recorded)
             assert not any(m["content"] == "too late" for m in messages)
             assert client.post(f"/sessions/{sid}/messages", json={"content": "overlap"}).status_code == 409
             # Timed-out operations still finishing also block deletion.
@@ -272,3 +280,224 @@ def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatc
         assert session["input_tokens"] == 10
         assert session["output_tokens"] == 2
         assert session["messages"][1]["run_usage"]["partial"] is True
+        recorded = transcript_records(client.app, session)
+        assert [e.type for e in recorded][-2:] == ["error", "done"]
+        assert "provider unavailable" in recorded[-2].payload["message"]
+
+
+def transcript_records(app, session):
+    from harness.memory.transcript import Transcript
+
+    path = app.state.transcripts.session_path(
+        workspace_root=session.get("source_repo") or session.get("workspace"), session_id=session["id"],
+    )
+    return Transcript(path).read_events()
+
+
+def test_transcript_contains_complete_tool_loop_and_terminal_usage(tmp_path, monkeypatch, ollama_http):
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "events.db"))
+    app = create_app()
+    with TestClient(app) as client:
+        session = client.post("/sessions", json=workspace_request(tmp_path)).json()
+        response = client.post(f"/sessions/{session['id']}/messages", json={"content": "files?"})
+        assert _parse_sse(response.text)[-1][1]["status"] == "ok"
+        records = transcript_records(app, session)
+        assert [e.type for e in records] == [
+            "session_started", "user_message", "run_started", "assistant_message",
+            "tool_call", "tool_result", "assistant_message", "message_updated", "done",
+        ]
+        run_id = records[-1].run_id
+        assert all(e.run_id == run_id and e.session_id == session["id"] for e in records[1:])
+        proposal = records[3].payload["message"]
+        assert proposal["tool_calls"][0]["arguments"] == {"path": "."}
+        assert records[4].tool_call_id == records[5].tool_call_id == "call_1"
+        assert records[5].payload["message"]["role"] == "tool"
+        assert records[-2].payload["message"]["run_usage"]["total_tokens"] == 32
+        assert records[-1].payload["usage"]["total_tokens"] == 32
+        # Reconstruct message snapshots by index, including finalization updates.
+        restored = {}
+        for record in records:
+            if "message_index" in record.payload:
+                restored[record.payload["message_index"]] = record.payload["message"]
+        assert list(restored.values()) == client.get(f"/sessions/{session['id']}").json()["messages"]
+
+
+def test_failed_tool_call_recording_prevents_tool_execution(tmp_path, monkeypatch):
+    from harness.enums import RoleEnum
+    from harness.memory.transcript import Transcript
+    from harness.runtime import AgentRuntime
+    from harness.tools import ToolRegistry
+    from harness.types import Message, ToolCall, ToolSpec
+
+    executed = []
+    class Model:
+        def generate(self, messages, *, on_token=None):
+            return Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="t", name="action", arguments={})])
+
+    def factory(session, **kwargs):
+        registry = ToolRegistry()
+        registry.register(ToolSpec(name="action", description="action", parameters={}, handler=lambda: executed.append(True)))
+        model = Model()
+        return AgentRuntime(model, registry, **kwargs), model, registry
+
+    original = Transcript.append
+    def fail(self, event):
+        if event.type == "tool_call":
+            raise OSError("disk full")
+        original(self, event)
+
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "failure.db"))
+    monkeypatch.setattr("harness.api.routes.sessions.build_runtime_for_session", factory)
+    monkeypatch.setattr(Transcript, "append", fail)
+    app = create_app()
+    with TestClient(app) as client:
+        session = client.post("/sessions", json={}).json()
+        response = client.post(f"/sessions/{session['id']}/messages", json={"content": "go"})
+        events = _parse_sse(response.text)
+        assert executed == []
+        assert [name for name, _ in events] == ["run_started", "error", "done"]
+        assert events[-2][1]["code"] == "transcript_recording_failed"
+        assert events[-1][1]["status"] == "error"
+        assert "done" not in [e.type for e in transcript_records(app, session)]
+        assert app.state.sessions.begin_run(session["id"])
+        app.state.sessions.end_run(session["id"])
+
+
+def test_recording_finishes_when_response_consumer_disconnects(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+    from harness.api.routes.sessions import post_message
+    from harness.api.schemas import CreateMessageRequest
+    from harness.enums import RoleEnum
+    from harness.runtime import AgentRuntime
+    from harness.tools import build_default_registry
+    from harness.types import Message
+
+    release = threading.Event()
+    unlocked = threading.Event()
+    class Model:
+        def generate(self, messages, *, on_token=None):
+            assert release.wait(2)
+            return Message(role=RoleEnum.ASSISTANT, content="completed after disconnect")
+
+    def factory(session, **kwargs):
+        model = Model()
+        registry = build_default_registry()
+        return AgentRuntime(model, registry, **kwargs), model, registry
+
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "disconnect.db"))
+    monkeypatch.setattr("harness.api.routes.sessions.build_runtime_for_session", factory)
+    app = create_app()
+    with TestClient(app) as client:
+        session = client.post("/sessions", json={}).json()
+        store = app.state.sessions
+        original_end = store.end_run
+        def end_run(sid):
+            original_end(sid)
+            unlocked.set()
+        monkeypatch.setattr(store, "end_run", end_run)
+        response = post_message(session["id"], CreateMessageRequest(content="go"), store, app.state.transcripts)
+        async def disconnect():
+            first = await anext(response.body_iterator)
+            assert "run_started" in first
+            await response.body_iterator.aclose()
+        try:
+            asyncio.run(disconnect())
+        finally:
+            release.set()
+        assert unlocked.wait(2)
+        records = transcript_records(app, session)
+        assert records[-1].type == "done"
+        assert records[-1].payload["status"] == "ok"
+        assert any(e.type == "assistant_message" and e.payload["message"]["content"] == "completed after disconnect" for e in records)
+
+
+@pytest.mark.parametrize("failed_type", ["user_message", "done"])
+def test_recording_failure_at_run_boundaries(tmp_path, monkeypatch, ollama_http, failed_type):
+    from harness.memory.transcript import Transcript
+
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "boundary.db"))
+    original = Transcript.append
+    def fail(self, event):
+        if event.type == failed_type:
+            raise OSError("recording unavailable")
+        original(self, event)
+    monkeypatch.setattr(Transcript, "append", fail)
+    app = create_app()
+    with TestClient(app) as client:
+        session = client.post("/sessions", json=workspace_request(tmp_path)).json()
+        response = client.post(f"/sessions/{session['id']}/messages", json={"content": "files?"})
+        if failed_type == "user_message":
+            assert response.status_code == 500
+            assert response.json()["detail"]["code"] == "transcript_recording_failed"
+            assert ollama_http == []
+            assert client.get(f"/sessions/{session['id']}").json()["messages"] == []
+        else:
+            assert response.status_code == 200
+            events = _parse_sse(response.text)
+            assert events[-2][1]["code"] == "transcript_recording_failed"
+            assert events[-1][1]["status"] == "error"
+        assert "done" not in [e.type for e in transcript_records(app, session)]
+        assert app.state.sessions.begin_run(session["id"])
+        app.state.sessions.end_run(session["id"])
+
+
+def test_thinking_reaches_sse_before_model_finishes(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+    from harness.api.routes.sessions import post_message
+    from harness.api.schemas import CreateMessageRequest
+    from harness.enums import RoleEnum
+    from harness.runtime import AgentRuntime
+    from harness.tools import build_default_registry
+    from harness.types import Message
+
+    release = threading.Event()
+    unlocked = threading.Event()
+    class Model:
+        def generate(self, messages, *, on_token=None):
+            on_token("thinking", "Inspecting ")
+            on_token("thinking", "the request")
+            assert release.wait(3)
+            on_token("content", "Answer")
+            return Message(role=RoleEnum.ASSISTANT, content="Answer")
+
+    def factory(session, **kwargs):
+        model = Model()
+        registry = build_default_registry()
+        return AgentRuntime(model, registry, **kwargs), model, registry
+
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "thinking.db"))
+    monkeypatch.setattr("harness.api.routes.sessions.build_runtime_for_session", factory)
+    app = create_app()
+    with TestClient(app) as client:
+        session = client.post("/sessions", json={}).json()
+        store = app.state.sessions
+        original_end = store.end_run
+        def end_run(sid):
+            original_end(sid)
+            unlocked.set()
+        monkeypatch.setattr(store, "end_run", end_run)
+        response = post_message(session["id"], CreateMessageRequest(content="go"), store, app.state.transcripts)
+        async def consume():
+            iterator = response.body_iterator
+            assert "event: run_started" in await anext(iterator)
+            first = await anext(iterator)
+            second = await anext(iterator)
+            assert _parse_sse(first + second) == [
+                ("thinking", {"delta": "Inspecting "}),
+                ("thinking", {"delta": "the request"}),
+            ]
+            # Generation is still blocked: thinking has already reached SSE.
+            assert not release.is_set()
+            release.set()
+            tail = "".join([chunk async for chunk in iterator])
+            assert _parse_sse(tail)[-1][1]["status"] == "ok"
+        try:
+            asyncio.run(consume())
+        finally:
+            release.set()
+        assert unlocked.wait(2)
+        records = transcript_records(app, session)
+        assert not any(e.type == "thinking" or "delta" in e.payload for e in records)
+        assert any(e.type == "assistant_message" and e.payload["message"]["content"] == "Answer" for e in records)
