@@ -47,6 +47,8 @@ export interface Session {
   title: string;
   model: string;
   workspace?: string;
+  source_repo?: string;
+  baseline_sha?: string;
   input_tokens: number;
   output_tokens: number;
   total_tokens: number;

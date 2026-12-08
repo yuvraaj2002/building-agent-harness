@@ -1,8 +1,15 @@
 from pathlib import Path
+import subprocess
 
 from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
+
+
+def commit_repo(repo):
+    for args in (["init"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    return subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]).decode().strip()
 
 
 def test_create_session_persists_in_sqlite(tmp_path: Path, monkeypatch) -> None:
@@ -32,17 +39,21 @@ def test_create_session_with_repo(tmp_path: Path, monkeypatch) -> None:
     db_path = tmp_path / "sessions.db"
     repo = tmp_path / "workspace"
     repo.mkdir()
+    sha = commit_repo(repo)
     monkeypatch.setenv("HARNESS_DB_PATH", str(db_path))
     app = create_app()
 
     with TestClient(app) as client:
         response = client.post(
             "/sessions",
-            json={"repo": str(repo), "model": "qwen3:4b"},
+            json={"repo": str(repo), "baseline_sha": sha, "model": "qwen3:4b"},
         )
         assert response.status_code == 201
         body = response.json()
-        assert body["workspace"] == str(repo.resolve())
+        assert body["workspace"] != str(repo.resolve())
+        assert Path(body["workspace"]).is_dir()
+        assert body["source_repo"] == str(repo.resolve())
+        assert body["baseline_sha"] == sha
         assert body["model"] == "qwen3:4b"
 
 
@@ -54,10 +65,10 @@ def test_create_session_rejects_bad_repo(tmp_path: Path, monkeypatch) -> None:
     with TestClient(app) as client:
         response = client.post(
             "/sessions",
-            json={"repo": str(tmp_path / "missing")},
+            json={"repo": str(tmp_path / "missing"), "baseline_sha": "0" * 40},
         )
         assert response.status_code == 400
-        assert "not a directory" in response.json()["detail"]
+        assert "does not exist" in response.json()["detail"]
 
 
 def test_get_session_not_found(tmp_path: Path, monkeypatch) -> None:
@@ -79,9 +90,10 @@ def test_delete_session_removes_persisted_history_only(tmp_path: Path, monkeypat
     workspace.mkdir()
     source = workspace / "main.py"
     source.write_text("print('keep me')\n")
+    sha = commit_repo(workspace)
     app = create_app()
     with TestClient(app) as client:
-        sid = client.post("/sessions", json={"repo": str(workspace)}).json()["id"]
+        sid = client.post("/sessions", json={"repo": str(workspace), "baseline_sha": sha}).json()["id"]
         survivor = client.post("/sessions", json={}).json()["id"]
         session = app.state.sessions.get(sid)
         session.append_message(Message(role=RoleEnum.USER, content="Private conversation"))

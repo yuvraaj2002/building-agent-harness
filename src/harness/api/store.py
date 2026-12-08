@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     updated_at TEXT NOT NULL,
     model TEXT,
     workspace TEXT,
+    source_repo TEXT,
+    baseline_sha TEXT,
     input_tokens INTEGER NOT NULL DEFAULT 0,
     output_tokens INTEGER NOT NULL DEFAULT 0,
     messages_json TEXT NOT NULL DEFAULT '[]'
@@ -38,6 +40,10 @@ class SessionStore:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.execute(_SCHEMA)
+            columns = {row[1] for row in self._conn.execute("PRAGMA table_info(sessions)")}
+            for column in ("source_repo", "baseline_sha"):
+                if column not in columns:
+                    self._conn.execute(f"ALTER TABLE sessions ADD COLUMN {column} TEXT")
             self._conn.commit()
 
     def close(self) -> None:
@@ -64,12 +70,17 @@ class SessionStore:
         *,
         model: str | None = None,
         workspace: str | None = None,
+        source_repo: str | None = None,
+        baseline_sha: str | None = None,
+        session_id: str | None = None,
     ) -> Session:
         session = Session(
-            id=str(uuid4()),
+            id=session_id or str(uuid4()),
             messages=[],
             model=model,
             workspace=workspace,
+            source_repo=source_repo,
+            baseline_sha=baseline_sha,
         )
         self.save(session)
         return session
@@ -96,17 +107,19 @@ class SessionStore:
     def save(self, session: Session) -> None:
         payload = session.model_dump(mode="json")
         messages_json = json.dumps(payload["messages"])
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO sessions (
-                    id, created_at, updated_at, model, workspace,
+                    id, created_at, updated_at, model, workspace, source_repo, baseline_sha,
                     input_tokens, output_tokens, messages_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     updated_at = excluded.updated_at,
                     model = excluded.model,
                     workspace = excluded.workspace,
+                    source_repo = excluded.source_repo,
+                    baseline_sha = excluded.baseline_sha,
                     input_tokens = excluded.input_tokens,
                     output_tokens = excluded.output_tokens,
                     messages_json = excluded.messages_json
@@ -117,12 +130,13 @@ class SessionStore:
                     payload["updated_at"],
                     session.model,
                     session.workspace,
+                    session.source_repo,
+                    session.baseline_sha,
                     session.input_tokens,
                     session.output_tokens,
                     messages_json,
                 ),
             )
-            self._conn.commit()
 
     @staticmethod
     def _row_to_session(row: sqlite3.Row) -> Session:
@@ -133,6 +147,8 @@ class SessionStore:
                 "updated_at": row["updated_at"],
                 "model": row["model"],
                 "workspace": row["workspace"],
+                "source_repo": row["source_repo"],
+                "baseline_sha": row["baseline_sha"],
                 "input_tokens": row["input_tokens"],
                 "output_tokens": row["output_tokens"],
                 "messages": json.loads(row["messages_json"]),

@@ -33,6 +33,8 @@ class Session(BaseModel):
         default=None,
         description="Workspace root path string when file tools are bound (--repo).",
     )
+    source_repo: str | None = Field(default=None, description="Original repository root; null for legacy or unbound sessions.")
+    baseline_sha: str | None = Field(default=None, description="Exact commit used to create this session's worktree.")
     input_tokens: int = Field(
         default=0,
         ge=0,

@@ -77,38 +77,46 @@ Inspect a local Git repository without changing files, creating a session or cre
 
 **Errors:** `400` invalid/non-directory path, non-Git repository or Git inspection failure; `408` Git command timeout (10 seconds per command); `413` inspection output exceeds 2 MB per stream; `422` invalid request body; `503` Git unavailable.
 
-**UI integration:** workspace selection opens the workspace settings dialog and automatically inspects the path, displaying the baseline commit, change counts and expandable file lists. Inspection failures are displayed there. This is informational: existing session creation still uses the selected folder directly, including its local changes. Snapshot confirmation, commit binding and worktree creation are deferred to the next session API change.
+**UI integration:** workspace selection opens the workspace settings dialog and automatically inspects the path, displaying the baseline commit, change counts and expandable file lists. Inspection failures are displayed there. For a dirty repository, the user must explicitly acknowledge exclusion of staged, unstaged and untracked changes. “Start from this commit” sends the displayed SHA to session creation. Recheck refreshes inspection and clears acknowledgment. Repositories without a commit cannot start a workspace session.
 
 ---
 
 ### `POST /sessions`
 
-Create a new session and persist it in SQLite.
+Create a session and persist it in SQLite. With `repo`, create a detached, session-specific Git worktree from the exact inspected commit; tools operate in that directory, not the original working folder. Without `repo`, create a model-only session with no workspace tools.
 
 **Request body**
 
 ```json
 {
-  "repo": "fixtures/calculator",
+  "repo": "/path/to/project",
+  "baseline_sha": "0123456789abcdef0123456789abcdef01234567",
+  "exclude_local_changes": true,
   "model": "qwen3:4b"
 }
 ```
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| `repo` | string \| null | no | Workspace root path for file tools. Must exist as a directory if set. |
-| `model` | string \| null | no | Label stored on the session (e.g. `qwen3:4b`). |
+| `repo` | string \| null | no | Source repository path. Subdirectory selections normalize to the repository root; the entire repository is checked out. |
+| `baseline_sha` | string \| null | with `repo` | Full lowercase 40- or 64-character commit SHA from inspection. Must identify an available commit object; branches, abbreviated SHAs and blob IDs are rejected. |
+| `exclude_local_changes` | boolean | no | Defaults to false, no coercion. Required true if the backend detects staged, unstaged or untracked changes. Approval applies to excluding local changes when starting from this requested commit. |
+| `model` | string \| null | no | Model label stored on the session. |
 
-**Response `201`** — full `Session` object:
+`baseline_sha` and exclusion approval cannot be supplied without `repo`. The backend reinspects the source and validates the commit. It uses the supplied SHA even if HEAD has advanced since inspection; it never silently substitutes a newer HEAD. Local changes and ignored files are not copied. Uninitialized submodules and external dependencies need separate setup; submodules are not recursively checked out.
+
+**Response `201`**
 
 ```json
 {
   "id": "8f3c…",
   "messages": [],
-  "created_at": "2026-04-07T05:30:00+00:00",
-  "updated_at": "2026-04-07T05:30:00+00:00",
+  "created_at": "2026-12-08T05:30:00+00:00",
+  "updated_at": "2026-12-08T05:30:00+00:00",
   "model": "qwen3:4b",
-  "workspace": "/abs/path/to/fixtures/calculator",
+  "workspace": "/absolute/state/workspaces/8f3c…",
+  "source_repo": "/path/to/project",
+  "baseline_sha": "0123456789abcdef0123456789abcdef01234567",
   "input_tokens": 0,
   "output_tokens": 0,
   "total_tokens": 0
@@ -119,14 +127,37 @@ Create a new session and persist it in SQLite.
 
 | Status | When |
 |--------|------|
-| `400` | `repo` set but not a directory |
+| `400` | Invalid/non-Git source, unavailable/non-commit SHA, Git operation failure |
+| `409` | Repository has no commits, local changes require confirmation, or destination already exists |
+| `408` / `413` / `503` | Git timeout, bounded output exceeded, or Git unavailable |
+| `422` | Missing/malformed baseline, invalid approval type, or baseline/approval without repo |
+| `500` | Storage or cleanup failure; no fallback to the source workspace |
 
-**curl**
+Dirty-state conflict:
+
+```json
+{
+  "detail": {
+    "error": "local_changes_require_confirmation",
+    "message": "Local changes exist. Inspect again and confirm their exclusion before starting."
+  }
+}
+```
+
+**Storage and lifecycle:** SQLite adds nullable `source_repo` and `baseline_sha` columns automatically on startup. Legacy sessions keep their existing workspace and null provenance; they are not silently converted. New worktrees live under `HARNESS_WORKSPACE_ROOT`, defaulting to a `workspaces/` directory next to the session database, named by session UUID. Use a writable location outside source repositories when configuring deployments. Creation/checkout or session-save failure attempts to remove the newly created worktree and its Git registration; cleanup failures are surfaced. Deleting chat history retains its working copy, matching existing file-preservation behavior; automatic workspace disposal is not implemented yet.
+
+Repository hooks, filesystem monitors and configured clean/smudge/process filters are disabled for inspection and workspace creation. Repositories that rely on content-transforming filters (such as Git LFS) may need separate setup; this step does not fetch external objects. Worktrees share Git metadata with the original repository; this is working-copy separation, not an OS sandbox. No agent write or shell execution tools are enabled by this endpoint.
+
+**curl** — inspect first, then submit the exact SHA. Set approval only after reviewing the exclusion notice:
 
 ```bash
-curl -s -X POST http://127.0.0.1:8000/sessions \
-  -H 'content-type: application/json' \
-  -d '{"repo":"fixtures/calculator","model":"qwen3:4b"}'
+INSPECTION=$(curl -fsS -X POST http://127.0.0.1:8000/workspaces/inspect \
+  -H 'content-type: application/json' -d '{"path":"/path/to/project"}')
+SHA=$(printf '%s' "$INSPECTION" | jq -r .head)
+jq -n --arg repo /path/to/project --arg sha "$SHA" \
+  '{repo:$repo,baseline_sha:$sha,exclude_local_changes:false,model:"qwen3:4b"}' | \
+  curl -fsS -X POST http://127.0.0.1:8000/sessions \
+    -H 'content-type: application/json' --data-binary @-
 ```
 
 ---
@@ -160,7 +191,9 @@ curl -s http://127.0.0.1:8000/sessions/<session_id>
 | `created_at` | datetime (UTC) | |
 | `updated_at` | datetime (UTC) | Bumped on append / usage |
 | `model` | string \| null | Provider/model label |
-| `workspace` | string \| null | Absolute repo path when set |
+| `workspace` | string \| null | Absolute working directory for tools; managed worktree for new repository sessions |
+| `source_repo` | string \| null | Original repository root; null for legacy/model-only sessions |
+| `baseline_sha` | string \| null | Exact worktree starting commit; null for legacy/model-only sessions |
 | `input_tokens` | int | Cumulative; `0` until providers report usage |
 | `output_tokens` | int | Cumulative |
 | `total_tokens` | int | Computed: `input_tokens + output_tokens` |
@@ -200,7 +233,7 @@ Uses `session.model`:
 
 UI default is `qwen3:4b` (`VITE_HARNESS_MODEL` to select another installed Ollama model).
 
-Workspace tools (`list_files`, `read_file`, `search_files`, `git_diff`) come from `session.workspace` (set via `repo` on create).
+Workspace tools (`list_files`, `read_file`, `search_files`, `git_diff`) are bound to `session.workspace`, the managed worktree for new repository sessions. `source_repo` identifies the original repository and is not used as the tools’ root.
 
 **Paginated directory listing**
 
@@ -312,7 +345,7 @@ data: {"run_id":"…","status":"ok"}
 ```bash
 SID=$(curl -s -X POST http://127.0.0.1:8000/sessions \
   -H 'content-type: application/json' \
-  -d '{"repo":"fixtures/calculator","model":"qwen3:4b"}' | jq -r .id)
+  -d '{"repo":"/path/to/project","baseline_sha":"<full inspected commit SHA>","exclude_local_changes":false,"model":"qwen3:4b"}' | jq -r .id)
 
 curl -N -X POST "http://127.0.0.1:8000/sessions/$SID/messages" \
   -H 'content-type: application/json' \
@@ -341,11 +374,11 @@ Request cooperative cancel of the active run. UI Stop button should call this.
 
 ## UI integration checklist
 
-1. On “New session”: `POST /sessions` with `{ repo, model }` → store `id`.
+1. On workspace selection, New Chat or model change: inspect the source repository, show the commit and local changes, then `POST /sessions` with `{ repo, baseline_sha, exclude_local_changes, model }`. Require acknowledgment for dirty repositories. Store the returned session and its provenance. Initial bootstrap and replacement after deleting the last chat use model-only sessions until the user selects a baseline.
 2. On load/select: `GET /sessions/{id}` to hydrate transcript.
 3. On Send: `POST /sessions/{id}/messages` → consume SSE events into transcript.
 4. On Stop: `POST /sessions/{id}/cancel` (when implemented).
-5. On `409`: keep Send disabled / show “run in progress”.
+5. On message `409`: show “run in progress”. On session-creation dirty-state `409`: keep the dialog open, recheck the repository and request exclusion acknowledgment.
 6. Dev: Vite proxies `/api` → `:8000`; CORS allows `http://127.0.0.1:5173` / `localhost:5173`. Optional `VITE_API_BASE` / `VITE_HARNESS_MODEL`.
 
 ---

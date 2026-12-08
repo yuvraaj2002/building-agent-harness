@@ -60,7 +60,7 @@ function SettingsDialog({
   onClose,
 }: {
   preferences: Preferences;
-  onSave: (prefs: Preferences) => Promise<void>;
+  onSave: (prefs: Preferences, baseline: string, excludeChanges: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -72,20 +72,28 @@ function SettingsDialog({
   const [inspection, setInspection] = useState<WorkspaceInspection | null>(null);
   const [inspectionError, setInspectionError] = useState("");
   const [inspecting, setInspecting] = useState(false);
+  const [inspectionPath, setInspectionPath] = useState("");
+  const [recheck, setRecheck] = useState(0);
+  const [excludeChanges, setExcludeChanges] = useState(false);
+  const currentInspection = inspectionPath === values.repo.trim() ? inspection : null;
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
       setInspection(null);
+      setExcludeChanges(false);
       setInspectionError("");
       setInspecting(true);
       void inspectWorkspace(values.repo.trim()).then((result) => {
-        if (active) setInspection(result);
+        if (active) {
+          setInspection(result);
+          setInspectionPath(values.repo.trim());
+        }
       }).catch((err: unknown) => {
         if (active) setInspectionError(err instanceof Error ? err.message : String(err));
       }).finally(() => { if (active) setInspecting(false); });
     }, 300);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [values.repo]);
+  }, [values.repo, recheck]);
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
@@ -95,9 +103,9 @@ function SettingsDialog({
     <dialog
       className="settings-dialog"
       ref={dialog}
-      onCancel={onClose}
+      onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}
       onClick={(e) => {
-        if (e.target === dialog.current) onClose();
+        if (e.target === dialog.current && !saving) onClose();
       }}
     >
       <div className="dialog-heading">
@@ -108,6 +116,7 @@ function SettingsDialog({
         <button
           className="icon-button"
           onClick={onClose}
+          disabled={saving}
           aria-label="Close settings"
         >
           <X size={18} />
@@ -116,9 +125,10 @@ function SettingsDialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (saving || !currentInspection?.head || inspecting || (currentInspection.dirty && !excludeChanges)) return;
           setSaving(true);
           setError("");
-          void onSave(values)
+          void onSave({ ...values, repo: currentInspection.repository_root }, currentInspection.head, excludeChanges)
             .catch((err: unknown) =>
               setError(err instanceof Error ? err.message : String(err)),
             )
@@ -133,6 +143,7 @@ function SettingsDialog({
               aria-label="Workspace path"
               autoFocus
               required
+              disabled={saving}
               value={values.repo}
               onChange={(e) => setValues({ ...values, repo: e.target.value })}
               placeholder="/path/to/your/project"
@@ -141,7 +152,7 @@ function SettingsDialog({
               <button
                 type="button"
                 className="secondary-button"
-                disabled={picking}
+                disabled={picking || saving}
                 onClick={() => {
                   setPicking(true);
                   setError("");
@@ -169,19 +180,24 @@ function SettingsDialog({
         <div aria-live="polite">
           {inspecting && <p>Inspecting repository…</p>}
           {inspectionError && <p className="field-error" role="alert">{inspectionError}</p>}
-          {inspection && <div className="settings-field">
-            <p>Repository: {inspection.repository_root}</p>
-            <p>{inspection.head ? `Latest commit: ${inspection.head.slice(0, 12)}` : "No commits yet. An initial commit is needed for future isolated sessions."}</p>
-            <p>{inspection.dirty ? "Local changes detected" : "Working tree is clean"}: {inspection.staged.length} staged, {inspection.unstaged.length} unstaged, {inspection.untracked.length} untracked.</p>
-            {inspection.dirty && <details><summary>Changed files</summary>
-              {(["staged", "unstaged", "untracked"] as const).map((kind) => <div key={kind}><strong>{kind}</strong><ul>{inspection[kind].map((path) => <li key={path}>{path}</li>)}</ul></div>)}
+          {currentInspection && <div className="settings-field">
+            <p>Repository: {currentInspection.repository_root}</p>
+            <p>{currentInspection.head ? `Latest commit: ${currentInspection.head.slice(0, 12)}` : "No commits yet. Create an initial commit, then recheck."}</p>
+            <p>{currentInspection.dirty ? "Local changes detected" : "Working tree is clean"}: {currentInspection.staged.length} staged, {currentInspection.unstaged.length} unstaged, {currentInspection.untracked.length} untracked.</p>
+            {currentInspection.dirty && <details><summary>Changed files</summary>
+              {(["staged", "unstaged", "untracked"] as const).map((kind) => <div key={kind}><strong>{kind}</strong><ul>{currentInspection[kind].map((path) => <li key={path}>{path}</li>)}</ul></div>)}
             </details>}
-            <small>Inspection only. Chats currently use the selected folder directly, including local changes. Isolated sessions from a committed snapshot will be added next.</small>
+            <p>A separate working copy will start from this commit. Your source working files stay unchanged. Ignored files are not copied; dependencies are not installed.</p>
+            {currentInspection.dirty && <label className="snapshot-confirmation">
+              <input type="checkbox" checked={excludeChanges} disabled={saving} onChange={(event) => setExcludeChanges(event.target.checked)} />
+              Start from commit {currentInspection.head?.slice(0, 12)} and exclude my staged, unstaged and untracked changes.
+            </label>}
           </div>}
+          <button type="button" className="secondary-button" disabled={saving || inspecting} onClick={() => { setInspection(null); setExcludeChanges(false); setRecheck((value) => value + 1); }}>Recheck repository</button>
         </div>
         <div className="settings-note">
           <Folder size={15} />
-          <p>Changing the workspace opens a new chat.</p>
+          <p>Starting creates a new chat with its own working copy.</p>
         </div>
         {error && (
           <p className="field-error" role="alert">
@@ -189,11 +205,11 @@ function SettingsDialog({
           </p>
         )}
         <div className="dialog-footer">
-          <button type="button" className="secondary-button" onClick={onClose}>
+          <button type="button" className="secondary-button" disabled={saving} onClick={onClose}>
             Cancel
           </button>
-          <button className="primary-button" disabled={saving}>
-            {saving ? "Connecting…" : "Save settings"}
+          <button className="primary-button" disabled={saving || inspecting || !currentInspection?.head || (currentInspection.dirty && !excludeChanges)}>
+            {saving ? "Creating workspace…" : "Start from this commit"}
             <ArrowRight size={14} />
           </button>
         </div>
@@ -210,7 +226,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedWorkspace, setSelectedWorkspace] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
-  const [modelChanging, setModelChanging] = useState(false);
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [pickingWorkspace, setPickingWorkspace] = useState(false);
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -232,7 +248,7 @@ export default function App() {
   } = harness;
   const busy = Boolean(activeRun);
   const empty = !session?.messages.length;
-  const currentRepo = session?.workspace || preferences.repo;
+  const currentRepo = session?.source_repo || session?.workspace || preferences.repo;
   const currentModel = session?.model || preferences.model;
   const visibleSessions = sessions.filter((s) =>
     s.title.toLowerCase().includes(search.toLowerCase()),
@@ -247,19 +263,15 @@ export default function App() {
     }
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", theme === "dark" ? "#191a19" : "#fcfbf9");
+      ?.setAttribute("content", theme === "dark" ? "#191a19" : "#f7faff");
   }, [theme]);
   useEffect(() => {
     if (searchOpen) searchInput.current?.focus();
   }, [searchOpen]);
-  const startNew = async () => {
-    if (
-      await newSession({ repo: preferences.repo, model: preferences.model })
-    ) {
-      setDraft("");
-      setNavOpen(false);
-      input.current?.focus();
-    }
+  const startNew = () => {
+    setSelectedWorkspace(currentRepo);
+    setSettingsOpen(true);
+    setNavOpen(false);
   };
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
@@ -276,8 +288,8 @@ export default function App() {
         e.key.toLowerCase() === "o"
       ) {
         e.preventDefault();
-        void newSession({ repo: preferences.repo, model: preferences.model });
-        setDraft("");
+        setSelectedWorkspace(currentRepo);
+        setSettingsOpen(true);
       }
       if (e.key === "Escape") {
         setNavOpen(false);
@@ -286,9 +298,9 @@ export default function App() {
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [newSession, preferences, settingsOpen, deleteTarget]);
+  }, [currentRepo, settingsOpen, deleteTarget]);
   const submit = () => {
-    if (!draft.trim() || busy || !session) return;
+    if (!draft.trim() || busy || !session?.workspace) return;
     void send(draft);
     setDraft("");
   };
@@ -309,38 +321,18 @@ export default function App() {
     }
   };
   const changeModel = async (model: string) => {
-    if (model === currentModel || busy || modelChanging) return;
-    setModelChanging(true);
-    try {
-      // The API binds a model at session creation, so the selected model
-      // starts a new session. The draft is left as the user typed it.
-      if (await newSession({ repo: currentRepo, model })) {
-        const next = { ...preferences, model };
-        setPreferences(next);
-        try {
-          localStorage.setItem("harness.preferences", JSON.stringify(next));
-        } catch {
-          /* optional */
-        }
-      }
-    } finally {
-      setModelChanging(false);
-    }
+    if (model === currentModel || busy) return;
+    setSelectedModel(model);
+    setSelectedWorkspace(currentRepo);
+    setSettingsOpen(true);
   };
 
-  const saveSettings = async (values: Preferences) => {
-    if (values.repo.trim() !== currentRepo || !session) {
-      if (
-        !(await newSession({
-          repo: values.repo.trim(),
-          model: values.model.trim(),
-        }))
-      )
-        throw new Error(
-          "Could not connect. Check the workspace path and server.",
-        );
-      setDraft("");
-    }
+  const saveSettings = async (values: Preferences, baseline: string, excludeChanges: boolean) => {
+    if (!(await newSession({
+      repo: values.repo, model: values.model.trim(),
+      baseline_sha: baseline, exclude_local_changes: excludeChanges,
+    }))) throw new Error("Could not create the session. Check the connection and recheck the repository before retrying.");
+    setDraft("");
     setPreferences(values);
     try {
       localStorage.setItem("harness.preferences", JSON.stringify(values));
@@ -348,6 +340,7 @@ export default function App() {
       /* optional */
     }
     setSelectedWorkspace(null);
+    setSelectedModel(null);
     setSettingsOpen(false);
   };
 
@@ -470,7 +463,7 @@ export default function App() {
                   title={
                     runs[chat.id] ? "Wait for the run to finish" : "Delete chat"
                   }
-                  disabled={Boolean(runs[chat.id]) || modelChanging}
+                  disabled={Boolean(runs[chat.id]) || pickingWorkspace}
                   onClick={() => setDeleteTarget(chat)}
                 >
                   <Trash2 size={13} />
@@ -541,6 +534,9 @@ export default function App() {
             <span className="breadcrumb-chat">
               {empty ? "New chat" : session?.title}
             </span>
+            {session?.baseline_sha && <span className="muted" title={`Working copy: ${session.workspace}`}>
+              {session.baseline_sha.slice(0, 8)}
+            </span>}
           </div>
 
         </header>
@@ -586,14 +582,16 @@ export default function App() {
                   <br />
                   Explore, understand, and work through the details.
                 </p>
-                <div className="workspace-pill">
+                {session?.workspace ? <div className="workspace-pill">
                   <Folder size={13} />
                   <span>{repoName(currentRepo)}</span>
                   <span className="pill-divider" />
-                  <span className="muted">Local workspace</span>
-                </div>
+                  <span className="muted">{session.baseline_sha ? "Session working copy" : "Local workspace"}</span>
+                </div> : <button className="primary-button" onClick={startNew}>
+                  <FolderOpen size={14} /> Choose workspace and starting commit
+                </button>}
                 <div className="suggestions">
-                  {suggestions.map(
+                  {session?.workspace && suggestions.map(
                     ({ icon: Icon, label, description, prompt }) => (
                       <button
                         className="suggestion-card"
@@ -625,7 +623,7 @@ export default function App() {
               onSend={submit}
               onDisconnect={harness.disconnect}
               busy={busy}
-              disabled={booting || !session || modelChanging}
+              disabled={booting || !session?.workspace || pickingWorkspace}
               model={currentModel}
               session={session}
               repo={currentRepo}
@@ -638,7 +636,7 @@ export default function App() {
                 Local agent harness
               </span>
               <span className="environment-tools" title={TOOLS.join(", ")}>
-                4 workspace tools
+                {session?.workspace ? "4 workspace tools" : "Choose a workspace to start"}
                 <span className="environment-divider">/</span>
                 Ollama
               </span>
@@ -678,10 +676,10 @@ export default function App() {
           preferences={{
             ...preferences,
             repo: selectedWorkspace ?? currentRepo,
-            model: currentModel,
+            model: selectedModel ?? currentModel,
           }}
           onSave={saveSettings}
-          onClose={() => { setSettingsOpen(false); setSelectedWorkspace(null); }}
+          onClose={() => { setSettingsOpen(false); setSelectedWorkspace(null); setSelectedModel(null); }}
         />
       )}
     </div>

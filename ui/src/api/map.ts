@@ -96,6 +96,8 @@ export function mapApiSession(api: ApiSession, titleHint?: string): Session {
     model: api.model?.trim() || "qwen3:4b",
     messages,
     workspace: api.workspace ?? undefined,
+    source_repo: api.source_repo ?? undefined,
+    baseline_sha: api.baseline_sha ?? undefined,
     input_tokens: api.input_tokens,
     output_tokens: api.output_tokens,
     total_tokens: api.total_tokens,

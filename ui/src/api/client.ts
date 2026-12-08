@@ -21,6 +21,8 @@ async function parseError(response: Response): Promise<string> {
 export async function createSession(opts: {
   repo?: string | null;
   model?: string | null;
+  baseline_sha?: string;
+  exclude_local_changes?: boolean;
 }): Promise<ApiSession> {
   const response = await fetch(`${API_BASE}/sessions`, {
     method: "POST",
@@ -28,6 +30,8 @@ export async function createSession(opts: {
     body: JSON.stringify({
       repo: opts.repo ?? null,
       model: opts.model ?? null,
+      baseline_sha: opts.baseline_sha ?? null,
+      exclude_local_changes: opts.exclude_local_changes ?? false,
     }),
   });
   if (!response.ok) throw new Error(await parseError(response));

@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 
 import httpx
 import pytest
@@ -9,6 +11,15 @@ from fastapi.testclient import TestClient
 from harness.api.app import create_app
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "calculator"
+
+
+def workspace_request(tmp_path):
+    repo = tmp_path / "calculator"
+    shutil.copytree(FIXTURE, repo)
+    for args in (["init"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "fixture"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]).decode().strip()
+    return {"repo": str(repo), "baseline_sha": sha, "model": "qwen3:4b"}
 
 
 @pytest.fixture
@@ -68,7 +79,7 @@ def test_post_message_streams_tool_loop(tmp_path: Path, monkeypatch, ollama_http
     with TestClient(app) as client:
         created = client.post(
             "/sessions",
-            json={"repo": str(FIXTURE), "model": "qwen3:4b"},
+            json=workspace_request(tmp_path),
         )
         assert created.status_code == 201
         session_id = created.json()["id"]
@@ -144,7 +155,7 @@ def test_post_message_404(tmp_path: Path, monkeypatch) -> None:
 def test_budget_event_and_skipped_proposals_persist(tmp_path: Path, monkeypatch, ollama_http) -> None:
     monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "budget.db"))
     with TestClient(create_app()) as client:
-        sid = client.post("/sessions", json={"repo": str(FIXTURE), "model": "qwen3:4b"}).json()["id"]
+        sid = client.post("/sessions", json=workspace_request(tmp_path)).json()["id"]
         response = client.post(f"/sessions/{sid}/messages", json={"content": "files?", "max_steps": 1})
         events = _parse_sse(response.text)
         assert [name for name, _ in events] == ["run_started", "budget_exhausted", "done"]
@@ -251,7 +262,7 @@ def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(OllamaModel, "generate", generate)
     with TestClient(create_app()) as client:
-        sid = client.post("/sessions", json={"repo": str(FIXTURE)}).json()["id"]
+        sid = client.post("/sessions", json=workspace_request(tmp_path)).json()["id"]
         response = client.post(f"/sessions/{sid}/messages", json={"content": "go"})
         done = _parse_sse(response.text)[-1][1]
         assert done["status"] == "error"

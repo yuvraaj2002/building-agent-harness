@@ -18,6 +18,7 @@ from harness.enums import RoleEnum
 from harness.events import RuntimeEvent
 from harness.providers import OllamaModel
 from harness.types import Message, Session
+from harness.workspaces.manager import create_worktree, remove_worktree, workspace_root
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -35,17 +36,24 @@ def create_session(
     store: SessionStore = Depends(get_session_store),
 ) -> Session:
     """Create a new harness session and persist it in SQLite."""
-    workspace: str | None = None
-    if body.repo is not None:
-        repo = Path(body.repo).expanduser().resolve()
-        if not repo.is_dir():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"repo is not a directory: {repo}",
-            )
-        workspace = str(repo)
+    if body.repo is None:
+        return store.create(model=body.model)
 
-    return store.create(model=body.model, workspace=workspace)
+    assert body.baseline_sha is not None  # enforced by request validation
+    session_id = str(uuid4())
+    destination = workspace_root(store.db_path) / session_id
+    source = create_worktree(body.repo, body.baseline_sha, body.exclude_local_changes, destination)
+    try:
+        return store.create(
+            session_id=session_id, model=body.model, workspace=str(destination),
+            source_repo=source, baseline_sha=body.baseline_sha,
+        )
+    except Exception:
+        try:
+            remove_worktree(Path(source), destination)
+        except Exception as cleanup_error:
+            raise HTTPException(500, f"Session save failed and worktree cleanup failed at {destination}.") from cleanup_error
+        raise
 
 
 @router.get("/{session_id}", response_model=Session)
