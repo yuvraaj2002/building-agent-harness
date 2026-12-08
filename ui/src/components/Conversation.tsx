@@ -163,7 +163,9 @@ function AssistantTurn({
               ? "Exploring your workspace"
               : run.phase === "streaming"
                 ? "Writing a response"
-                : "Thinking"}
+                : run.thinking
+                  ? "Thinking"
+                  : "Waiting for model"}
             <span className="animated-dots">…</span>
             {run.thinking && (
               <details className="live-thinking" open>
