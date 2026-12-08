@@ -6,6 +6,8 @@ from typing import Any
 import httpx
 
 from harness.enums import RoleEnum
+from harness.memory.context import CONTEXT_WINDOW, RESERVED_OUTPUT, ContextCountingUnavailable, context_snapshot, count_rendered_prompt
+from harness.types.context import ContextSnapshot
 from harness.prompts import SYSTEM_PROMPT
 from harness.providers.model import TokenSink
 from harness.tools import ToolRegistry
@@ -185,6 +187,40 @@ class OllamaModel:
         if self._owns_client:
             self._client.close()
 
+    def request_body(self, messages: list[Message]) -> dict:
+        return {
+            "model": self.model,
+            "messages": messages_to_ollama(messages, model=self.model),
+            "tools": tool_specs_to_ollama(self.registry.specs()),
+            "stream": True,
+            "think": self.think,
+            "truncate": False,
+            "shift": False,
+            "options": {"num_ctx": CONTEXT_WINDOW, "num_predict": RESERVED_OUTPUT},
+        }
+
+    def preflight(self, messages: list[Message]) -> ContextSnapshot:
+        """Render without inference, verify active allocation, count the exact prompt."""
+        body = self.request_body(messages)
+        response = self._client.post(f"{self.host}/api/chat", json={
+            **body, "stream": False, "_debug_render_only": True,
+        })
+        response.raise_for_status()
+        rendered = response.json().get("_debug_info", {}).get("rendered_template")
+        if not isinstance(rendered, str):
+            raise ContextCountingUnavailable("Ollama did not return a rendered prompt; preflight is unavailable.")
+        running = self._client.get(f"{self.host}/api/ps")
+        running.raise_for_status()
+        for loaded in running.json().get("models", []):
+            name = loaded.get("name") or loaded.get("model") or ""
+            if name.removesuffix(":latest").casefold() == self.model.removesuffix(":latest").casefold():
+                window = loaded.get("context_length")
+                if not isinstance(window, int) or isinstance(window, bool) or window <= 0:
+                    break
+                count = count_rendered_prompt(self.model, loaded.get("digest", ""), rendered)
+                return context_snapshot(model=self.model, input_tokens=count, context_window=window)
+        raise ContextCountingUnavailable("Cannot verify Ollama's active context allocation; generation paused.")
+
     def generate(
         self,
         messages: list[Message],
@@ -194,13 +230,7 @@ class OllamaModel:
         if not messages:
             raise ValueError("OllamaModel.generate requires at least one message")
 
-        body = {
-            "model": self.model,
-            "messages": messages_to_ollama(messages, model=self.model),
-            "tools": tool_specs_to_ollama(self.registry.specs()),
-            "stream": True,
-            "think": self.think,
-        }
+        body = self.request_body(messages)
 
         content_parts: list[str] = []
         tool_calls: list[ToolCall] = []

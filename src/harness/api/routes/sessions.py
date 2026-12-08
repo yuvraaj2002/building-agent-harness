@@ -160,7 +160,7 @@ def post_message(
     outcome = {"status": "ok"}
 
     def forward(event: RuntimeEvent) -> None:
-        if event.type in {"budget_exhausted", "run_timeout"}:
+        if event.type in {"budget_exhausted", "run_timeout", "compaction_required"}:
             outcome["status"] = event.type
         if not disconnected.is_set():
             events.put(event)

@@ -8,6 +8,8 @@ from typing import TypeVar
 
 from harness.enums import RoleEnum
 from harness.events import RuntimeEvent
+from harness.memory.context import ContextCountingUnavailable, context_snapshot
+from harness.types.context import ContextSnapshot
 from harness.providers.model import Model
 from harness.tools import ToolRegistry
 from harness.types import Message, Session, TokenUsage, ToolCall
@@ -29,6 +31,7 @@ class AgentRuntime:
         self, model: Model, registry: ToolRegistry, *,
         max_steps: int = DEFAULT_MAX_STEPS,
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
+        preflight: Callable[[list[Message]], ContextSnapshot] | None = None,
     ) -> None:
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
             raise ValueError("max_steps must be a positive integer")
@@ -38,6 +41,7 @@ class AgentRuntime:
             raise ValueError("max_run_seconds must be a positive finite number")
         self.max_steps = max_steps
         self.max_run_seconds = max_run_seconds
+        self.preflight = preflight
         self.model = model
         self.registry = registry
         self._workers: list[threading.Thread] = []
@@ -121,11 +125,34 @@ class AgentRuntime:
             session.append_message(message)
             produced.append(message)
 
+        def set_context(snapshot: ContextSnapshot) -> None:
+            emit("context_updated", snapshot.model_dump(mode="json"))
+            session.context = snapshot
+            session.touch()
+
+        def pause_for_compaction(snapshot: ContextSnapshot) -> None:
+            notice = (
+                f"Paused: context compaction is required ({snapshot.used_tokens:,} / "
+                f"{snapshot.context_window:,} tokens; {snapshot.occupancy_percent:.1f}%). "
+                "History has been preserved. Start a new session to continue; "
+                "automatic compaction is not available yet."
+            )
+            append(Message(role=RoleEnum.ASSISTANT, content=notice, stop_reason="compaction_required"))
+            emit("compaction_required", {**snapshot.model_dump(mode="json"), "message": notice})
+
         try:
             for step in range(1, self.max_steps + 1):
                 response = None
                 # Isolate the transcript from late model completions/mutations.
                 history = [message.model_copy(deep=True) for message in session.messages]
+                measured_context = None
+                if self.preflight is not None:
+                    measured_context = bounded_call(lambda: self.preflight(history))
+                    set_context(measured_context)
+                    if measured_context.compaction_required:
+                        pause_for_compaction(measured_context)
+                        break
+
                 def generate() -> Message:
                     nonlocal steps_used
                     steps_used += 1
@@ -138,6 +165,24 @@ class AgentRuntime:
                         input_tokens=response.usage.input_tokens or 0,
                         output_tokens=response.usage.output_tokens or 0,
                     )
+                if measured_context is not None:
+                    if (response.usage is None
+                            or response.usage.input_tokens != measured_context.input_tokens
+                            or response.usage.output_tokens is None):
+                        # Preserve the returned response without orphaning unexecuted tool requests.
+                        response.skipped_tool_calls.extend(response.tool_calls)
+                        response.tool_calls = []
+                        response.stop_reason = "context_count_unavailable"
+                        append(response)
+                        raise ContextCountingUnavailable(
+                            "Tokenizer/provider counts disagree or provider counts are missing. "
+                            "Generation paused before tool execution; tokenizer compatibility must be rechecked."
+                        )
+                    set_context(context_snapshot(
+                        model=measured_context.model, input_tokens=response.usage.input_tokens,
+                        output_tokens=response.usage.output_tokens,
+                        context_window=measured_context.context_window, measurement="last_call",
+                    ))
                 pending = list(response.tool_calls)
 
                 if pending and step == self.max_steps:
@@ -160,6 +205,8 @@ class AgentRuntime:
                         "max_steps": self.max_steps, "message": notice,
                         "skipped_tool_calls": [call.model_dump() for call in pending],
                     })
+                    if measured_context is not None and session.context.compaction_required:
+                        pause_for_compaction(session.context)
                     break
 
                 append(response, final_response=not pending)
@@ -185,6 +232,10 @@ class AgentRuntime:
                     append(tool_message)
                     active_tool = None
 
+                # Complete every requested tool/result group before pausing.
+                if measured_context is not None and session.context.compaction_required:
+                    pause_for_compaction(session.context)
+                    break
                 if response.tool_calls:
                     continue
                 break

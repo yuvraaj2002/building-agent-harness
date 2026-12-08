@@ -44,6 +44,8 @@ class SessionStore:
             for column in ("source_repo", "baseline_sha"):
                 if column not in columns:
                     self._conn.execute(f"ALTER TABLE sessions ADD COLUMN {column} TEXT")
+            if "context_json" not in columns:
+                self._conn.execute("ALTER TABLE sessions ADD COLUMN context_json TEXT")
             self._conn.commit()
 
     def close(self) -> None:
@@ -112,8 +114,8 @@ class SessionStore:
                 """
                 INSERT INTO sessions (
                     id, created_at, updated_at, model, workspace, source_repo, baseline_sha,
-                    input_tokens, output_tokens, messages_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    input_tokens, output_tokens, messages_json, context_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     updated_at = excluded.updated_at,
                     model = excluded.model,
@@ -122,7 +124,8 @@ class SessionStore:
                     baseline_sha = excluded.baseline_sha,
                     input_tokens = excluded.input_tokens,
                     output_tokens = excluded.output_tokens,
-                    messages_json = excluded.messages_json
+                    messages_json = excluded.messages_json,
+                    context_json = excluded.context_json
                 """,
                 (
                     session.id,
@@ -135,6 +138,7 @@ class SessionStore:
                     session.input_tokens,
                     session.output_tokens,
                     messages_json,
+                    session.context.model_dump_json() if session.context else None,
                 ),
             )
 
@@ -152,5 +156,6 @@ class SessionStore:
                 "input_tokens": row["input_tokens"],
                 "output_tokens": row["output_tokens"],
                 "messages": json.loads(row["messages_json"]),
+                "context": json.loads(row["context_json"]) if row["context_json"] else None,
             }
         )

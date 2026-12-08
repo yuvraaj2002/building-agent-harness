@@ -12,6 +12,7 @@ import {
 } from "../api/map";
 import { readPreferences, uid } from "../config";
 import type {
+  ContextSnapshot,
   Message,
   RunState,
   Session,
@@ -146,6 +147,12 @@ export function useHarness() {
   const applyEvent = useCallback(
     (sid: string, event: SseEvent) => {
       const data = event.data;
+      if (event.event === "context_updated") {
+        setSessions((previous) => previous.map((session) =>
+          session.id === sid ? { ...session, context: data as unknown as ContextSnapshot } : session,
+        ));
+        return;
+      }
       if (event.event === "thinking") {
         const text =
           (thinking.current.get(sid) || "") +
@@ -257,7 +264,7 @@ export function useHarness() {
         });
         return;
       }
-      if (event.event === "budget_exhausted" || event.event === "run_timeout") {
+      if (event.event === "budget_exhausted" || event.event === "run_timeout" || event.event === "compaction_required") {
         thinking.current.delete(sid);
         append(sid, {
           id: uid(),

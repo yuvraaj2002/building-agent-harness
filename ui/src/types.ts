@@ -42,6 +42,23 @@ export interface Message {
   streaming?: boolean;
 }
 
+export interface ContextSnapshot {
+  model: string;
+  context_window: number;
+  requested_context_window: number;
+  input_tokens: number;
+  output_tokens: number;
+  used_tokens: number;
+  occupancy_percent: number;
+  reserved_output: number;
+  safety_margin: number;
+  threshold_tokens: number;
+  max_input_tokens: number;
+  measurement: "preflight" | "last_call";
+  compaction_required: boolean;
+  reason: "occupancy_threshold" | "input_budget_exceeded" | null;
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -49,6 +66,7 @@ export interface Session {
   workspace?: string;
   source_repo?: string;
   baseline_sha?: string;
+  context?: ContextSnapshot | null;
   input_tokens: number;
   output_tokens: number;
   total_tokens: number;

@@ -98,6 +98,7 @@ export function mapApiSession(api: ApiSession, titleHint?: string): Session {
     workspace: api.workspace ?? undefined,
     source_repo: api.source_repo ?? undefined,
     baseline_sha: api.baseline_sha ?? undefined,
+    context: api.context,
     input_tokens: api.input_tokens,
     output_tokens: api.output_tokens,
     total_tokens: api.total_tokens,

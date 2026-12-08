@@ -1,4 +1,4 @@
-import type { TokenUsage } from "../types";
+import type { ContextSnapshot, TokenUsage } from "../types";
 
 /** Wire shapes from docs/API_Documentation.md (Python Session / Message). */
 
@@ -32,12 +32,15 @@ export interface ApiSession {
   workspace: string | null;
   source_repo: string | null;
   baseline_sha: string | null;
+  context?: ContextSnapshot | null;
   input_tokens: number;
   output_tokens: number;
   total_tokens: number;
 }
 
 export type SseEventName =
+  | "context_updated"
+  | "compaction_required"
   | "run_started"
   | "budget_exhausted"
   | "run_timeout"

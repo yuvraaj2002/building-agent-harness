@@ -508,23 +508,56 @@ the matching loaded model in `/api/ps`. The model file's metadata is separate;
 it is never substituted for an unknown active allocation. Upstream failure
 returns 502 when neither endpoint supplies usable information.
 
-The composer context meter estimates the **last measured footprint** as the
-latest individual model call's input plus output tokens divided by its model's
-currently observed active context allocation. It does not use cumulative session
-usage or a turn's aggregated usage: those repeatedly count history. No progress
-percentage is invented if either count or the active capacity is unknown.
+The context meter prefers the session's persisted `context` snapshot, updated live
+by `context_updated` SSE events. Preflight snapshots count the fully rendered next
+request using the model tokenizer. `last_call` snapshots use the latest model
+call's input plus output. Neither uses cumulative session usage. Sessions without
+a snapshot retain the previous last-call estimate. Hover/focus also shows the
+85% threshold, output reservation, safety margin and cumulative session usage.
 
-Hover/focus shows latest input/output, active capacity, and separately labelled
-cumulative session input/output. Draft text and tool observations added after
-the measured call are excluded. Template changes, retained thinking, and provider
-truncation can change the next request, so this is an estimate rather than a
-precise count of the next serialized prompt or KV-cache occupancy. The display
-refreshes after a run, when switching sessions/models, and on window focus.
-It does not implement token budgeting, output reservation, or compaction.
+### Context preflight and compaction-needed events
 
-Local verification found LFM2.5-1.2B-Instruct running with **4,096** context tokens,
-while its installed GGUF metadata reported **128,000**. The official
-[LiquidAI model card](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct) documents
-**32,768**. The meter therefore uses the observed active allocation, not either
-conflicting advertised maximum. Ollama documents how to inspect and configure
-the allocation in its [context length guide](https://docs.ollama.com/context-length).
+Every API model invocation requests `options.num_ctx = 32768` and
+`options.num_predict = 4096`, with `truncate: false` and `shift: false`. Before
+inference, the adapter requests `_debug_render_only: true`, verifies the loaded
+allocation through `/api/ps`, and counts the rendered prompt with the pinned
+Liquid tokenizer. The count includes system messages, roles, tools, arguments and
+results as rendered by Ollama. A smaller active allocation wins over the requested
+window. This relies on Ollama's debug-render facility, verified locally on 0.40.16.
+Missing rendering/counting/capacity information stops the run with an SSE error;
+there is no character-based fallback.
+
+`context_updated` carries a `ContextSnapshot`: model, requested/effective window,
+input/output/used counts, occupancy percentage, threshold, output reserve, safety
+margin, maximum input, measurement stage, and compaction state/reason. The snapshot
+is persisted in SQLite and the event is recorded in JSONL before UI delivery.
+Every real response's reported prompt count is compared to preflight; a mismatch
+or missing count stops processing before tool execution.
+
+At 85% occupancy (`ceil(32768 * .85) = 27853` tokens), the runtime emits
+`compaction_required`. It also pauses earlier if a prompt would violate
+`input + 4096 output reserve + 2048 safety <= effective window`, giving a maximum
+input of 26624 at a 32768-token allocation. The event's `reason` distinguishes
+`occupancy_threshold` from `input_budget_exceeded`. It includes the snapshot and
+a visible `message`. Completion uses `done.status: "compaction_required"`; a
+persisted assistant notice has the same `stop_reason`. No oversized generation
+request is sent. Checks repeat inside tool loops; a tool batch is kept complete
+before pausing, and new results are counted before another model invocation.
+
+This step detects and pauses; it does not generate a summary, discard history or
+resume automatically. Original conversations/transcripts are preserved. The next
+turn always rechecks the full request rather than trusting a prior snapshot.
+
+Tokenizer support is deliberately limited to the currently validated local
+LiquidAI/LFM2.5-1.2B-Instruct GGUF digest. Other models or changed artifacts fail
+explicitly until their tokenizer/template compatibility is validated. The pinned
+Hugging Face tokenizer is downloaded on first use and cached outside the project.
+See `src/harness/memory/context.py` for the artifact revision and digest.
+
+Local checks on 2026-12-08 confirmed 32768 active tokens. Counts matched provider
+usage at 669/678 tokens for text/Unicode prompts and 1425/1454 tokens with file-tool
+schemas and a Unicode tool-result exchange. A render-only 41416-token prompt was
+identified for compaction without generation. GGUF metadata still advertises
+128000; it is not used as the supported ceiling. The [LiquidAI model card](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct)
+documents 32768, and Ollama describes active allocation in its
+[context length guide](https://docs.ollama.com/context-length).

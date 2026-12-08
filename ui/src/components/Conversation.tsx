@@ -98,6 +98,7 @@ function AssistantTurn({
 }) {
   const results = messages.filter((m) => m.role === "tool");
   const timedOut = messages.some((m) => m.stop_reason === "run_timeout");
+  const compaction = messages.some((m) => m.stop_reason === "compaction_required");
   const budget = messages.some((m) => m.stop_reason === "budget_exhausted");
   const failed = results.some((m) => m.tool_result?.error);
   const [copied, setCopied] = useState(false);
@@ -177,8 +178,10 @@ function AssistantTurn({
         )}
         {!run && (
           <div className="turn-footer">
-            <span className={timedOut || budget || failed ? "warn-text" : ""}>
-              {timedOut
+            <span className={timedOut || budget || compaction || failed ? "warn-text" : ""}>
+              {compaction
+                ? "Context compaction required"
+                : timedOut
                 ? "Time limit reached"
                 : budget
                   ? "Step limit reached"

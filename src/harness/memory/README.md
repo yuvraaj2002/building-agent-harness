@@ -80,3 +80,18 @@ SQLite and JSONL remain separate writes, with no crash-atomic dual-store
 transaction. Existing conversations are not backfilled: an old session's new
 transcript starts with the next recorded turn. Summarization, automatic recovery
 and model-context reconstruction remain outside this implementation.
+
+## Context budgeting
+
+`context.py` defines a 32768-token window, 4096-token generation limit/output
+reserve, 2048-token safety margin and an 85% occupancy threshold. API runtimes
+preflight each model call using Ollama's exact rendered prompt and a pinned
+model tokenizer. The active allocation is verified and smaller windows are
+respected. Compatibility is validated only for the current Liquid GGUF digest;
+unsupported models, missing counts or count discrepancies stop execution.
+
+`context_updated` snapshots are persisted separately from cumulative token usage.
+`compaction_required` pauses at the occupancy threshold or sooner if the input
+would consume reserved space. Events use the same durable handler/UI queue.
+No summarizer or history deletion is implemented. See the context section of
+`docs/API_Documentation.md` for payloads and live verification evidence.

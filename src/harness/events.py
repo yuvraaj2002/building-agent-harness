@@ -10,6 +10,7 @@ SessionEventType = Literal[
     "session_started", "user_message", "assistant_message", "message_updated",
     "run_started", "budget_exhausted", "run_timeout", "thinking",
     "tool_call", "tool_result", "assistant", "done", "error",
+    "context_updated", "compaction_required",
 ]
 RuntimeEventType = SessionEventType
 

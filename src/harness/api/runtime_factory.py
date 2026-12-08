@@ -23,7 +23,7 @@ def build_runtime_for_session(
     model = OllamaModel(registry, model=label, host=host)
 
     runtime = AgentRuntime(
-        model=model, registry=registry, max_steps=max_steps,
+        model=model, registry=registry, preflight=model.preflight, max_steps=max_steps,
         max_run_seconds=max_run_seconds,
     )
     return runtime, model, registry

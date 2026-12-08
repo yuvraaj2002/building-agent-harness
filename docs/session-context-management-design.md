@@ -1,9 +1,9 @@
 # Session context management
 
 Date: 2026-12-08  
-Status: Design agreed in discussion; documented for review. Implementation deferred.
+Status: Partially implemented: local transcripts, request budgeting and compaction-needed events. Summary generation remains pending.
 
-This document records the decisions for the first context-management module. It expands PRD milestone M5. Sandboxing work is paused while this design is reviewed; this document does not authorize starting implementation.
+This document records the decisions for the first context-management module. It expands PRD milestone M5. Sandboxing work is paused. Subsequent user requests authorized incremental implementation; automatic summarization remains outside the completed work.
 
 ## Goal and scope
 
@@ -48,6 +48,21 @@ These are starting settings, not benchmarked optimal values. Compaction itself a
 Research on 2026-12-08 found a metadata discrepancy: the installed GGUF reported `lfm2.context_length = 128000`, while Liquid's model card documents 32,768 tokens. Use 32,768 as the conservative supported ceiling pending further verification. The model was unloaded during inspection, so no active allocation was confirmed.
 
 Sources: [Liquid model card](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct), [Ollama listing](https://ollama.com/LiquidAI/lfm2.5-1.2b-instruct). Metadata and remote listings may change.
+
+### Incremental implementation: threshold detection
+
+The user subsequently chose tokenizer-based preflight checks and pausing before
+oversized calls. Request a 32,768-token context and cap generation at 4,096 tokens.
+Verify active allocation; count Ollama's rendered request with the pinned Liquid
+tokenizer before every invocation, including calls within a tool loop.
+
+Emit `context_updated` snapshots separately from cumulative usage. Emit
+`compaction_required` and pause at 85% occupancy (27,853 tokens at 32,768), or
+sooner if the input would violate the output reserve and safety margin. The
+26,624-token input budget remains in force; the 85% threshold does not override
+it. This stage preserves history and emits the need for compaction without
+claiming that a summary has been generated. See [API documentation](API_Documentation.md)
+for current contracts, model compatibility limits and validation evidence.
 
 ### Tokenization
 

@@ -45,14 +45,14 @@ export function ContextMeter({
       window.removeEventListener("focus", refresh);
     };
   }, [model, measurementKey, busy]);
-  const limit = context?.model === model ? context.active_context_length : null;
+  const snapshot = session?.context?.model === model ? session.context : null;
+  const limit = snapshot?.context_window ?? (context?.model === model ? context.active_context_length : null);
   const usage = latest?.usage;
-  const measured =
-    usage?.complete === true &&
-    usage.input_tokens != null &&
-    usage.output_tokens != null;
-  const input = usage?.input_tokens ?? 0;
-  const output = usage?.output_tokens ?? 0;
+  const measured = snapshot != null || (
+    usage?.complete === true && usage.input_tokens != null && usage.output_tokens != null
+  );
+  const input = snapshot?.input_tokens ?? usage?.input_tokens ?? 0;
+  const output = snapshot?.output_tokens ?? usage?.output_tokens ?? 0;
   const used = measured ? input + output : null;
   const fraction = limit && used != null ? used / limit : null;
   const percent = fraction == null ? null : Math.round(fraction * 100);
@@ -66,11 +66,12 @@ export function ContextMeter({
   const summary =
     percent == null
       ? "Context usage not measured"
-      : `Estimated context: ${percent}% used, ${count(used)} of ${count(limit)} tokens, based on the latest model call`;
+      : `${snapshot?.measurement === "preflight" ? "Preflight context" : "Last measured context"}: ${percent}% used, ${count(used)} of ${count(limit)} tokens`;
+  const paused = snapshot?.compaction_required === true;
   const pendingUser = session?.messages.at(-1)?.role === "user";
   return (
     <span
-      className={`context-meter ${fraction != null && fraction >= 0.85 ? "context-near-limit" : ""}`}
+      className={`context-meter ${paused || (fraction != null && fraction >= 0.85) ? "context-near-limit" : ""}`}
       tabIndex={0}
       role="img"
       aria-label={summary}
@@ -84,7 +85,7 @@ export function ContextMeter({
       <span className="context-popover" role="tooltip" id={detailId}>
         <span className="context-popover-heading">
           Context window{" "}
-          <span>{busy || pendingUser ? "last measured" : "estimate"}</span>
+          <span>{snapshot?.measurement === "preflight" ? "preflight" : busy || pendingUser ? "last measured" : "estimate"}</span>
         </span>
         <span className="context-ratio">
           {count(used)} <span>/ {count(limit)} tokens</span>
@@ -101,15 +102,22 @@ export function ContextMeter({
             <i className="token-legend-input" />
             Latest input
           </span>
-          <span>{count(usage?.input_tokens)}</span>
+          <span>{count(measured ? input : null)}</span>
         </span>
         <span className="context-row">
           <span>
             <i className="token-legend-output" />
             Latest output
           </span>
-          <span>{count(usage?.output_tokens)}</span>
+          <span>{count(measured ? output : null)}</span>
         </span>
+        {snapshot && (
+          <>
+            <span className="context-row"><span>Compaction threshold · 85%</span><span>{count(snapshot.threshold_tokens)}</span></span>
+            <span className="context-row"><span>Reserved output</span><span>{count(snapshot.reserved_output)}</span></span>
+            <span className="context-row"><span>Safety margin</span><span>{count(snapshot.safety_margin)}</span></span>
+          </>
+        )}
         <span className="context-session-label">
           Session usage · cumulative reported tokens
         </span>
@@ -122,12 +130,12 @@ export function ContextMeter({
           <span>{count(session?.output_tokens)}</span>
         </span>
         <span className="context-note">
-          {!limit
-            ? "Active capacity is available when this model is loaded in Ollama. "
-            : "Uses Ollama’s active allocation. "}
-          {used == null
-            ? "Send a message to measure usage."
-            : "Footprint = latest input + output, not cumulative usage. Drafts and newer tool results are excluded; the next prompt may differ."}
+          {paused ? "Paused: compaction is required before more generation. " : ""}
+          {snapshot?.measurement === "preflight"
+            ? "Full next-request count uses the model tokenizer on Ollama’s rendered prompt. "
+            : "Footprint = latest input + output, not cumulative usage. New messages and tool results may change the next prompt. "}
+          {!limit ? "Active capacity is unavailable until measured. " : "Uses the verified active allocation. "}
+          {snapshot ? "A separate input limit preserves output space and the safety margin." : "Send a message to measure usage."}
         </span>
       </span>
     </span>

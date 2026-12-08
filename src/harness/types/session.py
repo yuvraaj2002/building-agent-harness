@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from pydantic import BaseModel, Field, computed_field
 
 from harness.types.message import Message
+from harness.types.context import ContextSnapshot
 
 
 def _utc_now() -> datetime:
@@ -35,6 +36,7 @@ class Session(BaseModel):
     )
     source_repo: str | None = Field(default=None, description="Original repository root; null for legacy or unbound sessions.")
     baseline_sha: str | None = Field(default=None, description="Exact commit used to create this session's worktree.")
+    context: ContextSnapshot | None = None
     input_tokens: int = Field(
         default=0,
         ge=0,

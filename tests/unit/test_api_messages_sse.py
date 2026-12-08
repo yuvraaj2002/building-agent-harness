@@ -28,6 +28,10 @@ def ollama_http(monkeypatch):
     from harness.providers import OllamaModel
 
     requests = []
+    from harness.memory.context import context_snapshot
+    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: context_snapshot(
+        model=self.model, input_tokens=12, context_window=32768,
+    ))
 
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -92,7 +96,7 @@ def test_post_message_streams_tool_loop(tmp_path: Path, monkeypatch, ollama_http
         assert "text/event-stream" in response.headers["content-type"]
 
         events = _parse_sse(response.text)
-        names = [name for name, _ in events]
+        names = [name for name, _ in events if name != "context_updated"]
         assert names[0] == "run_started"
         assert "tool_call" in names
         assert "tool_result" in names
@@ -158,9 +162,9 @@ def test_budget_event_and_skipped_proposals_persist(tmp_path: Path, monkeypatch,
         sid = client.post("/sessions", json=workspace_request(tmp_path)).json()["id"]
         response = client.post(f"/sessions/{sid}/messages", json={"content": "files?", "max_steps": 1})
         events = _parse_sse(response.text)
-        assert [name for name, _ in events] == ["run_started", "budget_exhausted", "done"]
+        assert [name for name, _ in events if name != "context_updated"] == ["run_started", "budget_exhausted", "done"]
         assert events[-1][1]["status"] == "budget_exhausted"
-        skipped = events[1][1]["skipped_tool_calls"]
+        skipped = next(data for name, data in events if name == "budget_exhausted")["skipped_tool_calls"]
         assert skipped == [{"id": "call_1", "name": "list_files", "arguments": {"path": "."}}]
         messages = client.get(f"/sessions/{sid}").json()["messages"]
         assert messages[-2]["skipped_tool_calls"] == skipped
@@ -268,6 +272,10 @@ def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatc
         return Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="list_files", arguments={"path": "."})],
                        usage=TokenUsage(input_tokens=10, output_tokens=2))
 
+    from harness.memory.context import context_snapshot
+    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: context_snapshot(
+        model=self.model, input_tokens=10, context_window=32768,
+    ))
     monkeypatch.setattr(OllamaModel, "generate", generate)
     with TestClient(create_app()) as client:
         sid = client.post("/sessions", json=workspace_request(tmp_path)).json()["id"]
@@ -302,6 +310,8 @@ def test_transcript_contains_complete_tool_loop_and_terminal_usage(tmp_path, mon
         response = client.post(f"/sessions/{session['id']}/messages", json={"content": "files?"})
         assert _parse_sse(response.text)[-1][1]["status"] == "ok"
         records = transcript_records(app, session)
+        assert sum(e.type == "context_updated" for e in records) == 4
+        records = [e for e in records if e.type != "context_updated"]
         assert [e.type for e in records] == [
             "session_started", "user_message", "run_started", "assistant_message",
             "tool_call", "tool_result", "assistant_message", "message_updated", "done",
@@ -501,3 +511,35 @@ def test_thinking_reaches_sse_before_model_finishes(tmp_path, monkeypatch):
         records = transcript_records(app, session)
         assert not any(e.type == "thinking" or "delta" in e.payload for e in records)
         assert any(e.type == "assistant_message" and e.payload["message"]["content"] == "Answer" for e in records)
+
+
+def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(tmp_path, monkeypatch):
+    from harness.memory.context import context_snapshot
+    from harness.providers import OllamaModel
+
+    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "compaction.db"))
+    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: context_snapshot(
+        model=self.model, input_tokens=27853, context_window=32768,
+    ))
+    def no_generation(*args, **kwargs):
+        pytest.fail("preflight pause must prevent model generation")
+    monkeypatch.setattr(OllamaModel, "generate", no_generation)
+    app = create_app()
+    with TestClient(app) as client:
+        session = client.post("/sessions", json={"model": "LiquidAI/lfm2.5-1.2b-instruct:latest"}).json()
+        response = client.post(f"/sessions/{session['id']}/messages", json={"content": "long history"})
+        events = _parse_sse(response.text)
+        assert [name for name, _ in events] == ["run_started", "context_updated", "compaction_required", "done"]
+        assert events[-1][1]["status"] == "compaction_required"
+        assert events[2][1]["context_window"] == 32768
+        assert events[2][1]["threshold_tokens"] == 27853
+        assert events[2][1]["reason"] == "occupancy_threshold"
+        persisted = client.get(f"/sessions/{session['id']}").json()
+        assert persisted["context"]["input_tokens"] == 27853
+        assert persisted["input_tokens"] == 0
+        assert persisted["messages"][0]["content"] == "long history"
+        assert persisted["messages"][-1]["stop_reason"] == "compaction_required"
+        assert "compaction_required" in [record.type for record in transcript_records(app, session)]
+    with TestClient(create_app()) as client:
+        restored = client.get(f"/sessions/{session['id']}").json()
+        assert restored["context"] == persisted["context"]
