@@ -8,7 +8,7 @@ from typing import TypeVar
 
 from harness.enums import RoleEnum
 from harness.events import RuntimeEvent
-from harness.memory.context import ContextCountingUnavailable, context_snapshot
+from harness.memory.context import ContextCountingUnavailable, ContextWindow
 from harness.types.context import ContextSnapshot
 from harness.providers.model import Model
 from harness.tools import ToolRegistry
@@ -178,7 +178,7 @@ class AgentRuntime:
                             "Tokenizer/provider counts disagree or provider counts are missing. "
                             "Generation paused before tool execution; tokenizer compatibility must be rechecked."
                         )
-                    set_context(context_snapshot(
+                    set_context(ContextWindow.snapshot(
                         model=measured_context.model, input_tokens=response.usage.input_tokens,
                         output_tokens=response.usage.output_tokens,
                         context_window=measured_context.context_window, measurement="last_call",

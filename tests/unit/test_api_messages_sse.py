@@ -28,8 +28,8 @@ def ollama_http(monkeypatch):
     from harness.providers import OllamaModel
 
     requests = []
-    from harness.memory.context import context_snapshot
-    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: context_snapshot(
+    from harness.memory.context import ContextWindow
+    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.snapshot(
         model=self.model, input_tokens=12, context_window=32768,
     ))
 
@@ -272,8 +272,8 @@ def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatc
         return Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="list_files", arguments={"path": "."})],
                        usage=TokenUsage(input_tokens=10, output_tokens=2))
 
-    from harness.memory.context import context_snapshot
-    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: context_snapshot(
+    from harness.memory.context import ContextWindow
+    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.snapshot(
         model=self.model, input_tokens=10, context_window=32768,
     ))
     monkeypatch.setattr(OllamaModel, "generate", generate)
@@ -514,11 +514,11 @@ def test_thinking_reaches_sse_before_model_finishes(tmp_path, monkeypatch):
 
 
 def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(tmp_path, monkeypatch):
-    from harness.memory.context import context_snapshot
+    from harness.memory.context import ContextWindow
     from harness.providers import OllamaModel
 
     monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "compaction.db"))
-    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: context_snapshot(
+    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.snapshot(
         model=self.model, input_tokens=27853, context_window=32768,
     ))
     def no_generation(*args, **kwargs):

@@ -115,7 +115,6 @@ export function ContextMeter({
           <>
             <span className="context-row"><span>Compaction threshold · 85%</span><span>{count(snapshot.threshold_tokens)}</span></span>
             <span className="context-row"><span>Reserved output</span><span>{count(snapshot.reserved_output)}</span></span>
-            <span className="context-row"><span>Safety margin</span><span>{count(snapshot.safety_margin)}</span></span>
           </>
         )}
         <span className="context-session-label">
@@ -135,7 +134,7 @@ export function ContextMeter({
             ? "Full next-request count uses the model tokenizer on Ollama’s rendered prompt. "
             : "Footprint = latest input + output, not cumulative usage. New messages and tool results may change the next prompt. "}
           {!limit ? "Active capacity is unavailable until measured. " : "Uses the verified active allocation. "}
-          {snapshot ? "A separate input limit preserves output space and the safety margin." : "Send a message to measure usage."}
+          {snapshot ? "Compaction triggers when measured tokens plus reserved output reach the threshold." : "Send a message to measure usage."}
         </span>
       </span>
     </span>

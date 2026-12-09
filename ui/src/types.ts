@@ -51,7 +51,6 @@ export interface ContextSnapshot {
   used_tokens: number;
   occupancy_percent: number;
   reserved_output: number;
-  safety_margin: number;
   threshold_tokens: number;
   max_input_tokens: number;
   measurement: "preflight" | "last_call";

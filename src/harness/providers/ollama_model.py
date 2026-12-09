@@ -6,7 +6,8 @@ from typing import Any
 import httpx
 
 from harness.enums import RoleEnum
-from harness.memory.context import CONTEXT_WINDOW, RESERVED_OUTPUT, ContextCountingUnavailable, context_snapshot, count_rendered_prompt
+from harness.memory import context_config
+from harness.memory.context import ContextCountingUnavailable, ContextWindow
 from harness.types.context import ContextSnapshot
 from harness.prompts import SYSTEM_PROMPT
 from harness.providers.model import TokenSink
@@ -196,7 +197,7 @@ class OllamaModel:
             "think": self.think,
             "truncate": False,
             "shift": False,
-            "options": {"num_ctx": CONTEXT_WINDOW, "num_predict": RESERVED_OUTPUT},
+            "options": {"num_ctx": context_config.CONTEXT_WINDOW, "num_predict": context_config.RESERVED_OUTPUT},
         }
 
     def preflight(self, messages: list[Message]) -> ContextSnapshot:
@@ -217,8 +218,8 @@ class OllamaModel:
                 window = loaded.get("context_length")
                 if not isinstance(window, int) or isinstance(window, bool) or window <= 0:
                     break
-                count = count_rendered_prompt(self.model, loaded.get("digest", ""), rendered)
-                return context_snapshot(model=self.model, input_tokens=count, context_window=window)
+                count = ContextWindow.count_rendered_prompt(self.model, loaded.get("digest", ""), rendered)
+                return ContextWindow.snapshot(model=self.model, input_tokens=count, context_window=window)
         raise ContextCountingUnavailable("Cannot verify Ollama's active context allocation; generation paused.")
 
     def generate(

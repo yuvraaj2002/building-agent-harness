@@ -513,7 +513,7 @@ by `context_updated` SSE events. Preflight snapshots count the fully rendered ne
 request using the model tokenizer. `last_call` snapshots use the latest model
 call's input plus output. Neither uses cumulative session usage. Sessions without
 a snapshot retain the previous last-call estimate. Hover/focus also shows the
-85% threshold, output reservation, safety margin and cumulative session usage.
+85% threshold, output reservation and cumulative session usage.
 
 ### Context preflight and compaction-needed events
 
@@ -528,17 +528,18 @@ Missing rendering/counting/capacity information stops the run with an SSE error;
 there is no character-based fallback.
 
 `context_updated` carries a `ContextSnapshot`: model, requested/effective window,
-input/output/used counts, occupancy percentage, threshold, output reserve, safety
-margin, maximum input, measurement stage, and compaction state/reason. The snapshot
+input/output/used counts, occupancy percentage, threshold, output reserve, maximum input, measurement stage, and compaction state/reason. The snapshot
 is persisted in SQLite and the event is recorded in JSONL before UI delivery.
 Every real response's reported prompt count is compared to preflight; a mismatch
 or missing count stops processing before tool execution.
 
-At 85% occupancy (`ceil(32768 * .85) = 27853` tokens), the runtime emits
-`compaction_required`. It also pauses earlier if a prompt would violate
-`input + 4096 output reserve + 2048 safety <= effective window`, giving a maximum
-input of 26624 at a 32768-token allocation. The event's `reason` distinguishes
-`occupancy_threshold` from `input_budget_exceeded`. It includes the snapshot and
+Before generation, the runtime emits `compaction_required` when
+`input + 4096 output reserve >= ceil(effective window * .85)`. At a 32768-token
+allocation the threshold is 27853, so input of 23757 triggers compaction and
+23756 is the largest permitted input. There is no separate safety margin.
+After generation, actual output is included in measured history and another
+4096 tokens are reserved for the next response. The event uses
+`reason: "occupancy_threshold"` and includes the snapshot and
 a visible `message`. Completion uses `done.status: "compaction_required"`; a
 persisted assistant notice has the same `stop_reason`. No oversized generation
 request is sent. Checks repeat inside tool loops; a tool batch is kept complete
