@@ -24,6 +24,56 @@ class RunDeadlineExceeded(Exception):
     """The orchestration deadline expired; an in-flight action may still finish."""
 
 
+class _RunDeadline:
+    """Bound waiting and serialize shutdown against streamed token callbacks."""
+
+    def __init__(self, seconds: float, workers: list[threading.Thread]) -> None:
+        self.expires_at = time.monotonic() + seconds
+        self.closed = threading.Event()
+        self.event_lock = threading.Lock()
+        self.workers = workers
+
+    def check(self) -> None:
+        if self.closed.is_set() or time.monotonic() >= self.expires_at:
+            raise RunDeadlineExceeded()
+
+    def close(self) -> None:
+        with self.event_lock:
+            self.closed.set()
+
+    def call(self, action: Callable[[], T]) -> T:
+        # A timeout ends our wait, not the worker. The runtime retains workers
+        # so the API can wait for them before accepting another run.
+        results: Queue[tuple[bool, object]] = Queue(maxsize=1)
+
+        def run() -> None:
+            try:
+                self.check()
+                results.put((True, action()))
+            except BaseException as exc:
+                results.put((False, exc))
+
+        self.check()
+        worker = threading.Thread(target=run, daemon=True, name="harness-operation")
+        self.workers.append(worker)
+        worker.start()
+        try:
+            ok, result = results.get(timeout=max(0, self.expires_at - time.monotonic()))
+        except Empty:
+            raise RunDeadlineExceeded() from None
+        self.check()
+        if not ok:
+            raise result  # type: ignore[misc]
+        return result  # type: ignore[return-value]
+
+
+def _tool_call_details(calls: list[ToolCall]) -> str:
+    return "\n".join(
+        f"- {call.name} {json.dumps(call.arguments, sort_keys=True)}"
+        for call in calls
+    )
+
+
 class AgentRuntime:
     """Engine that drives one bounded agent turn: model ↔ tools until a reply."""
 
@@ -66,18 +116,11 @@ class AgentRuntime:
         produced: list[Message] = []
         model_responses: list[Message] = []
         self.last_run_usage = None
-        deadline = time.monotonic() + self.max_run_seconds
-        closed = threading.Event()
-        event_lock = threading.Lock()
-        step = 0
+        deadline = _RunDeadline(self.max_run_seconds, self._workers)
         steps_used = 0
         response: Message | None = None
         pending: list[ToolCall] = []
         active_tool: ToolCall | None = None
-
-        def check_deadline() -> None:
-            if closed.is_set() or time.monotonic() >= deadline:
-                raise RunDeadlineExceeded()
 
         def emit(event_type: str, data: dict) -> None:
             if on_event is not None:
@@ -86,35 +129,12 @@ class AgentRuntime:
         def on_token(kind: str, delta: str) -> None:
             # Also abort cooperative providers (Ollama closes its stream when this
             # raises). Suppress callbacks from late, uncooperative model responses.
-            with event_lock:
-                check_deadline()
+            with deadline.event_lock:
+                deadline.check()
                 if kind == "thinking":
                     emit("thinking", {"delta": delta})
                 elif kind == "content":
                     emit("assistant", {"delta": delta})
-
-        def bounded_call(action: Callable[[], T]) -> T:
-            results: Queue[tuple[bool, object]] = Queue(maxsize=1)
-
-            def run() -> None:
-                try:
-                    check_deadline()
-                    results.put((True, action()))
-                except BaseException as exc:
-                    results.put((False, exc))
-
-            check_deadline()
-            worker = threading.Thread(target=run, daemon=True, name="harness-operation")
-            self._workers.append(worker)
-            worker.start()
-            try:
-                ok, result = results.get(timeout=max(0, deadline - time.monotonic()))
-            except Empty:
-                raise RunDeadlineExceeded() from None
-            check_deadline()
-            if not ok:
-                raise result  # type: ignore[misc]
-            return result  # type: ignore[return-value]
 
         def append(message: Message, *, final_response: bool = False) -> None:
             if message.role == RoleEnum.ASSISTANT:
@@ -140,6 +160,31 @@ class AgentRuntime:
             append(Message(role=RoleEnum.ASSISTANT, content=notice, stop_reason="compaction_required"))
             emit("compaction_required", {**snapshot.model_dump(mode="json"), "message": notice})
 
+        def record_response(response: Message, measured_context: ContextSnapshot | None) -> None:
+            if response.usage is not None:
+                session.add_usage(
+                    input_tokens=response.usage.input_tokens or 0,
+                    output_tokens=response.usage.output_tokens or 0,
+                )
+            if measured_context is not None:
+                if (response.usage is None
+                        or response.usage.input_tokens != measured_context.input_tokens
+                        or response.usage.output_tokens is None):
+                    # Preserve the returned response without orphaning unexecuted tool requests.
+                    response.skipped_tool_calls.extend(response.tool_calls)
+                    response.tool_calls = []
+                    response.stop_reason = "context_count_unavailable"
+                    append(response)
+                    raise ContextCountingUnavailable(
+                        "Tokenizer/provider counts disagree or provider counts are missing. "
+                        "Generation paused before tool execution; tokenizer compatibility must be rechecked."
+                    )
+                set_context(ContextWindow.evaluate_budget(
+                    model=measured_context.model, input_tokens=response.usage.input_tokens,
+                    output_tokens=response.usage.output_tokens,
+                    context_window=measured_context.context_window, measurement="last_call",
+                ))
+
         try:
             for step in range(1, self.max_steps + 1):
                 response = None
@@ -147,7 +192,7 @@ class AgentRuntime:
                 history = [message.model_copy(deep=True) for message in session.messages]
                 measured_context = None
                 if self.preflight is not None:
-                    measured_context = bounded_call(lambda: self.preflight(history))
+                    measured_context = deadline.call(lambda: self.preflight(history))
                     set_context(measured_context)
                     if measured_context.compaction_required:
                         pause_for_compaction(measured_context)
@@ -158,31 +203,9 @@ class AgentRuntime:
                     steps_used += 1
                     return self.model.generate(history, on_token=on_token)
 
-                response = bounded_call(generate)
+                response = deadline.call(generate)
                 model_responses.append(response)
-                if response.usage is not None:
-                    session.add_usage(
-                        input_tokens=response.usage.input_tokens or 0,
-                        output_tokens=response.usage.output_tokens or 0,
-                    )
-                if measured_context is not None:
-                    if (response.usage is None
-                            or response.usage.input_tokens != measured_context.input_tokens
-                            or response.usage.output_tokens is None):
-                        # Preserve the returned response without orphaning unexecuted tool requests.
-                        response.skipped_tool_calls.extend(response.tool_calls)
-                        response.tool_calls = []
-                        response.stop_reason = "context_count_unavailable"
-                        append(response)
-                        raise ContextCountingUnavailable(
-                            "Tokenizer/provider counts disagree or provider counts are missing. "
-                            "Generation paused before tool execution; tokenizer compatibility must be rechecked."
-                        )
-                    set_context(ContextWindow.evaluate_budget(
-                        model=measured_context.model, input_tokens=response.usage.input_tokens,
-                        output_tokens=response.usage.output_tokens,
-                        context_window=measured_context.context_window, measurement="last_call",
-                    ))
+                record_response(response, measured_context)
                 pending = list(response.tool_calls)
 
                 if pending and step == self.max_steps:
@@ -193,10 +216,7 @@ class AgentRuntime:
                     notice = (
                         f"Stopped: model step limit reached ({step}/{self.max_steps}). "
                         "The following tool calls were requested but not executed:\n"
-                        + "\n".join(
-                            f"- {call.name} {json.dumps(call.arguments, sort_keys=True)}"
-                            for call in pending
-                        )
+                        + _tool_call_details(pending)
                     )
                     append(Message(role=RoleEnum.ASSISTANT, content=notice,
                                    stop_reason="budget_exhausted", steps_used=steps_used))
@@ -211,14 +231,14 @@ class AgentRuntime:
 
                 append(response, final_response=not pending)
                 while pending:
-                    check_deadline()
+                    deadline.check()
                     active_tool = pending.pop(0)
                     call = active_tool
                     emit("tool_call", {
                         "id": call.id, "name": call.name,
                         "arguments": call.arguments,
                     })
-                    tool_result = bounded_call(lambda: self.registry.execute(call))
+                    tool_result = deadline.call(lambda: self.registry.execute(call))
                     content = (f"[{tool_result.error_code}] {tool_result.error}" if tool_result.error is not None
                                else str(tool_result.result))
                     tool_message = Message(role=RoleEnum.TOOL, content=content, name=call.name)
@@ -236,13 +256,11 @@ class AgentRuntime:
                 if measured_context is not None and session.context.compaction_required:
                     pause_for_compaction(session.context)
                     break
-                if response.tool_calls:
-                    continue
-                break
+                if not response.tool_calls:
+                    break
         except RunDeadlineExceeded:
             # Serialize the terminal event against any in-flight token callback.
-            with event_lock:
-                closed.set()
+            deadline.close()
             skipped = list(pending)
             if response is not None and skipped:
                 skipped_ids = {id(call) for call in skipped}
@@ -267,10 +285,7 @@ class AgentRuntime:
                 append(tool_message)
             notice = f"Stopped: run time limit reached ({self.max_run_seconds:g}s)."
             if skipped:
-                notice += " Requested tools not executed:\n" + "\n".join(
-                    f"- {call.name} {json.dumps(call.arguments, sort_keys=True)}"
-                    for call in skipped
-                )
+                notice += " Requested tools not executed:\n" + _tool_call_details(skipped)
             if active_tool is not None:
                 notice += " An in-flight tool may still be finishing; its outcome is unknown."
             append(Message(role=RoleEnum.ASSISTANT, content=notice, stop_reason="run_timeout",
@@ -282,8 +297,7 @@ class AgentRuntime:
                 "in_flight_tool_call": active_tool.model_dump() if active_tool else None,
             })
         finally:
-            with event_lock:
-                closed.set()
+            deadline.close()
             input_counts = [m.usage.input_tokens for m in model_responses
                             if m.usage is not None and m.usage.input_tokens is not None]
             output_counts = [m.usage.output_tokens for m in model_responses

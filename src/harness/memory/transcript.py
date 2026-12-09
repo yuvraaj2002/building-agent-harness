@@ -1,10 +1,28 @@
+"""Store session event transcripts in application-owned storage outside workspaces.
+
+Layout: <data_root>/workspaces/<workspace_hash>/sessions/<session_id>/transcript.jsonl
+The workspace hash is SHA-256 of its resolved absolute path (including symlink
+resolution), so moving a workspace changes its identity; changing its code does
+not. Sessions without a workspace use <data_root>/unbound/sessions/<session_id>/.
+HARNESS_DATA_DIR can override the platform's default application data directory.
+
+Each JSONL line is one complete JSON event followed by a newline. Callers choose
+which events to record, such as user/assistant messages, tool calls/results and
+errors; this module only stores them. Reads and appends use file locks, appends
+are flushed to disk, and incomplete final lines are rejected rather than silently
+repaired or discarded. Existing transcript content is never rewritten here.
+"""
+
 from __future__ import annotations
 
 import hashlib
 import os
 import re
 import sys
+from contextlib import contextmanager
+from collections.abc import Iterator
 from pathlib import Path
+from typing import BinaryIO
 
 from harness.events import SessionEvent
 
@@ -43,37 +61,42 @@ class Transcript:
     def __init__(self, path: Path) -> None:
         self.path = path
 
-    def append(self, event: TranscriptEvent) -> None:
-        # The current local harness targets macOS/Linux. Fail explicitly elsewhere.
+    @contextmanager
+    def _locked_stream(self, *, writing: bool) -> Iterator[BinaryIO]:
+        # The local harness targets macOS/Linux; fail explicitly elsewhere.
         import fcntl
 
-        encoded = (event.model_dump_json() + "\n").encode("utf-8")
-        with self.path.open("r+b") as stream:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        mode = "r+b" if writing else "rb"
+        lock = fcntl.LOCK_EX if writing else fcntl.LOCK_SH
+        with self.path.open(mode) as stream:
+            fcntl.flock(stream.fileno(), lock)
             try:
-                stream.seek(0, os.SEEK_END)
-                if stream.tell():
-                    stream.seek(-1, os.SEEK_END)
-                    if stream.read(1) != b"\n":
-                        raise ValueError(f"Incomplete transcript tail requires recovery: {self.path}")
-                stream.seek(0, os.SEEK_END)
-                stream.write(encoded)
-                stream.flush()
-                os.fsync(stream.fileno())
+                yield stream
             finally:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
-    def read_events(self) -> list[TranscriptEvent]:
-        import fcntl
-
-        with self.path.open("rb") as stream:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
-            try:
-                content = stream.read()
-            finally:
-                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+    def _validate_tail(self, content: bytes) -> None:
         if content and not content.endswith(b"\n"):
             raise ValueError(f"Incomplete transcript tail requires recovery: {self.path}")
+
+    def append(self, event: TranscriptEvent) -> None:
+        """Durably append one event, rejecting an incomplete existing tail."""
+        encoded = (event.model_dump_json() + "\n").encode("utf-8")
+        with self._locked_stream(writing=True) as stream:
+            stream.seek(0, os.SEEK_END)
+            if stream.tell():
+                stream.seek(-1, os.SEEK_END)
+                self._validate_tail(stream.read(1))
+            stream.seek(0, os.SEEK_END)
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+    def read_events(self) -> list[TranscriptEvent]:
+        """Read complete events under a shared lock; never repair partial data."""
+        with self._locked_stream(writing=False) as stream:
+            content = stream.read()
+        self._validate_tail(content)
         return [TranscriptEvent.model_validate_json(line) for line in content.splitlines()]
 
 
@@ -85,13 +108,14 @@ class TranscriptStore:
         """Resolve a transcript location without creating files or requiring a live repo."""
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", session_id):
             raise ValueError("session_id must be a safe identifier of at most 128 characters")
-        if workspace_root is None:
-            return self.data_root / "unbound" / "sessions" / session_id / "transcript.jsonl"
-        root = Path(workspace_root).expanduser().resolve()
-        if self.data_root.is_relative_to(root):
-            raise ValueError("transcript data directory must be outside the workspace")
-        identity = hashlib.sha256(os.fsencode(str(root))).hexdigest()
-        return self.data_root / "workspaces" / identity / "sessions" / session_id / "transcript.jsonl"
+        namespace = self.data_root / "unbound"
+        if workspace_root is not None:
+            root = Path(workspace_root).expanduser().resolve()
+            if self.data_root.is_relative_to(root):
+                raise ValueError("transcript data directory must be outside the workspace")
+            identity = hashlib.sha256(os.fsencode(str(root))).hexdigest()
+            namespace = self.data_root / "workspaces" / identity
+        return namespace / "sessions" / session_id / "transcript.jsonl"
 
     def open_session(self, *, workspace_root: str | Path | None, session_id: str) -> Transcript:
         """Create or reopen a transcript. None selects the unbound-session namespace."""
