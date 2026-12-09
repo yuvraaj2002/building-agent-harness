@@ -219,7 +219,7 @@ class OllamaModel:
                 if not isinstance(window, int) or isinstance(window, bool) or window <= 0:
                     break
                 count = ContextWindow.count_rendered_prompt(self.model, loaded.get("digest", ""), rendered)
-                return ContextWindow.snapshot(model=self.model, input_tokens=count, context_window=window)
+                return ContextWindow.evaluate_budget(model=self.model, input_tokens=count, context_window=window)
         raise ContextCountingUnavailable("Cannot verify Ollama's active context allocation; generation paused.")
 
     def generate(

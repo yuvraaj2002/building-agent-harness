@@ -29,7 +29,7 @@ def ollama_http(monkeypatch):
 
     requests = []
     from harness.memory.context import ContextWindow
-    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.snapshot(
+    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.evaluate_budget(
         model=self.model, input_tokens=12, context_window=32768,
     ))
 
@@ -273,7 +273,7 @@ def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatc
                        usage=TokenUsage(input_tokens=10, output_tokens=2))
 
     from harness.memory.context import ContextWindow
-    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.snapshot(
+    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.evaluate_budget(
         model=self.model, input_tokens=10, context_window=32768,
     ))
     monkeypatch.setattr(OllamaModel, "generate", generate)
@@ -518,7 +518,7 @@ def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(tmp_pat
     from harness.providers import OllamaModel
 
     monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "compaction.db"))
-    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.snapshot(
+    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.evaluate_budget(
         model=self.model, input_tokens=27853, context_window=32768,
     ))
     def no_generation(*args, **kwargs):

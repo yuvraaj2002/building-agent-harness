@@ -20,7 +20,7 @@ class ContextWindow:
     """
 
     @staticmethod
-    @lru_cache(maxsize=1)
+    @lru_cache(maxsize=1) # lru_cache decorator here means remember the last result of func and resuse it
     def _liquid_tokenizer():
         from tokenizers import Tokenizer
 
@@ -34,6 +34,19 @@ class ContextWindow:
 
     @classmethod
     def count_rendered_prompt(cls, model: str, digest: str, rendered: str) -> int:
+        """Count the complete model input after Ollama applies its chat template.
+
+        ``rendered`` is the prompt returned by Ollama's render-only preflight:
+        supplied system instructions, conversation history (including user and
+        assistant messages, tool calls and results), tool definitions, and the
+        template's role markers, separators and assistant-generation prefix.
+        Its exact contents depend on the request and the model's template.
+
+        Encode it with the pinned Liquid tokenizer, including the BOS token
+        absent from the rendered text. This counts the full prepared input,
+        not just the latest user message; future generated output is excluded
+        and budgeted separately through the output reservation.
+        """
         if model.removesuffix(":latest").casefold() != context_config.LIQUID_MODEL or digest != context_config.LIQUID_DIGEST:
             raise ContextCountingUnavailable(
                 "Preflight tokenizer compatibility is only verified for the installed Liquid "
@@ -43,8 +56,8 @@ class ContextWindow:
         return len(cls._liquid_tokenizer().encode(rendered, add_special_tokens=True).ids)
 
     @classmethod
-    def snapshot(cls, *, model: str, input_tokens: int, context_window: int,
-                 output_tokens: int = 0, measurement: str = "preflight") -> ContextSnapshot:
+    def evaluate_budget(cls, *, model: str, input_tokens: int, context_window: int,
+                        output_tokens: int = 0, measurement: str = "preflight") -> ContextSnapshot:
         window = min(context_config.CONTEXT_WINDOW, context_window)
         threshold = math.ceil(window * context_config.COMPACTION_FRACTION)
         # After a response, its actual output joins history; reserve room for

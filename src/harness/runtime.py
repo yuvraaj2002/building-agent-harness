@@ -178,7 +178,7 @@ class AgentRuntime:
                             "Tokenizer/provider counts disagree or provider counts are missing. "
                             "Generation paused before tool execution; tokenizer compatibility must be rechecked."
                         )
-                    set_context(ContextWindow.snapshot(
+                    set_context(ContextWindow.evaluate_budget(
                         model=measured_context.model, input_tokens=response.usage.input_tokens,
                         output_tokens=response.usage.output_tokens,
                         context_window=measured_context.context_window, measurement="last_call",
