@@ -28,6 +28,7 @@ Keep this file updated as endpoints land. Design context: [ui-sse-bridge-plan.md
 | `POST` | `/workspaces/inspect` | Live |
 | `POST` | `/sessions` | Live |
 | `GET` | `/sessions/{session_id}` | Live |
+| `GET` | `/sessions/{session_id}/context` | Live |
 | `POST` | `/sessions/{session_id}/messages` | Live (SSE) |
 | `POST` | `/sessions/{session_id}/cancel` | Planned |
 
@@ -562,3 +563,45 @@ identified for compaction without generation. GGUF metadata still advertises
 128000; it is not used as the supported ceiling. The [LiquidAI model card](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct)
 documents 32768, and Ollama describes active allocation in its
 [context length guide](https://docs.ollama.com/context-length).
+
+
+### `GET /sessions/{session_id}/context`
+
+Returns the session's **last persisted context measurement**, without loading a
+model, generating output, recounting history, or modifying the session. It is
+available in the separate `context` router and Swagger's **context** group.
+
+```json
+{
+  "session_id": "<session-id>",
+  "status": "last_measured",
+  "context": {
+    "model": "LiquidAI/lfm2.5-1.2b-instruct:latest",
+    "context_window": 32768,
+    "requested_context_window": 32768,
+    "input_tokens": 8000,
+    "output_tokens": 192,
+    "used_tokens": 8192,
+    "occupancy_percent": 25.0,
+    "reserved_output": 4096,
+    "threshold_tokens": 27853,
+    "max_input_tokens": 23756,
+    "measurement": "last_call",
+    "count_source": "model_tokenizer_on_ollama_rendered_prompt",
+    "compaction_required": false,
+    "reason": null
+  }
+}
+```
+
+`context_window` is the effective capacity used for that measurement;
+`occupancy_percent = 100 × used_tokens / context_window`. Reserved output is
+budget headroom, not actual usage. Counts are for one request, not cumulative
+session billing. `measurement` distinguishes preflight input from the last call's
+input + output. New messages, tool results, active runs, or a changed model
+allocation can make the saved measurement stale; this is not a live token meter.
+
+Before the first measurement, return HTTP 200 with
+`{"session_id": "<session-id>", "status": "unmeasured", "context": null}`.
+Unknown usage/capacity is not reported as zero or replaced with an advertised
+model maximum. A missing session returns HTTP 404. Ollama need not be running.

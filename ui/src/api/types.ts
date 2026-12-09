@@ -62,3 +62,9 @@ export interface ModelContext {
   model_context_length: number | null;
   status: "loaded" | "not_loaded" | "unavailable";
 }
+
+export interface SessionContextResponse {
+  session_id: string;
+  status: "last_measured" | "unmeasured";
+  context: ContextSnapshot | null;
+}

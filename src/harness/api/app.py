@@ -5,6 +5,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from harness.api.routes.context import router as context_router
 from harness.api.routes.health import router as health_router
 from harness.api.routes.models import router as models_router
 from harness.api.routes.sessions import router as sessions_router
@@ -52,6 +53,7 @@ def create_app() -> FastAPI:
     application.include_router(health_router)
     application.include_router(models_router)
     application.include_router(sessions_router)
+    application.include_router(context_router)
     return application
 
 

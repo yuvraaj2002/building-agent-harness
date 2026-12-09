@@ -85,3 +85,20 @@ page has no system folder picker.
 
 `npm run desktop:build` produces a `.app` under `src-tauri/target/release/bundle`.
 The window loads the built frontend and does not start the Python API for you.
+
+
+## Slash commands
+
+Type `/context` in the composer and press Enter (or Send) to open the current
+session's context dialog. The UI calls `GET /sessions/{session_id}/context`;
+the command is not sent to the model or appended to conversation history.
+The dialog displays the last saved capacity, token counts, percentage used,
+output reservation and compaction threshold/status. Refresh fetches the saved
+measurement again; it does not run inference. New sessions show an unmeasured
+state, and failed requests show Retry. Close with Escape or the close controls.
+Context meters no longer appear below responses or the composer.
+
+Typing `/` opens the available-command picker. Continue typing to filter; use
+↑/↓ and Enter or click a command to run it. Tab completes its name without
+running it, and Escape dismisses the picker. The shared catalog lives in
+`src/lib/commands.ts`; only implemented commands are listed.

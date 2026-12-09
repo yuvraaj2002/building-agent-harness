@@ -24,6 +24,8 @@ import { WelcomeScreen } from "./components/WelcomeScreen";
 import { InteractiveTexture } from "./components/InteractiveTexture";
 import { DeleteChatDialog } from "./components/DeleteChatDialog";
 import type { Session } from "./types";
+import { SLASH_COMMANDS, type SlashCommandName } from "./lib/commands";
+import { ContextDialog } from "./components/ContextDialog";
 import { Composer } from "./components/Composer";
 import { Conversation, Mark } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
@@ -230,6 +232,7 @@ function SettingsDialog({
 export default function App() {
   const [preferences, setPreferences] = useState(readPreferences);
   const [draft, setDraft] = useState("");
+  const [contextSessionId, setContextSessionId] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -308,8 +311,23 @@ export default function App() {
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
   }, [currentRepo, settingsOpen, deleteTarget]);
+  const executeCommand = (name: SlashCommandName) => {
+    if (!session || busy) return;
+    const commands: Record<SlashCommandName, () => void> = {
+      "/context": () => setContextSessionId(session.id),
+    };
+    commands[name]();
+    setDraft("");
+  };
   const submit = () => {
-    if (!draft.trim() || busy || !session?.workspace) return;
+    const text = draft.trim();
+    if (!text || busy || !session) return;
+    const command = SLASH_COMMANDS.find((entry) => entry.name === text.toLowerCase());
+    if (command) {
+      executeCommand(command.name);
+      return;
+    }
+    if (!session.workspace) return;
     void send(draft);
     setDraft("");
   };
@@ -633,11 +651,11 @@ export default function App() {
               draft={draft}
               setDraft={setDraft}
               onSend={submit}
+              onCommand={executeCommand}
               onDisconnect={harness.disconnect}
               busy={busy}
               disabled={booting || !session?.workspace || pickingWorkspace}
               model={currentModel}
-              session={session}
               repo={currentRepo}
               onModelChange={(model) => void changeModel(model)}
               inputRef={input}
@@ -668,6 +686,9 @@ export default function App() {
           </div>}
         </div>
       </main>
+      {contextSessionId && (
+        <ContextDialog key={contextSessionId} sessionId={contextSessionId} onClose={() => setContextSessionId(null)} />
+      )}
       {deleteTarget && (
         <DeleteChatDialog
           title={
