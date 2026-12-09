@@ -106,6 +106,27 @@ class SessionStore:
             self._conn.commit()
             return cursor.rowcount > 0
 
+    def update_model(self, session_id: str, model: str) -> Session | None:
+        """Persist a session's model when it has no active run."""
+        with self._lock, self._conn:
+            if session_id in self._busy:
+                raise SessionInUseError(session_id)
+            row = self._conn.execute(
+                "SELECT * FROM sessions WHERE id = ?", (session_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            session = self._row_to_session(row)
+            session.model = model
+            session.context = None
+            session.touch()
+            payload = session.model_dump(mode="json")
+            self._conn.execute(
+                "UPDATE sessions SET model = ?, updated_at = ?, context_json = NULL WHERE id = ?",
+                (model, payload["updated_at"], session_id),
+            )
+            return session
+
     def save(self, session: Session) -> None:
         payload = session.model_dump(mode="json")
         messages_json = json.dumps(payload["messages"])

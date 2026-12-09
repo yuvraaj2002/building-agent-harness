@@ -43,3 +43,9 @@ class CreateMessageRequest(BaseModel):
     )
     content: str = Field(min_length=1, description="User prompt to append and run.")
 
+
+class UpdateSessionModelRequest(BaseModel):
+    """Body for PATCH /sessions/{session_id}/model."""
+
+    model: str = Field(min_length=1, max_length=200, description="Ollama model ID for subsequent queries.")
+

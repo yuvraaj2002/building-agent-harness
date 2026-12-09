@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 
 from harness.api.deps import get_session_store, get_transcript_store
 from harness.api.runtime_factory import build_runtime_for_session
-from harness.api.schemas import CreateMessageRequest, CreateSessionRequest
+from harness.api.schemas import CreateMessageRequest, CreateSessionRequest, UpdateSessionModelRequest
 from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
 from harness.events import RuntimeEvent
@@ -81,6 +81,31 @@ def get_session(
 ) -> Session:
     """Fetch a persisted session by id."""
     session = store.get(session_id)
+    if session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"session not found: {session_id}",
+        )
+    return session
+
+
+@router.patch("/{session_id}/model", response_model=Session)
+def update_session_model(
+    session_id: str,
+    body: UpdateSessionModelRequest,
+    store: SessionStore = Depends(get_session_store),
+) -> Session:
+    """Select the model used for the session's subsequent queries."""
+    model = body.model.strip()
+    if not model:
+        raise HTTPException(status_code=422, detail="model must not be blank")
+    try:
+        session = store.update_model(session_id, model)
+    except SessionInUseError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": "run_in_progress"},
+        ) from None
     if session is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

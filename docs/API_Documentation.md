@@ -28,6 +28,7 @@ Keep this file updated as endpoints land. Design context: [ui-sse-bridge-plan.md
 | `POST` | `/workspaces/inspect` | Live |
 | `POST` | `/sessions` | Live |
 | `GET` | `/sessions/{session_id}` | Live |
+| `PATCH` | `/sessions/{session_id}/model` | Live |
 | `GET` | `/sessions/{session_id}/context` | Live |
 | `POST` | `/sessions/{session_id}/messages` | Live (SSE) |
 | `POST` | `/sessions/{session_id}/cancel` | Planned |
@@ -79,6 +80,23 @@ Inspect a local Git repository without changing files, creating a session or cre
 **Errors:** `400` invalid/non-directory path, non-Git repository or Git inspection failure; `408` Git command timeout (10 seconds per command); `413` inspection output exceeds 2 MB per stream; `422` invalid request body; `503` Git unavailable.
 
 **UI integration:** workspace selection opens the workspace settings dialog and automatically inspects the path, displaying the baseline commit, change counts and expandable file lists. Inspection failures are displayed there. For a dirty repository, the user must explicitly acknowledge exclusion of staged, unstaged and untracked changes. “Start from this commit” sends the displayed SHA to session creation. Recheck refreshes inspection and clears acknowledgment. Repositories without a commit cannot start a workspace session.
+
+---
+
+### `PATCH /sessions/{session_id}/model`
+
+Set the model stored for this session. New queries use that model; existing
+conversation messages remain in the session. The previous context snapshot is
+cleared because it was measured for the old model. The request is rejected with
+`409` while a query is running, and returns `404` for a missing session.
+
+**Request**
+
+```json
+{ "model": "qwen3:4b" }
+```
+
+**Response `200`**: the updated session object, including the selected `model`.
 
 ---
 

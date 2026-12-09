@@ -4,6 +4,7 @@ import {
   deleteSession,
   getSession,
   postMessageStream,
+  updateSessionModel,
 } from "../api/client";
 import {
   mapApiSession,
@@ -312,6 +313,21 @@ export function useHarness() {
     }
   }, []);
 
+  const changeSessionModel = useCallback(async (sid: string, model: string) => {
+    try {
+      const current = sessions.find((session) => session.id === sid);
+      const updated = mapApiSession(await updateSessionModel(sid, model), current?.title);
+      setSessions((previous) => previous.map((session) =>
+        session.id === sid ? { ...session, model: updated.model, context: null, updated_at: updated.updated_at } : session,
+      ));
+      setError(null);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }, [sessions]);
+
   const send = useCallback(
     async (raw: string) => {
       const text = raw.trim();
@@ -448,6 +464,7 @@ export function useHarness() {
     dismissError: () => setError(null),
     selectSession: setActiveId,
     newSession,
+    changeSessionModel,
     removeSession,
     send,
     disconnect,

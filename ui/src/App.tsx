@@ -26,6 +26,7 @@ import { DeleteChatDialog } from "./components/DeleteChatDialog";
 import type { Session } from "./types";
 import { SLASH_COMMANDS, type SlashCommandName } from "./lib/commands";
 import { ContextDialog } from "./components/ContextDialog";
+import { ModelDialog } from "./components/ModelDialog";
 import { Composer } from "./components/Composer";
 import { Conversation, Mark } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
@@ -233,12 +234,12 @@ export default function App() {
   const [preferences, setPreferences] = useState(readPreferences);
   const [draft, setDraft] = useState("");
   const [contextSessionId, setContextSessionId] = useState<string | null>(null);
+  const [modelDialogOpen, setModelDialogOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedWorkspace, setSelectedWorkspace] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
-  const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [pickingWorkspace, setPickingWorkspace] = useState(false);
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -256,6 +257,7 @@ export default function App() {
     booting,
     error,
     newSession,
+    changeSessionModel,
     send,
   } = harness;
   const busy = Boolean(activeRun);
@@ -315,6 +317,7 @@ export default function App() {
     if (!session || busy) return;
     const commands: Record<SlashCommandName, () => void> = {
       "/context": () => setContextSessionId(session.id),
+      "/model": () => setModelDialogOpen(true),
     };
     commands[name]();
     setDraft("");
@@ -347,13 +350,6 @@ export default function App() {
       setPickingWorkspace(false);
     }
   };
-  const changeModel = async (model: string) => {
-    if (model === currentModel || busy) return;
-    setSelectedModel(model);
-    setSelectedWorkspace(currentRepo);
-    setSettingsOpen(true);
-  };
-
   const saveSettings = async (values: Preferences, baseline: string, excludeChanges: boolean) => {
     if (!(await newSession({
       repo: values.repo, model: values.model.trim(),
@@ -367,7 +363,6 @@ export default function App() {
       /* optional */
     }
     setSelectedWorkspace(null);
-    setSelectedModel(null);
     setSettingsOpen(false);
   };
 
@@ -657,7 +652,6 @@ export default function App() {
               disabled={booting || !session?.workspace || pickingWorkspace}
               model={currentModel}
               repo={currentRepo}
-              onModelChange={(model) => void changeModel(model)}
               inputRef={input}
             />
             <div className="environment-strip">
@@ -689,6 +683,10 @@ export default function App() {
       {contextSessionId && (
         <ContextDialog key={contextSessionId} sessionId={contextSessionId} onClose={() => setContextSessionId(null)} />
       )}
+      {modelDialogOpen && session && (
+        <ModelDialog model={currentModel} onClose={() => setModelDialogOpen(false)}
+          onSelect={(model) => changeSessionModel(session.id, model)} />
+      )}
       {deleteTarget && (
         <DeleteChatDialog
           title={
@@ -709,10 +707,10 @@ export default function App() {
           preferences={{
             ...preferences,
             repo: selectedWorkspace ?? currentRepo,
-            model: selectedModel ?? currentModel,
+            model: currentModel,
           }}
           onSave={saveSettings}
-          onClose={() => { setSettingsOpen(false); setSelectedWorkspace(null); setSelectedModel(null); }}
+          onClose={() => { setSettingsOpen(false); setSelectedWorkspace(null); }}
         />
       )}
     </div>

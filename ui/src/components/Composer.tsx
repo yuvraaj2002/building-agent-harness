@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowUp, CornerDownLeft, Folder, Square } from "lucide-react";
-import { repoName } from "../config";
-import { ModelPicker } from "./ModelPicker";
+import { MODEL_OPTIONS, repoName } from "../config";
 import { SLASH_COMMANDS, type SlashCommandName } from "../lib/commands";
 
 interface Props {
@@ -14,7 +13,6 @@ interface Props {
   disabled: boolean;
   model: string;
   repo: string;
-  onModelChange: (model: string) => void;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }
 export function Composer({
@@ -27,7 +25,6 @@ export function Composer({
   disabled,
   model,
   repo,
-  onModelChange,
   inputRef,
 }: Props) {
   const composing = useRef(false);
@@ -85,7 +82,7 @@ export function Composer({
         <textarea
           ref={inputRef}
           aria-label="Message Harness"
-          placeholder="Ask about your code, or type /context…"
+          placeholder="Ask about your code, or type / for commands…"
           rows={2}
           value={draft}
           disabled={disabled}
@@ -140,11 +137,12 @@ export function Composer({
         />
         <div className="composer-toolbar">
           <div className="composer-options">
-            <ModelPicker
-              model={model}
-              disabled={disabled || busy}
-              onChange={onModelChange}
-            />
+            <div className="model-current" aria-label={`Current model: ${model}`} title={model}>
+              <span className="model-dot" />
+              <span className="model-picker-label">
+                {MODEL_OPTIONS.find((option) => option.id === model)?.label ?? model}
+              </span>
+            </div>
             <span className="toolbar-divider" />
             <span className="workspace-tag">
               <Folder size={13} />

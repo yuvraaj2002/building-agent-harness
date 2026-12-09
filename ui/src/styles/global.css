@@ -599,22 +599,6 @@ h1 {
   gap: 9px;
   min-width: 0;
 }
-.model-picker {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--secondary);
-  font-size: 12px;
-  border-radius: 6px;
-  padding: 6px;
-  max-width: 200px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.model-picker:hover {
-  background: var(--hover);
-}
 .model-dot {
   width: 5px;
   height: 5px;
@@ -1456,9 +1440,6 @@ h1 {
   .workspace-tag {
     max-width: 95px;
   }
-  .model-picker {
-    max-width: 155px;
-  }
   .breadcrumb-workspace {
     max-width: 105px;
     overflow: hidden;
@@ -1567,102 +1548,29 @@ h1 {
   outline-offset: 2px;
 }
 
-/* Model selection is independent of the workspace and run-budget settings. */
-.model-picker {
+.model-current {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   max-width: 220px;
-  cursor: pointer;
+  padding: 6px;
+  color: var(--secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 @media (max-width: 420px) {
-  .model-picker {
+  .model-current {
     max-width: 155px;
   }
 }
 
-.model-menu {
-  position: relative;
-  min-width: 0;
-}
 .model-picker-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.model-picker > svg {
-  transition: transform 0.15s;
-}
-.model-chevron-open {
-  transform: rotate(180deg);
-}
-.model-menu-popup {
-  position: absolute;
-  bottom: calc(100% + 12px);
-  left: 0;
-  z-index: 30;
-  width: 310px;
-  max-width: calc(100vw - 56px);
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--panel);
-  box-shadow:
-    0 12px 38px #00000018,
-    0 2px 6px #00000008;
-}
-.model-menu-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 7px 9px 10px;
-  font-size: 12px;
-  color: var(--secondary);
-  font-weight: 550;
-}
-.model-menu-heading > span {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 400;
-}
-.model-menu-option {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 11px 10px;
-  border-radius: 7px;
-  text-align: left;
-  outline: none;
-}
-.model-menu-option:hover,
-.model-menu-option:focus-visible {
-  background: var(--hover);
-  outline: none;
-}
-.model-menu-option[aria-selected="true"] {
-  background: var(--accent-soft);
-}
-.model-menu-option[aria-selected="true"]:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-.model-option-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 500;
-}
-.model-option-id {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-  line-height: 1.5;
-}
-.model-option-check {
-  color: var(--accent);
-}
-
 .chat-row {
   position: relative;
   min-width: 0;
@@ -2063,6 +1971,15 @@ h1 {
 .context-dialog-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .context-dialog-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .composer-command-hint { color: var(--muted); font-size: 11px; }
+
+.model-dialog { max-width: 520px; }
+.model-dialog > p { color: var(--secondary); line-height: 1.55; }
+.model-dialog-options { display: grid; gap: 8px; margin: 20px 0; }
+.model-dialog-option { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 13px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--text); text-align: left; cursor: pointer; }
+.model-dialog-option[aria-checked="true"] { border-color: var(--accent); background: var(--hover); }
+.model-dialog-option:disabled { cursor: default; opacity: .7; }
+.model-dialog-option > span { display: grid; gap: 4px; }
+.model-dialog-option small { color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
 
 
 .slash-command-menu { position: absolute; bottom: calc(100% + 8px); left: 0; right: 0; z-index: 10; padding: 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); box-shadow: var(--shadow); max-height: 280px; overflow-y: auto; }
