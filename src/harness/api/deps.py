@@ -1,7 +1,7 @@
 from fastapi import Request
 
 from harness.api.store import SessionStore
-from harness.memory import TranscriptStore
+from harness.session_events import TranscriptStore
 
 
 def get_session_store(request: Request) -> SessionStore:

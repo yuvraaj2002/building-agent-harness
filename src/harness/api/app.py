@@ -11,7 +11,7 @@ from harness.api.routes.models import router as models_router
 from harness.api.routes.sessions import router as sessions_router
 from harness.api.routes.workspaces import router as workspaces_router
 from harness.api.store import SessionStore
-from harness.memory import TranscriptStore
+from harness.session_events import TranscriptStore
 
 DEFAULT_DB_PATH = Path(".harness/sessions.db")
 

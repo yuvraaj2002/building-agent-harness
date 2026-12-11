@@ -154,8 +154,8 @@ def test_delete_between_fetch_and_run_claim_cannot_resurrect_session(tmp_path: P
 
 
 def test_session_transcripts_use_original_repo_and_delete_with_session(tmp_path, monkeypatch):
-    from harness.memory import workspace_id
-    from harness.memory.transcript import Transcript
+    from harness.session_events import workspace_id
+    from harness.session_events.transcript import Transcript
 
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -188,7 +188,7 @@ def test_session_transcripts_use_original_repo_and_delete_with_session(tmp_path,
 
 
 def test_unbound_session_has_start_event(tmp_path, monkeypatch):
-    from harness.memory.transcript import Transcript
+    from harness.session_events.transcript import Transcript
 
     monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
     app = create_app()
@@ -201,7 +201,7 @@ def test_unbound_session_has_start_event(tmp_path, monkeypatch):
 
 
 def test_transcript_write_failure_does_not_create_session_or_leave_worktree(tmp_path, monkeypatch):
-    from harness.memory.transcript import Transcript
+    from harness.session_events.transcript import Transcript
 
     repo = tmp_path / "repo"
     repo.mkdir()

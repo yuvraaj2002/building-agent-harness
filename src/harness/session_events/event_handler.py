@@ -4,7 +4,7 @@ import threading
 from collections.abc import Callable
 
 from harness.events import RuntimeEvent, SessionEvent
-from harness.memory.transcript import Transcript
+from harness.session_events.transcript import Transcript
 
 
 class TranscriptRecordingError(RuntimeError):

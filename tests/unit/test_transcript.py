@@ -1,7 +1,7 @@
 import pytest
 
-from harness.memory import TranscriptStore, workspace_id
-from harness.memory.transcript import TranscriptEvent
+from harness.session_events import TranscriptStore, workspace_id
+from harness.session_events.transcript import TranscriptEvent
 
 
 def test_workspace_identity_resolves_symlinks(tmp_path):

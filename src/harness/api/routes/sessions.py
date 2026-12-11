@@ -17,8 +17,8 @@ from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
 from harness.events import RuntimeEvent
 from harness.providers import OllamaModel
-from harness.memory import TranscriptStore
-from harness.memory.event_handler import SessionEventHandler, TranscriptRecordingError
+from harness.session_events import TranscriptStore
+from harness.session_events.event_handler import SessionEventHandler, TranscriptRecordingError
 from harness.types import Message, Session
 from harness.workspaces.manager import create_worktree, remove_worktree, workspace_root
 

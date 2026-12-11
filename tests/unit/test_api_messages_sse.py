@@ -303,7 +303,7 @@ def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatc
 
 
 def transcript_records(app, session):
-    from harness.memory.transcript import Transcript
+    from harness.session_events.transcript import Transcript
 
     path = app.state.transcripts.session_path(
         workspace_root=session.get("source_repo") or session.get("workspace"), session_id=session["id"],
@@ -343,7 +343,7 @@ def test_transcript_contains_complete_tool_loop_and_terminal_usage(tmp_path, mon
 
 def test_failed_tool_call_recording_prevents_tool_execution(tmp_path, monkeypatch):
     from harness.enums import RoleEnum
-    from harness.memory.transcript import Transcript
+    from harness.session_events.transcript import Transcript
     from harness.runtime import AgentRuntime
     from harness.tools import ToolRegistry
     from harness.types import Message, ToolCall, ToolSpec
@@ -433,7 +433,7 @@ def test_recording_finishes_when_response_consumer_disconnects(tmp_path, monkeyp
 
 @pytest.mark.parametrize("failed_type", ["user_message", "done"])
 def test_recording_failure_at_run_boundaries(tmp_path, monkeypatch, ollama_http, failed_type):
-    from harness.memory.transcript import Transcript
+    from harness.session_events.transcript import Transcript
 
     monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "boundary.db"))
     original = Transcript.append
