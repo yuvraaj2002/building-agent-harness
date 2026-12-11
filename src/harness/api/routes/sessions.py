@@ -15,10 +15,14 @@ from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas import CreateMessageRequest, CreateSessionRequest, UpdateSessionModelRequest
 from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
-from harness.events import RuntimeEvent
 from harness.providers import OllamaModel
 from harness.session_events import TranscriptStore
-from harness.session_events.event_handler import SessionEventHandler, TranscriptRecordingError
+from harness.session_events.events import (
+    RuntimeEvent,
+    SessionEventHandler,
+    SessionEventType,
+    TranscriptRecordingError,
+)
 from harness.types import Message, Session
 from harness.workspaces.manager import create_worktree, remove_worktree, workspace_root
 
@@ -51,7 +55,7 @@ def create_session(
         if destination is not None and transcripts.data_root.resolve().is_relative_to(destination.resolve()):
             raise ValueError("transcript data directory must be outside the session worktree")
         transcript = transcripts.open_session(workspace_root=source, session_id=session_id)
-        SessionEventHandler(transcript, session_id=session_id).emit(RuntimeEvent(type="session_started", data={
+        SessionEventHandler(transcript, session_id=session_id).emit(RuntimeEvent(type=SessionEventType.SESSION_STARTED, data={
             "session_id": session_id,
             "source_repo": source,
             "workspace": str(destination) if destination is not None else None,
@@ -218,8 +222,12 @@ def post_message(
     outcome = {"status": "ok"}
 
     def forward(event: RuntimeEvent) -> None:
-        if event.type in {"budget_exhausted", "run_timeout", "compaction_required"}:
-            outcome["status"] = event.type
+        if event.type in {
+            SessionEventType.BUDGET_EXHAUSTED,
+            SessionEventType.RUN_TIMEOUT,
+            SessionEventType.COMPACTION_REQUIRED,
+        }:
+            outcome["status"] = event.type.value
         if not disconnected.is_set():
             events.put(event)
 
@@ -232,7 +240,7 @@ def post_message(
         )
         handler = SessionEventHandler(transcript, session_id=session_id, run_id=run_id, forward=forward)
         message = Message(role=RoleEnum.USER, content=text)
-        handler.emit(RuntimeEvent(type="user_message", data={
+        handler.emit(RuntimeEvent(type=SessionEventType.USER_MESSAGE, data={
             "message": message.model_dump(mode="json"), "message_index": len(session.messages),
         }))
         session.append_message(message)
@@ -273,7 +281,7 @@ def post_message(
     def run_advance() -> None:
         errors: list[BaseException] = []
         try:
-            handler.emit(RuntimeEvent(type="run_started", data={"run_id": run_id, "session_id": session_id}))
+            handler.emit(RuntimeEvent(type=SessionEventType.RUN_STARTED, data={"run_id": run_id, "session_id": session_id}))
             runtime.advance(session, on_event=handler.emit)
         except BaseException as exc:  # noqa: BLE001 - delivered on the SSE channel
             errors.append(exc)
@@ -288,14 +296,14 @@ def post_message(
                     for index in range(len(session.messages) - 1, turn_start - 1, -1):
                         message = session.messages[index]
                         if message.role == RoleEnum.ASSISTANT:
-                            handler.emit(RuntimeEvent(type="message_updated", data={
+                            handler.emit(RuntimeEvent(type=SessionEventType.MESSAGE_UPDATED, data={
                                 "message_index": index, "message": message.model_dump(mode="json"),
                             }))
                             break
                 if errors:
                     handler.finish_error(errors[0], done_payload("error"))
                 else:
-                    handler.emit(RuntimeEvent(type="done", data=done_payload(outcome["status"])))
+                    handler.emit(RuntimeEvent(type=SessionEventType.DONE, data=done_payload(outcome["status"])))
             except Exception as exc:
                 handler.finish_error(exc, done_payload("error"))
             finally:
@@ -325,7 +333,7 @@ def post_message(
                 if item is _SENTINEL:
                     break
                 assert isinstance(item, RuntimeEvent)
-                yield _sse(item.type, item.data)
+                yield _sse(item.type.value, item.data)
         finally:
             disconnected.set()
 

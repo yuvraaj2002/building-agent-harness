@@ -3,17 +3,17 @@ import math
 import threading
 import time
 from collections.abc import Callable
-from queue import Empty, Queue
+from concurrent.futures import Future, wait
 from typing import TypeVar
 
 from harness.enums import RoleEnum
-from harness.events import RuntimeEvent
 from harness.memory.context_compaction import ContextCompaction
 from harness.memory.context_management import ContextCountingUnavailable
-from harness.types.context import ContextSnapshot
 from harness.providers.model import Model
+from harness.session_events.events import RuntimeEvent, SessionEventType
 from harness.tools import ToolRegistry
 from harness.types import Message, Session, TokenUsage, ToolCall
+from harness.types.context import ContextSnapshot
 
 EventSink = Callable[[RuntimeEvent], None]
 ContextPreflight = Callable[[list[Message], Callable[[ContextSnapshot], None]], bool]
@@ -21,53 +21,6 @@ CompactionPreview = Callable[[list[Message], ContextSnapshot], ContextCompaction
 T = TypeVar("T")
 DEFAULT_MAX_STEPS = 20
 DEFAULT_MAX_RUN_SECONDS = 300.0
-
-
-class RunDeadlineExceeded(Exception):
-    """The orchestration deadline expired; an in-flight action may still finish."""
-
-
-class _RunDeadline:
-    """Bound waiting and serialize shutdown against streamed token callbacks."""
-
-    def __init__(self, seconds: float, workers: list[threading.Thread]) -> None:
-        self.expires_at = time.monotonic() + seconds
-        self.closed = threading.Event()
-        self.event_lock = threading.Lock()
-        self.workers = workers
-
-    def check(self) -> None:
-        if self.closed.is_set() or time.monotonic() >= self.expires_at:
-            raise RunDeadlineExceeded()
-
-    def close(self) -> None:
-        with self.event_lock:
-            self.closed.set()
-
-    def call(self, action: Callable[[], T]) -> T:
-        # A timeout ends our wait, not the worker. The runtime retains workers
-        # so the API can wait for them before accepting another run.
-        results: Queue[tuple[bool, object]] = Queue(maxsize=1)
-
-        def run() -> None:
-            try:
-                self.check()
-                results.put((True, action()))
-            except BaseException as exc:
-                results.put((False, exc))
-
-        self.check()
-        worker = threading.Thread(target=run, daemon=True, name="harness-operation")
-        self.workers.append(worker)
-        worker.start()
-        try:
-            ok, result = results.get(timeout=max(0, self.expires_at - time.monotonic()))
-        except Empty:
-            raise RunDeadlineExceeded() from None
-        self.check()
-        if not ok:
-            raise result  # type: ignore[misc]
-        return result  # type: ignore[return-value]
 
 
 def _tool_call_details(calls: list[ToolCall]) -> str:
@@ -121,29 +74,63 @@ class AgentRuntime:
         produced: list[Message] = []
         model_responses: list[Message] = []
         self.last_run_usage = None
-        deadline = _RunDeadline(self.max_run_seconds, self._workers)
+        expires_at = time.monotonic() + self.max_run_seconds
+        # Only this exception marks the run deadline. Providers can time out independently.
+        deadline_error = TimeoutError("Agent run deadline exceeded")
+        event_lock = threading.Lock()
+        closed = False
         steps_used = 0
         response: Message | None = None
         pending: list[ToolCall] = []
         active_tool: ToolCall | None = None
 
-        def emit(event_type: str, data: dict) -> None:
+        def check_deadline() -> None:
+            if time.monotonic() >= expires_at:
+                raise deadline_error
+
+        def close_stream() -> None:
+            nonlocal closed
+            with event_lock:
+                closed = True
+
+        def run_operation(action: Callable[[], T]) -> T:
+            # Keep timed-out workers tracked until they finish.
+            result: Future[T] = Future()
+
+            def run() -> None:
+                if time.monotonic() >= expires_at:
+                    return
+                try:
+                    result.set_result(action())
+                except BaseException as exc:
+                    result.set_exception(exc)
+
+            check_deadline()
+            worker = threading.Thread(target=run, daemon=True, name="harness-operation")
+            self._workers.append(worker)
+            worker.start()
+            wait((result,), timeout=max(0, expires_at - time.monotonic()))
+            check_deadline()
+            return result.result()
+
+        def emit(event_type: SessionEventType, data: dict) -> None:
             if on_event is not None:
-                on_event(RuntimeEvent(type=event_type, data=data))  # type: ignore[arg-type]
+                on_event(RuntimeEvent(type=event_type, data=data))
 
         def on_token(kind: str, delta: str) -> None:
             # Also abort cooperative providers (Ollama closes its stream when this
             # raises). Suppress callbacks from late, uncooperative model responses.
-            with deadline.event_lock:
-                deadline.check()
+            with event_lock:
+                if closed or time.monotonic() >= expires_at:
+                    raise TimeoutError("Agent token stream closed")
                 if kind == "thinking":
-                    emit("thinking", {"delta": delta})
+                    emit(SessionEventType.THINKING, {"delta": delta})
                 elif kind == "content":
-                    emit("assistant", {"delta": delta})
+                    emit(SessionEventType.ASSISTANT, {"delta": delta})
 
         def append(message: Message, *, final_response: bool = False) -> None:
             if message.role == RoleEnum.ASSISTANT:
-                emit("assistant_message", {
+                emit(SessionEventType.ASSISTANT_MESSAGE, {
                     "message": message.model_dump(mode="json"),
                     "message_index": len(session.messages), "final_response": final_response,
                 })
@@ -151,7 +138,7 @@ class AgentRuntime:
             produced.append(message)
 
         def set_context(snapshot: ContextSnapshot) -> None:
-            emit("context_updated", snapshot.model_dump(mode="json"))
+            emit(SessionEventType.CONTEXT_UPDATED, snapshot.model_dump(mode="json"))
             session.context = snapshot
             session.touch()
 
@@ -163,7 +150,7 @@ class AgentRuntime:
             )
             message = Message(role=RoleEnum.ASSISTANT, content=notice, stop_reason="compaction_required")
             append(message)
-            emit("compaction_required", {**snapshot.model_dump(mode="json"), "message": notice})
+            emit(SessionEventType.COMPACTION_REQUIRED, {**snapshot.model_dump(mode="json"), "message": notice})
             return message
 
         def record_response(response: Message, measured_context: ContextSnapshot | None) -> None:
@@ -199,32 +186,32 @@ class AgentRuntime:
                 if self.preflight is not None:
                     # Collect telemetry locally. Only the runtime thread updates the session.
                     measurements: list[ContextSnapshot] = []
-                    should_compact = deadline.call(lambda: self.preflight(history, measurements.append))
+                    should_compact = run_operation(lambda: self.preflight(history, measurements.append))
                     measured_context = measurements[0]
                     set_context(measured_context)
                     if should_compact:
                         notice = pause_for_compaction(measured_context)
                         if self.preview_compaction is not None:
-                            emit("compaction_started", {"model": measured_context.model})
+                            emit(SessionEventType.COMPACTION_STARTED, {"model": measured_context.model})
                             try:
-                                summary = deadline.call(lambda: self.preview_compaction(history, measured_context))
-                            except RunDeadlineExceeded:
-                                notice.compaction_preview = "Compaction preview exceeded the run deadline."
-                                notice.compaction_preview_status = "failed"
-                                emit("compaction_failed", {"message": notice.compaction_preview})
-                                raise
+                                summary = run_operation(lambda: self.preview_compaction(history, measured_context))
                             except Exception as exc:
-                                notice.compaction_preview = f"Could not generate a compaction preview: {exc}"
+                                if exc is deadline_error:
+                                    notice.compaction_preview = "Compaction preview exceeded the run deadline."
+                                else:
+                                    notice.compaction_preview = f"Could not generate a compaction preview: {exc}"
                                 notice.compaction_preview_status = "failed"
-                                emit("compaction_failed", {"message": notice.compaction_preview})
+                                emit(SessionEventType.COMPACTION_FAILED, {"message": notice.compaction_preview})
+                                if exc is deadline_error:
+                                    raise
                             else:
                                 if summary is None:
                                     notice.compaction_preview = "No complete conversation prefix fits the compaction budget."
                                     notice.compaction_preview_status = "failed"
-                                    emit("compaction_failed", {"message": notice.compaction_preview})
+                                    emit(SessionEventType.COMPACTION_FAILED, {"message": notice.compaction_preview})
                                 else:
                                     text = summary.to_text()
-                                    emit("compaction_completed", {
+                                    emit(SessionEventType.COMPACTION_COMPLETED, {
                                         "summary": summary.model_dump(mode="json"),
                                         "message": text,
                                     })
@@ -237,7 +224,7 @@ class AgentRuntime:
                     steps_used += 1
                     return self.model.generate(history, on_token=on_token)
 
-                response = deadline.call(generate)
+                response = run_operation(generate)
                 model_responses.append(response)
                 record_response(response, measured_context)
                 pending = list(response.tool_calls)
@@ -254,7 +241,7 @@ class AgentRuntime:
                     )
                     append(Message(role=RoleEnum.ASSISTANT, content=notice,
                                    stop_reason="budget_exhausted", steps_used=steps_used))
-                    emit("budget_exhausted", {
+                    emit(SessionEventType.BUDGET_EXHAUSTED, {
                         "reason": "max_steps", "steps_used": steps_used,
                         "max_steps": self.max_steps, "message": notice,
                         "skipped_tool_calls": [call.model_dump() for call in pending],
@@ -263,18 +250,18 @@ class AgentRuntime:
 
                 append(response, final_response=not pending)
                 while pending:
-                    deadline.check()
+                    check_deadline()
                     active_tool = pending.pop(0)
                     call = active_tool
-                    emit("tool_call", {
+                    emit(SessionEventType.TOOL_CALL, {
                         "id": call.id, "name": call.name,
                         "arguments": call.arguments,
                     })
-                    tool_result = deadline.call(lambda: self.registry.execute(call))
+                    tool_result = run_operation(lambda: self.registry.execute(call))
                     content = (f"[{tool_result.error_code}] {tool_result.error}" if tool_result.error is not None
                                else str(tool_result.result))
                     tool_message = Message(role=RoleEnum.TOOL, content=content, name=call.name)
-                    emit("tool_result", {
+                    emit(SessionEventType.TOOL_RESULT, {
                         "tool_call_id": tool_result.tool_call_id, "name": call.name,
                         "result": tool_result.result, "error": tool_result.error,
                         "error_code": tool_result.error_code,
@@ -286,16 +273,18 @@ class AgentRuntime:
 
                 if not response.tool_calls:
                     break
-        except RunDeadlineExceeded:
+        except TimeoutError as exc:
+            if exc is not deadline_error:
+                raise
             # Serialize the terminal event against any in-flight token callback.
-            deadline.close()
+            close_stream()
             skipped = list(pending)
             if response is not None and skipped:
                 skipped_ids = {id(call) for call in skipped}
                 response.tool_calls = [call for call in response.tool_calls
                                        if id(call) not in skipped_ids]
                 response.skipped_tool_calls.extend(skipped)
-                emit("message_updated", {
+                emit(SessionEventType.MESSAGE_UPDATED, {
                     "message": response.model_dump(mode="json"),
                     "message_index": next(i for i, m in enumerate(session.messages) if m is response),
                 })
@@ -304,7 +293,7 @@ class AgentRuntime:
                 error = "Run deadline exceeded; tool result unavailable. Execution may still be finishing."
                 tool_message = Message(role=RoleEnum.TOOL, name=active_tool.name,
                                        content=error, stop_reason="run_timeout")
-                emit("tool_result", {
+                emit(SessionEventType.TOOL_RESULT, {
                     "tool_call_id": active_tool.id, "name": active_tool.name,
                     "result": None, "error": error, "status": "outcome_unknown",
                     "message": tool_message.model_dump(mode="json"),
@@ -318,14 +307,14 @@ class AgentRuntime:
                 notice += " An in-flight tool may still be finishing; its outcome is unknown."
             append(Message(role=RoleEnum.ASSISTANT, content=notice, stop_reason="run_timeout",
                            steps_used=steps_used))
-            emit("run_timeout", {
+            emit(SessionEventType.RUN_TIMEOUT, {
                 "reason": "max_run_seconds", "max_run_seconds": self.max_run_seconds,
                 "steps_used": steps_used, "message": notice,
                 "skipped_tool_calls": [call.model_dump() for call in skipped],
                 "in_flight_tool_call": active_tool.model_dump() if active_tool else None,
             })
         finally:
-            deadline.close()
+            close_stream()
             input_counts = [m.usage.input_tokens for m in model_responses
                             if m.usage is not None and m.usage.input_tokens is not None]
             output_counts = [m.usage.output_tokens for m in model_responses

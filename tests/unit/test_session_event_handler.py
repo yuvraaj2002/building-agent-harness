@@ -2,9 +2,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from harness.events import RuntimeEvent
 from harness.session_events import TranscriptStore
-from harness.session_events.event_handler import SessionEventHandler, TranscriptRecordingError
+from harness.session_events.events import RuntimeEvent, SessionEventHandler, TranscriptRecordingError
 
 
 def test_handler_records_before_forwarding_and_omits_deltas(tmp_path):

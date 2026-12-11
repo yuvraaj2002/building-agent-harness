@@ -2,9 +2,59 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from datetime import datetime, timezone
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
 
-from harness.events import RuntimeEvent, SessionEvent
-from harness.session_events.transcript import Transcript
+from pydantic import BaseModel, Field
+
+if TYPE_CHECKING:
+    from harness.session_events.transcript import Transcript
+
+
+class SessionEventType(StrEnum):
+    """Event names shared by the runtime, transcripts, and SSE."""
+
+    SESSION_STARTED = "session_started"
+    USER_MESSAGE = "user_message"
+    ASSISTANT_MESSAGE = "assistant_message"
+    MESSAGE_UPDATED = "message_updated"
+    RUN_STARTED = "run_started"
+    BUDGET_EXHAUSTED = "budget_exhausted"
+    RUN_TIMEOUT = "run_timeout"
+    THINKING = "thinking"
+    TOOL_CALL = "tool_call"
+    TOOL_RESULT = "tool_result"
+    ASSISTANT = "assistant"
+    DONE = "done"
+    ERROR = "error"
+    CONTEXT_UPDATED = "context_updated"
+    COMPACTION_REQUIRED = "compaction_required"
+    COMPACTION_STARTED = "compaction_started"
+    COMPACTION_COMPLETED = "compaction_completed"
+    COMPACTION_FAILED = "compaction_failed"
+
+
+class RuntimeEvent(BaseModel):
+    """Producer event; the session handler adds persistence metadata."""
+
+    type: SessionEventType
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class SessionEvent(BaseModel):
+    """Shared durable event envelope. Streaming deltas use it only in transit."""
+
+    schema_version: Literal[1] = 1
+    event_id: str = Field(default_factory=lambda: str(uuid4()))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    session_id: str | None = None  # Optional for existing v1 transcripts.
+    run_id: str | None = None
+    turn_id: str | None = None
+    tool_call_id: str | None = None
+    type: SessionEventType
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class TranscriptRecordingError(RuntimeError):
@@ -33,10 +83,10 @@ class SessionEventHandler:
                 raise self._failure
             # Snapshot mutable message/tool dictionaries at emission time.
             event = event.model_copy(deep=True)
-            transient = event.type in {"thinking", "assistant"} and "delta" in event.data
+            transient = event.type in {SessionEventType.THINKING, SessionEventType.ASSISTANT} and "delta" in event.data
             if not transient:
                 tool_id = event.data.get("tool_call_id")
-                if event.type == "tool_call":
+                if event.type == SessionEventType.TOOL_CALL:
                     tool_id = event.data.get("id")
                 record = SessionEvent(
                     type=event.type, session_id=self.session_id, run_id=self.run_id,
@@ -54,13 +104,13 @@ class SessionEventHandler:
 
     @staticmethod
     def to_ui_event(event: RuntimeEvent) -> RuntimeEvent | None:
-        if event.type in {"session_started", "user_message", "message_updated"}:
+        if event.type in {SessionEventType.SESSION_STARTED, SessionEventType.USER_MESSAGE, SessionEventType.MESSAGE_UPDATED}:
             return None
-        if event.type == "assistant_message":
+        if event.type == SessionEventType.ASSISTANT_MESSAGE:
             if event.data.get("final_response"):
-                return RuntimeEvent(type="assistant", data={"content": event.data["message"]["content"]})
+                return RuntimeEvent(type=SessionEventType.ASSISTANT, data={"content": event.data["message"]["content"]})
             return None
-        if event.type == "tool_result":
+        if event.type == SessionEventType.TOOL_RESULT:
             # Complete message snapshots are for persistence, not the SSE contract.
             return RuntimeEvent(type=event.type, data={
                 key: value for key, value in event.data.items() if key not in {"message", "message_index"}
@@ -69,16 +119,16 @@ class SessionEventHandler:
 
     def finish_error(self, error: BaseException, done_payload: dict) -> None:
         """Record ordinary errors; bypass broken recording only for emergency delivery."""
-        events = [RuntimeEvent(type="error", data={"message": str(error)}),
-                  RuntimeEvent(type="done", data=done_payload)]
+        events = [RuntimeEvent(type=SessionEventType.ERROR, data={"message": str(error)}),
+                  RuntimeEvent(type=SessionEventType.DONE, data=done_payload)]
         for event in events:
             try:
                 self.emit(event)
             except TranscriptRecordingError as exc:
                 # The transcript cannot record its own failure. Report that explicitly.
                 if self.forward is not None:
-                    self.forward(RuntimeEvent(type="error", data={
+                    self.forward(RuntimeEvent(type=SessionEventType.ERROR, data={
                         "message": str(exc), "code": "transcript_recording_failed",
                     }))
-                    self.forward(RuntimeEvent(type="done", data=done_payload))
+                    self.forward(RuntimeEvent(type=SessionEventType.DONE, data=done_payload))
                 break

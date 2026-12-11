@@ -7,14 +7,14 @@ The writer currently supports macOS/Linux file locking.
 
 ```python
 from harness.session_events import TranscriptStore
-from harness.session_events.transcript import TranscriptEvent
+from harness.session_events.events import SessionEvent, SessionEventType
 
 transcript = TranscriptStore().open_session(
     workspace_root="/absolute/path/to/project",
     session_id="session-123",
 )
-transcript.append(TranscriptEvent(
-    type="user_message",
+transcript.append(SessionEvent(
+    type=SessionEventType.USER_MESSAGE,
     turn_id="turn-1",
     payload={"content": "Inspect this project"},
 ))
@@ -50,6 +50,10 @@ reconciliation is not implemented. Changing the data root or moving the source
 repository also requires explicit migration of existing transcripts.
 
 ## Runtime event flow
+
+`events.py` defines the event models, the shared `SessionEventType` enum,
+and the handler that records and forwards events. Enum values are the names
+used in JSONL and SSE. `transcript.py` handles storage and file locking.
 
 `SessionEventHandler` is the shared recording/forwarding layer. Producers emit
 `RuntimeEvent` values; the handler snapshots them into the `SessionEvent`

@@ -24,7 +24,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
-from harness.events import SessionEvent
+from harness.session_events.events import SessionEvent
 
 # Compatibility name for callers and existing JSONL records.
 TranscriptEvent = SessionEvent
