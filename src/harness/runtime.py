@@ -143,7 +143,10 @@ class AgentRuntime:
             session.touch()
 
         try:
-            # Each step calls the model with all results from the previous tool batch.
+            # Check the current history for compaction, then call the model.
+            # A reply without tool calls ends the turn. With steps remaining,
+            # save the proposal and append each tool result before the next check.
+            # See learning.md at the repository root for the full turn pseudocode.
             for step in range(1, self.max_steps + 1):
                 response = None
                 # Isolate the transcript from late model completions/mutations.
