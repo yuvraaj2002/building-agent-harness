@@ -70,7 +70,7 @@ class AgentRuntime:
     def advance(
         self, session: Session, *, on_event: EventSink | None = None,
     ) -> list[Message]:
-        """Bound model calls and wall-clock waiting; preserve incomplete actions."""
+        """Process one user turn by alternating model calls and tool results."""
         produced: list[Message] = []
         model_responses: list[Message] = []
         self.last_run_usage = None
@@ -142,42 +142,8 @@ class AgentRuntime:
             session.context = snapshot
             session.touch()
 
-        def pause_for_compaction(snapshot: ContextSnapshot) -> Message:
-            notice = (
-                f"Paused: context compaction is required ({snapshot.used_tokens:,} / "
-                f"{snapshot.context_window:,} tokens; {snapshot.occupancy_percent:.1f}%). "
-                "History has been preserved. Start a new session to continue."
-            )
-            message = Message(role=RoleEnum.ASSISTANT, content=notice, stop_reason="compaction_required")
-            append(message)
-            emit(SessionEventType.COMPACTION_REQUIRED, {**snapshot.model_dump(mode="json"), "message": notice})
-            return message
-
-        def record_response(response: Message, measured_context: ContextSnapshot | None) -> None:
-            if response.usage is not None:
-                session.add_usage(
-                    input_tokens=response.usage.input_tokens or 0,
-                    output_tokens=response.usage.output_tokens or 0,
-                )
-            if measured_context is not None:
-                if (response.usage is None
-                        or response.usage.input_tokens != measured_context.input_tokens
-                        or response.usage.output_tokens is None):
-                    # Preserve the returned response without orphaning unexecuted tool requests.
-                    response.skipped_tool_calls.extend(response.tool_calls)
-                    response.tool_calls = []
-                    response.stop_reason = "context_count_unavailable"
-                    append(response)
-                    raise ContextCountingUnavailable(
-                        "Tokenizer/provider counts disagree or provider counts are missing. "
-                        "Generation paused before tool execution; tokenizer compatibility must be rechecked."
-                    )
-                set_context(measured_context.model_copy(update={
-                    "output_tokens": response.usage.output_tokens,
-                    "measurement": "last_call",
-                }))
-
         try:
+            # Each step calls the model with all results from the previous tool batch.
             for step in range(1, self.max_steps + 1):
                 response = None
                 # Isolate the transcript from late model completions/mutations.
@@ -190,33 +156,47 @@ class AgentRuntime:
                     measured_context = measurements[0]
                     set_context(measured_context)
                     if should_compact:
-                        notice = pause_for_compaction(measured_context)
-                        if self.preview_compaction is not None:
-                            emit(SessionEventType.COMPACTION_STARTED, {"model": measured_context.model})
-                            try:
-                                summary = run_operation(lambda: self.preview_compaction(history, measured_context))
-                            except Exception as exc:
-                                if exc is deadline_error:
-                                    notice.compaction_preview = "Compaction preview exceeded the run deadline."
-                                else:
-                                    notice.compaction_preview = f"Could not generate a compaction preview: {exc}"
-                                notice.compaction_preview_status = "failed"
-                                emit(SessionEventType.COMPACTION_FAILED, {"message": notice.compaction_preview})
-                                if exc is deadline_error:
-                                    raise
-                            else:
-                                if summary is None:
-                                    notice.compaction_preview = "No complete conversation prefix fits the compaction budget."
-                                    notice.compaction_preview_status = "failed"
-                                    emit(SessionEventType.COMPACTION_FAILED, {"message": notice.compaction_preview})
-                                else:
-                                    text = summary.to_text()
-                                    emit(SessionEventType.COMPACTION_COMPLETED, {
-                                        "summary": summary.model_dump(mode="json"),
-                                        "message": text,
-                                    })
-                                    notice.compaction_preview = text
-                                    notice.compaction_preview_status = "completed"
+                        message = (
+                            f"Paused: context compaction is required ({measured_context.used_tokens:,} / "
+                            f"{measured_context.context_window:,} tokens; {measured_context.occupancy_percent:.1f}%). "
+                            "History has been preserved. Start a new session to continue."
+                        )
+                        notice = Message(role=RoleEnum.ASSISTANT, content=message, stop_reason="compaction_required")
+                        append(notice)
+                        emit(SessionEventType.COMPACTION_REQUIRED, {
+                            **measured_context.model_dump(mode="json"), "message": message,
+                        })
+                        preview = self.preview_compaction
+                        if preview is None:
+                            break
+
+                        emit(SessionEventType.COMPACTION_STARTED, {"model": measured_context.model})
+                        try:
+                            summary = run_operation(lambda: preview(history, measured_context))
+                        except Exception as exc:
+                            notice.compaction_preview = (
+                                "Compaction preview exceeded the run deadline." if exc is deadline_error
+                                else f"Could not generate a compaction preview: {exc}"
+                            )
+                            notice.compaction_preview_status = "failed"
+                            emit(SessionEventType.COMPACTION_FAILED, {"message": notice.compaction_preview})
+                            if exc is deadline_error:
+                                raise
+                            break
+
+                        if summary is None:
+                            notice.compaction_preview = "No complete conversation prefix fits the compaction budget."
+                            notice.compaction_preview_status = "failed"
+                            emit(SessionEventType.COMPACTION_FAILED, {"message": notice.compaction_preview})
+                            break
+
+                        text = summary.to_text()
+                        emit(SessionEventType.COMPACTION_COMPLETED, {
+                            "summary": summary.model_dump(mode="json"),
+                            "message": text,
+                        })
+                        notice.compaction_preview = text
+                        notice.compaction_preview_status = "completed"
                         break
 
                 def generate() -> Message:
@@ -226,10 +206,35 @@ class AgentRuntime:
 
                 response = run_operation(generate)
                 model_responses.append(response)
-                record_response(response, measured_context)
+                if response.usage is not None:
+                    session.add_usage(
+                        input_tokens=response.usage.input_tokens or 0,
+                        output_tokens=response.usage.output_tokens or 0,
+                    )
+                if measured_context is not None:
+                    if (response.usage is None
+                            or response.usage.input_tokens != measured_context.input_tokens
+                            or response.usage.output_tokens is None):
+                        # Preserve the returned response without orphaning unexecuted tool requests.
+                        response.skipped_tool_calls.extend(response.tool_calls)
+                        response.tool_calls = []
+                        response.stop_reason = "context_count_unavailable"
+                        append(response)
+                        raise ContextCountingUnavailable(
+                            "Tokenizer/provider counts disagree or provider counts are missing. "
+                            "Generation paused before tool execution; tokenizer compatibility must be rechecked."
+                        )
+                    set_context(measured_context.model_copy(update={
+                        "output_tokens": response.usage.output_tokens,
+                        "measurement": "last_call",
+                    }))
                 pending = list(response.tool_calls)
 
-                if pending and step == self.max_steps:
+                if not pending:
+                    append(response, final_response=True)
+                    break
+
+                if step == self.max_steps:
                     response.skipped_tool_calls = pending
                     response.tool_calls = []
                     response.stop_reason = "budget_exhausted"
@@ -248,7 +253,7 @@ class AgentRuntime:
                     })
                     break
 
-                append(response, final_response=not pending)
+                append(response)
                 while pending:
                     check_deadline()
                     active_tool = pending.pop(0)
@@ -270,9 +275,6 @@ class AgentRuntime:
                     })
                     append(tool_message)
                     active_tool = None
-
-                if not response.tool_calls:
-                    break
         except TimeoutError as exc:
             if exc is not deadline_error:
                 raise

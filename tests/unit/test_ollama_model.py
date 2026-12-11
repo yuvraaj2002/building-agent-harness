@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import httpx
 import pytest
@@ -12,14 +11,10 @@ from harness.prompts.context_compaction_prompt import CONTEXT_COMPACTION_SYSTEM_
 from harness.providers.ollama_model import (
     OllamaModel,
     messages_to_ollama,
-    response_to_message,
     tool_specs_to_ollama,
 )
 from harness.tools import build_default_registry
 from harness.types import Message, ToolCall, ToolSpec
-
-FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "calculator"
-
 
 def test_tool_specs_to_ollama_shape() -> None:
     specs = [
@@ -74,24 +69,19 @@ def test_messages_to_ollama_prepends_system_and_maps_roles() -> None:
     }
 
 
-def test_response_to_message_parses_tool_calls_with_synthetic_ids() -> None:
-    message = response_to_message(
-        {
-            "message": {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": "read_file",
-                            "arguments": {"path": "calculator.py"},
-                        },
-                    }
-                ],
-            }
-        }
-    )
+def test_ollama_generate_parses_tool_calls_with_synthetic_ids() -> None:
+    chunk = {
+        "message": {
+            "tool_calls": [
+                {"function": {"name": "read_file", "arguments": {"path": "calculator.py"}}},
+            ],
+        },
+        "done": True,
+    }
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=chunk))
+    with httpx.Client(transport=transport) as client:
+        model = OllamaModel(client=client)
+        message = model.generate([Message(role=RoleEnum.USER, content="Read calculator.py")])
 
     assert message.role == RoleEnum.ASSISTANT
     assert message.content == ""
@@ -101,8 +91,8 @@ def test_response_to_message_parses_tool_calls_with_synthetic_ids() -> None:
     assert message.tool_calls[0].arguments == {"path": "calculator.py"}
 
 
-def test_ollama_generate_streams_think_and_content() -> None:
-    registry = build_default_registry(workspace=FIXTURE)
+def test_ollama_generate_streams_think_and_content(tmp_path) -> None:
+    registry = build_default_registry(workspace=tmp_path)
     captured: dict[str, object] = {}
     tokens: list[tuple[str, str]] = []
 
@@ -176,7 +166,7 @@ def test_ollama_generate_validates_model_specific_structured_output(chunks, erro
         return httpx.Response(200, text="\n".join(json.dumps(chunk) for chunk in chunks))
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        engine = OllamaModel(build_default_registry(workspace=FIXTURE), client=client)
+        engine = OllamaModel(client=client)
 
         def generate():
             return engine.generate(
@@ -191,7 +181,7 @@ def test_ollama_generate_validates_model_specific_structured_output(chunks, erro
             with pytest.raises(error):
                 generate()
         assert engine.request_body([])["model"] == engine.model
-        assert engine.request_body([])["tools"]
+        assert engine.request_body([])["tools"] == []
 
 
 def test_strip_leaked_thinking() -> None:
@@ -206,10 +196,7 @@ def test_ollama_generate_wraps_http_errors() -> None:
         return httpx.Response(500, text="boom")
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    model = OllamaModel(
-        build_default_registry(workspace=FIXTURE),
-        client=client,
-    )
+    model = OllamaModel(client=client)
 
     with pytest.raises(RuntimeError, match="ollama request failed"):
         model.generate([Message(role=RoleEnum.USER, content="hi")])

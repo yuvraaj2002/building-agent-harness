@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import closing
 from typing import Any, TypeVar, overload
 
 import httpx
@@ -10,11 +11,11 @@ from pydantic import BaseModel
 from harness.enums import RoleEnum
 from harness.memory import context_config
 from harness.memory.context_management import ContextCountingUnavailable, ContextWindow
-from harness.types.context import ContextSnapshot
 from harness.prompts import SYSTEM_PROMPT
 from harness.providers.model import TokenSink
 from harness.tools import ToolRegistry
 from harness.types import Message, TokenUsage, ToolCall, ToolSpec
+from harness.types.context import ContextSnapshot
 
 DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "LiquidAI/lfm2.5-1.2b-instruct:latest"
@@ -39,60 +40,32 @@ def tool_specs_to_ollama(specs: list[ToolSpec]) -> list[dict[str, object]]:
 def messages_to_ollama(
     messages: list[Message], *, model: str | None = None, system_prompt: str = SYSTEM_PROMPT,
 ) -> list[dict[str, object]]:
-    """Map messages, preserving calls for content-only LFM2.5 templates.
-
-    The installed LiquidAI chat template renders assistant content but ignores
-    its structured tool_calls field. Mirror calls in LFM2.5's native format so
-    subsequent turns can see which actions already produced the observations.
-    Other models retain their normal structured-message representation.
-    """
-    content_tool_calls = bool(model and model.split("/")[-1].lower().startswith("lfm2.5"))
-    payload: list[dict[str, object]] = [
-        {"role": "system", "content": system_prompt},
-    ]
+    """Map harness messages to the Ollama chat format."""
+    # LFM2.5's template reads assistant content and ignores tool_calls.
+    content_tool_calls = (model or "").rsplit("/", 1)[-1].lower().startswith("lfm2.5")
+    payload: list[dict[str, object]] = [{"role": "system", "content": system_prompt}]
 
     for message in messages:
-        if message.role == RoleEnum.SYSTEM:
-            payload.append({"role": "system", "content": message.content})
-        elif message.role == RoleEnum.USER:
-            payload.append({"role": "user", "content": message.content})
-        elif message.role == RoleEnum.ASSISTANT:
-            entry: dict[str, object] = {
-                "role": "assistant",
-                "content": message.content,
-            }
-            if message.tool_calls:
-                if content_tool_calls:
-                    calls = ", ".join(
-                        f"{call.name}(" + ", ".join(
-                            f"{key}={value!r}" for key, value in call.arguments.items()
-                        ) + ")"
-                        for call in message.tool_calls
-                    )
-                    entry["content"] = (
-                        f"<|tool_call_start|>[{calls}]<|tool_call_end|>"
-                        + message.content
-                    )
-                entry["tool_calls"] = [
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": call.name,
-                            "arguments": call.arguments,
-                        },
-                    }
-                    for call in message.tool_calls
-                ]
-            payload.append(entry)
-        elif message.role == RoleEnum.TOOL:
-            tool_name = message.name or "unknown"
-            payload.append(
+        entry: dict[str, object] = {"role": message.role.value, "content": message.content}
+        if message.role == RoleEnum.TOOL:
+            entry["tool_name"] = message.name or "unknown"
+        elif message.role == RoleEnum.ASSISTANT and message.tool_calls:
+            entry["tool_calls"] = [
                 {
-                    "role": "tool",
-                    "tool_name": tool_name,
-                    "content": message.content,
+                    "type": "function",
+                    "function": {"name": call.name, "arguments": call.arguments},
                 }
-            )
+                for call in message.tool_calls
+            ]
+            if content_tool_calls:
+                calls = []
+                for call in message.tool_calls:
+                    arguments = ", ".join(f"{key}={value!r}" for key, value in call.arguments.items())
+                    calls.append(f"{call.name}({arguments})")
+                entry["content"] = (
+                    f"<|tool_call_start|>[{', '.join(calls)}]<|tool_call_end|>{message.content}"
+                )
+        payload.append(entry)
 
     return payload
 
@@ -134,36 +107,12 @@ def usage_from_response(data: dict[str, Any]) -> TokenUsage | None:
     return TokenUsage(input_tokens=input_tokens, output_tokens=output_tokens)
 
 
-def response_to_message(data: dict[str, Any]) -> Message:
-    """Parse an Ollama /api/chat JSON body into a harness assistant Message."""
-    raw = data.get("message") or {}
-    if not isinstance(raw, dict):
-        raise ValueError("ollama response missing message object")
-
-    content = raw.get("content") or ""
-    if not isinstance(content, str):
-        content = str(content)
-
-    return Message(
-        role=RoleEnum.ASSISTANT,
-        content=content,
-        tool_calls=_parse_tool_calls(raw.get("tool_calls")),
-        usage=usage_from_response(data),
-    )
-
-
 def strip_leaked_thinking(content: str) -> str:
-    """Remove hidden reasoning tags that leaked into visible content."""
-    lower = content.lower()
+    """Keep visible content after the last closing thinking tag."""
     marker = "</think>"
-    idx = lower.rfind(marker)
-    if idx >= 0:
-        return content[idx + len(marker) :].strip()
-    # Fallback: strip a full <think>...</think> block if present.
-    start = lower.find("<think>")
-    end = lower.find("</think>")
-    if start >= 0 and end > start:
-        return (content[:start] + content[end + len("</think>") :]).strip()
+    end = content.lower().rfind(marker)
+    if end >= 0:
+        content = content[end + len(marker):]
     return content.strip()
 
 
@@ -172,7 +121,7 @@ class OllamaModel:
 
     def __init__(
         self,
-        registry: ToolRegistry,
+        registry: ToolRegistry | None = None,
         *,
         model: str = DEFAULT_MODEL,
         host: str = DEFAULT_HOST,
@@ -180,7 +129,7 @@ class OllamaModel:
         client: httpx.Client | None = None,
         think: bool = True,
     ) -> None:
-        self.registry = registry
+        self.registry = registry if registry is not None else ToolRegistry()
         self.model = model
         self.host = host.rstrip("/")
         self.think = think
@@ -303,65 +252,54 @@ class OllamaModel:
 
         content_parts: list[str] = []
         tool_calls: list[ToolCall] = []
-        usage: TokenUsage | None = None
+        final_chunk: dict[str, Any] = {}
 
+        with closing(self._chat_stream(body)) as chunks:
+            for chunk in chunks:
+                raw = chunk.get("message")
+                if isinstance(raw, dict):
+                    for kind in ("thinking", "content"):
+                        delta = raw.get(kind)
+                        if isinstance(delta, str) and delta:
+                            if kind == "content":
+                                content_parts.append(delta)
+                            if on_token is not None:
+                                on_token(kind, delta)
+                    # Later chunks can refine the tool calls.
+                    tool_calls = _parse_tool_calls(raw.get("tool_calls")) or tool_calls
+                if chunk.get("done"):
+                    final_chunk = chunk
+                    break
+
+        content = "".join(content_parts)
+        if response_schema is not None:
+            if not final_chunk:
+                raise RuntimeError("ollama stream ended before the structured response completed")
+            if final_chunk.get("done_reason") == "length":
+                raise RuntimeError("ollama structured response exceeded the output limit")
+            return response_schema.model_validate_json(content)
+
+        return Message(
+            role=RoleEnum.ASSISTANT,
+            content=strip_leaked_thinking(content),
+            tool_calls=tool_calls,
+            usage=usage_from_response(final_chunk),
+        )
+
+    def _chat_stream(self, body: dict[str, Any]) -> Generator[dict[str, Any]]:
         try:
-            with self._client.stream(
-                "POST",
-                f"{self.host}/api/chat",
-                json=body,
-            ) as response:
+            with self._client.stream("POST", f"{self.host}/api/chat", json=body) as response:
                 response.raise_for_status()
                 for line in response.iter_lines():
                     if not line:
                         continue
                     try:
-                        data = json.loads(line)
+                        chunk = json.loads(line)
                     except json.JSONDecodeError as exc:
-                        raise RuntimeError(
-                            "ollama returned non-JSON stream chunk"
-                        ) from exc
-                    if not isinstance(data, dict):
-                        continue
-                    if data.get("error"):
-                        raise RuntimeError(f"ollama request failed: {data['error']}")
-
-                    raw = data.get("message") or {}
-                    if not isinstance(raw, dict):
-                        raw = {}
-
-                    thinking = raw.get("thinking") or ""
-                    if isinstance(thinking, str) and thinking:
-                        if on_token is not None:
-                            on_token("thinking", thinking)
-
-                    content = raw.get("content") or ""
-                    if isinstance(content, str) and content:
-                        content_parts.append(content)
-                        if on_token is not None:
-                            on_token("content", content)
-
-                    parsed_calls = _parse_tool_calls(raw.get("tool_calls"))
-                    if parsed_calls:
-                        # Later chunks may refine tool_calls; keep the latest non-empty set.
-                        tool_calls = parsed_calls
-
-                    if data.get("done"):
-                        if response_schema is not None:
-                            if data.get("done_reason") == "length":
-                                raise RuntimeError("ollama structured response exceeded the output limit")
-                            return response_schema.model_validate_json("".join(content_parts))
-                        usage = usage_from_response(data)
-                        break
+                        raise RuntimeError("ollama returned non-JSON stream chunk") from exc
+                    if isinstance(chunk, dict):
+                        if chunk.get("error"):
+                            raise RuntimeError(f"ollama request failed: {chunk['error']}")
+                        yield chunk
         except httpx.HTTPError as exc:
             raise RuntimeError(f"ollama request failed: {exc}") from exc
-
-        if response_schema is not None:
-            raise RuntimeError("ollama stream ended before the structured response completed")
-        content = strip_leaked_thinking("".join(content_parts))
-        return Message(
-            role=RoleEnum.ASSISTANT,
-            content=content,
-            tool_calls=tool_calls,
-            usage=usage,
-        )
