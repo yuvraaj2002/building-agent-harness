@@ -1,86 +1,101 @@
-"""Prompt and structured output models for session-only context compaction."""
-from typing import Literal
+"""Generate structured summaries for session-only context compaction."""
+
+import json
 
 from pydantic import BaseModel, Field
 
-
-class SourcedSessionItem(BaseModel):
-    """A compact continuity item tied to evidence in the source transcript."""
-
-    content: str = Field(
-        min_length=1,
-        description="A concise statement needed to continue the current session.",
-    )
-    source_message_indices: list[int] = Field(
-        min_length=1,
-        description="Zero-based message indices supporting this item.",
-    )
-    certainty: Literal["explicit", "inferred"] = Field(
-        description="Whether the source states this directly or it is a necessary inference.",
-    )
-
-
-class SessionDecision(SourcedSessionItem):
-    status: Literal["settled", "provisional"] = Field(
-        description="Whether the decision is final or still open to revision.",
-    )
+from harness.enums import RoleEnum
+from harness.prompts.context_compaction_prompt import (
+    CONTEXT_COMPACTION_MESSAGE_TEMPLATE,
+    CONTEXT_COMPACTION_SYSTEM_PROMPT,
+    CONTEXT_COMPACTION_USER_PROMPT,
+)
+from harness.providers.ollama_model import OllamaModel
+from harness.types.message import Message
 
 
 class ContextCompaction(BaseModel):
-    """Structured summary of an older transcript prefix for this session only."""
+    """Summary of an older transcript prefix for continuing the same session."""
 
     summarized_through_message_index: int = Field(
         ge=0,
         description="Highest zero-based message index included in the compacted prefix.",
     )
-    current_objective: SourcedSessionItem | None = Field(
+    current_objective: str | None = Field(
         default=None,
         description="The active task or outcome the conversation is pursuing.",
     )
-    success_criteria: list[SourcedSessionItem] = Field(default_factory=list)
-    constraints: list[SourcedSessionItem] = Field(default_factory=list)
-    decisions: list[SessionDecision] = Field(default_factory=list)
-    relevant_facts: list[SourcedSessionItem] = Field(
+    success_criteria: list[str] = Field(default_factory=list)
+    constraints: list[str] = Field(default_factory=list)
+    decisions: list[str] = Field(
         default_factory=list,
-        description="Only facts needed to continue the current session, not durable user memory.",
+        description="Settled decisions still in force. Include who made each decision when relevant.",
     )
-    unresolved_questions: list[SourcedSessionItem] = Field(default_factory=list)
-    pending_actions: list[SourcedSessionItem] = Field(default_factory=list)
-    workspace_or_tool_state: list[SourcedSessionItem] = Field(
+    relevant_facts: list[str] = Field(default_factory=list)
+    unresolved_questions: list[str] = Field(
         default_factory=list,
-        description="Relevant current state that cannot be cheaply recovered from tools or files.",
+        description="Open questions and provisional choices that still need a decision.",
+    )
+    pending_actions: list[str] = Field(default_factory=list)
+    workspace_or_tool_state: list[str] = Field(
+        default_factory=list,
+        description="Relevant current state that cannot be cheaply recovered from files or tools.",
     )
 
-
-CONTEXT_COMPACTION_SYSTEM_PROMPT = """You compact an older prefix of a conversation so the same session can continue.
-Return only data that helps the next assistant turn continue the current session.
-This is session continuity, not a user profile, long-term memory, or a general
-conversation summary.
-
-Extract the active objective, success criteria, constraints, decisions and their
-status, relevant facts, unresolved questions, pending actions, and workspace or
-tool state that cannot be cheaply recovered. Omit greetings, repetition,
-resolved details, and background that does not affect the current task. Keep
-items concise and preserve important names, values, paths, and distinctions.
-
-Use only the supplied messages. Do not invent facts, resolve open questions, or
-turn an inference into an explicit fact. Include the zero-based source message
-indices for every item and mark it explicit or inferred. If an item has no
-support in the source, omit it. If the transcript contains no item for a field,
-return an empty list or null as required by the schema.
-
-Do not summarize system/developer instructions, tool protocols, or exact code,
-logs, tool arguments, and tool results as though a paraphrase could replace
-them. The calling application must preserve any required recent message tail
-and exact evidence separately. Do not create knowledge intended for a future
-session."""
+    def to_text(self) -> str:
+        """Render the structured summary as one block of conversation context."""
+        sections = []
+        if self.current_objective:
+            sections.append(f"Objective\n{self.current_objective}")
+        for heading, items in (
+            ("Success criteria", self.success_criteria),
+            ("Constraints", self.constraints),
+            ("Decisions", self.decisions),
+            ("Relevant facts", self.relevant_facts),
+            ("Unresolved questions", self.unresolved_questions),
+            ("Pending actions", self.pending_actions),
+            ("Workspace and tool state", self.workspace_or_tool_state),
+        ):
+            if items:
+                bullets = "\n".join(f"- {item}" for item in items)
+                sections.append(f"{heading}\n{bullets}")
+        return CONTEXT_COMPACTION_MESSAGE_TEMPLATE.format(
+            last_index=self.summarized_through_message_index,
+            sections="\n\n".join(sections),
+        ).rstrip()
 
 
-CONTEXT_COMPACTION_USER_PROMPT = """Compact the supplied transcript prefix into the requested schema.
+class ContextCompactor:
+    """Summarize a caller-selected transcript prefix through the shared Ollama engine."""
 
-The input contains messages with zero-based indices. Set
-`summarized_through_message_index` to the highest index included in the prefix.
-Do not assume later messages are included.
+    def __init__(self, engine: OllamaModel, *, model: str) -> None:
+        self.engine = engine
+        self.model = model
 
-Transcript prefix:
-{messages}"""
+    def compact(
+        self,
+        messages: list[Message],
+        *,
+        system_prompt: str = CONTEXT_COMPACTION_SYSTEM_PROMPT,
+    ) -> ContextCompaction:
+        if not messages:
+            raise ValueError("Context compaction requires at least one message")
+
+        transcript = [
+            {
+                "index": index,
+                **message.model_dump(
+                    mode="json",
+                    include={"role", "content", "name", "tool_calls", "skipped_tool_calls", "stop_reason"},
+                    exclude_defaults=True,
+                ),
+            }
+            for index, message in enumerate(messages)
+        ]
+        prompt = CONTEXT_COMPACTION_USER_PROMPT.format(messages=json.dumps(transcript, ensure_ascii=False))
+        return self.engine.generate(
+            [Message(role=RoleEnum.USER, content=prompt)],
+            model=self.model,
+            system_prompt=system_prompt,
+            response_schema=ContextCompaction,
+        )

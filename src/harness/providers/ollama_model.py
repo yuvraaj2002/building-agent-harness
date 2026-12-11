@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar, overload
 
 import httpx
+from pydantic import BaseModel
 
 from harness.enums import RoleEnum
 from harness.memory import context_config
@@ -17,6 +18,7 @@ from harness.types import Message, TokenUsage, ToolCall, ToolSpec
 
 DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "LiquidAI/lfm2.5-1.2b-instruct:latest"
+StructuredResponse = TypeVar("StructuredResponse", bound=BaseModel)
 
 
 def tool_specs_to_ollama(specs: list[ToolSpec]) -> list[dict[str, object]]:
@@ -35,7 +37,7 @@ def tool_specs_to_ollama(specs: list[ToolSpec]) -> list[dict[str, object]]:
 
 
 def messages_to_ollama(
-    messages: list[Message], *, model: str | None = None,
+    messages: list[Message], *, model: str | None = None, system_prompt: str = SYSTEM_PROMPT,
 ) -> list[dict[str, object]]:
     """Map messages, preserving calls for content-only LFM2.5 templates.
 
@@ -46,7 +48,7 @@ def messages_to_ollama(
     """
     content_tool_calls = bool(model and model.split("/")[-1].lower().startswith("lfm2.5"))
     payload: list[dict[str, object]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
     ]
 
     for message in messages:
@@ -166,7 +168,7 @@ def strip_leaked_thinking(content: str) -> str:
 
 
 class OllamaModel:
-    """Real LLM via Ollama /api/chat with tool schemas from the registry."""
+    """Shared Ollama inference for agent turns and schema-constrained requests."""
 
     def __init__(
         self,
@@ -189,17 +191,37 @@ class OllamaModel:
         if self._owns_client:
             self._client.close()
 
-    def request_body(self, messages: list[Message]) -> dict:
-        return {
-            "model": self.model,
-            "messages": messages_to_ollama(messages, model=self.model),
-            "tools": tool_specs_to_ollama(self.registry.specs()),
+    def request_body(
+        self,
+        messages: list[Message],
+        *,
+        model: str | None = None,
+        system_prompt: str = SYSTEM_PROMPT,
+        response_schema: type[BaseModel] | None = None,
+        think: bool | None = None,
+        options: dict[str, int | float] | None = None,
+    ) -> dict[str, Any]:
+        model_id = self.model if model is None else model
+        if think is None:
+            think = self.think if response_schema is None else False
+        body = {
+            "model": model_id,
+            "messages": messages_to_ollama(messages, model=model_id, system_prompt=system_prompt),
             "stream": True,
-            "think": self.think,
+            "think": think,
             "truncate": False,
             "shift": False,
-            "options": {"num_ctx": context_config.CONTEXT_WINDOW, "num_predict": context_config.MAX_OUTPUT_TOKENS},
+            "options": {
+                "num_ctx": context_config.CONTEXT_WINDOW,
+                "num_predict": context_config.MAX_OUTPUT_TOKENS,
+                **(options or {}),
+            },
         }
+        if response_schema is None:
+            body["tools"] = tool_specs_to_ollama(self.registry.specs())
+        else:
+            body["format"] = response_schema.model_json_schema()
+        return body
 
     def preflight(
         self,
@@ -229,16 +251,51 @@ class OllamaModel:
                 )
         raise ContextCountingUnavailable("Cannot verify Ollama's active context allocation; generation paused.")
 
+    @overload
     def generate(
         self,
         messages: list[Message],
         *,
         on_token: TokenSink | None = None,
-    ) -> Message:
+        model: str | None = None,
+        system_prompt: str = SYSTEM_PROMPT,
+        response_schema: None = None,
+        think: bool | None = None,
+        options: dict[str, int | float] | None = None,
+    ) -> Message: ...
+
+    @overload
+    def generate(
+        self,
+        messages: list[Message],
+        *,
+        on_token: TokenSink | None = None,
+        model: str | None = None,
+        system_prompt: str = SYSTEM_PROMPT,
+        response_schema: type[StructuredResponse],
+        think: bool | None = None,
+        options: dict[str, int | float] | None = None,
+    ) -> StructuredResponse: ...
+
+    def generate(
+        self,
+        messages: list[Message],
+        *,
+        on_token: TokenSink | None = None,
+        model: str | None = None,
+        system_prompt: str = SYSTEM_PROMPT,
+        response_schema: type[BaseModel] | None = None,
+        think: bool | None = None,
+        options: dict[str, int | float] | None = None,
+    ) -> Message | BaseModel:
+        """Generate an assistant message or validate the completed JSON against a schema."""
         if not messages:
             raise ValueError("OllamaModel.generate requires at least one message")
 
-        body = self.request_body(messages)
+        body = self.request_body(
+            messages, model=model, system_prompt=system_prompt, response_schema=response_schema,
+            think=think, options=options,
+        )
 
         content_parts: list[str] = []
         tool_calls: list[ToolCall] = []
@@ -262,6 +319,8 @@ class OllamaModel:
                         ) from exc
                     if not isinstance(data, dict):
                         continue
+                    if data.get("error"):
+                        raise RuntimeError(f"ollama request failed: {data['error']}")
 
                     raw = data.get("message") or {}
                     if not isinstance(raw, dict):
@@ -284,11 +343,17 @@ class OllamaModel:
                         tool_calls = parsed_calls
 
                     if data.get("done"):
+                        if response_schema is not None:
+                            if data.get("done_reason") == "length":
+                                raise RuntimeError("ollama structured response exceeded the output limit")
+                            return response_schema.model_validate_json("".join(content_parts))
                         usage = usage_from_response(data)
                         break
         except httpx.HTTPError as exc:
             raise RuntimeError(f"ollama request failed: {exc}") from exc
 
+        if response_schema is not None:
+            raise RuntimeError("ollama stream ended before the structured response completed")
         content = strip_leaked_thinking("".join(content_parts))
         return Message(
             role=RoleEnum.ASSISTANT,

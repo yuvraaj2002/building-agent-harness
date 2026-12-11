@@ -25,8 +25,14 @@ Code references for [configuration](context_config.py), [the boolean check](cont
 
 ## Compaction design for session continuity
 
-- The first version is scoped to continuing the active session. The [initial prompt and output schema](context_compaction.py) capture structured session state and source references. The runtime currently implements detection and pause. Summarization, replacing working context, and resuming are still pending.
+- The first version is scoped to continuing the active session. The [compaction prompts](../prompts/context_compaction_prompt.py) and [output schema](context_compaction.py) capture structured session state and source references. The runtime currently implements detection and pause. Summarization, replacing working context, and resuming are still pending.
 - The design compacts an older prefix and keeps a recent tail verbatim. Select the prefix at complete exchange boundaries so an assistant tool call stays with its result. Keep explicit user requirements distinguishable from inferences and validate source references.
 - Measure the reassembled prompt before resuming. The summarizer has its own input and output budget, so a large prefix may need to be processed in chunks. Keep the original transcript for inspection and recovery.
 
 See the [compaction learning guide](../../../docs/context-compaction-learning-guide.md) for the design in depth and the [API documentation](../../../docs/API_Documentation.md) for event and snapshot payloads.
+
+From the repository root, run `uv run python scripts/demo_context_compaction.py`
+to print a sample transcript, its structured summary, and the rendered
+compaction message using local Ollama.
+Use `--model` to select an installed model and `--input` to supply a JSON
+array of messages.

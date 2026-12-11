@@ -3,9 +3,12 @@ from pathlib import Path
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from harness.enums import RoleEnum
+from harness.memory.context_compaction import ContextCompaction
 from harness.prompts import SYSTEM_PROMPT
+from harness.prompts.context_compaction_prompt import CONTEXT_COMPACTION_SYSTEM_PROMPT
 from harness.providers.ollama_model import (
     OllamaModel,
     messages_to_ollama,
@@ -150,6 +153,45 @@ def test_ollama_generate_streams_think_and_content() -> None:
     assert body["messages"][0]["role"] == "system"
     tool_names = [tool["function"]["name"] for tool in body["tools"]]
     assert tool_names == ["git_diff", "list_files", "read_file", "search_files"]
+
+
+@pytest.mark.parametrize("chunks, error", [
+    ([
+        {"message": {"content": '{"summarized_through_message_index":'}},
+        {"message": {"content": "3}"}, "done": True},
+    ], None),
+    ([{"message": {"content": "{}"}, "done": True}], ValidationError),
+    ([{"message": {"content": '{"summarized_through_message_index":3}'}}], RuntimeError),
+    ([{"done": True, "done_reason": "length"}], RuntimeError),
+])
+def test_ollama_generate_validates_model_specific_structured_output(chunks, error) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["model"] == "qwen3:4b"
+        assert body["messages"][0] == {"role": "system", "content": CONTEXT_COMPACTION_SYSTEM_PROMPT}
+        assert body["format"] == ContextCompaction.model_json_schema()
+        assert body["think"] is False
+        assert "tools" not in body
+        assert body["options"]["num_ctx"] == 4096
+        return httpx.Response(200, text="\n".join(json.dumps(chunk) for chunk in chunks))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        engine = OllamaModel(build_default_registry(workspace=FIXTURE), client=client)
+
+        def generate():
+            return engine.generate(
+                [Message(role=RoleEnum.USER, content="Transcript prefix")],
+                model="qwen3:4b", system_prompt=CONTEXT_COMPACTION_SYSTEM_PROMPT,
+                response_schema=ContextCompaction, options={"num_ctx": 4096},
+            )
+
+        if error is None:
+            assert generate().summarized_through_message_index == 3
+        else:
+            with pytest.raises(error):
+                generate()
+        assert engine.request_body([])["model"] == engine.model
+        assert engine.request_body([])["tools"]
 
 
 def test_strip_leaked_thinking() -> None:

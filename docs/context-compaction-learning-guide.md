@@ -31,10 +31,10 @@ from that history.
 - The runtime emits `context_updated` and `compaction_required`, then pauses
   while preserving history. It does not yet call a summarizer, replace working
   context, or resume automatically.
-- `src/harness/memory/context_compaction.py` contains an initial session-only
-  prompt and Pydantic output models. It is not wired into the runtime and its
-  source indices currently assume the caller provides zero-based message
-  indices.
+- The [compaction prompts](../src/harness/prompts/context_compaction_prompt.py)
+  and [Pydantic output model](../src/harness/memory/context_compaction.py) are
+  defined. Runtime integration is pending. The caller supplies zero-based
+  message indices.
 - SQLite is still the active source for conversation history. JSONL transcript
   replay is not integrated into model-context reconstruction.
 
@@ -82,17 +82,18 @@ Keep information that changes what the assistant should do next:
 - **Current objective:** the active task, not every past task in the session.
 - **Success criteria:** what must be true for the task to count as complete.
 - **Constraints:** task-specific requirements and choices that still apply.
-- **Decisions:** settled or provisional choices and the reasons needed to
-  understand them.
+- **Decisions:** settled choices still in force and any reasons needed to
+  understand them. Keep provisional choices under unresolved questions.
 - **Relevant facts:** facts from earlier turns that the next step depends on.
 - **Unresolved questions:** questions that still need an answer or investigation.
 - **Pending actions:** agreed work that has not yet been completed.
 - **Workspace/tool state:** only state that is still relevant and cannot be
   cheaply read again from the files or tools.
 
-Each item should have evidence references and distinguish explicit statements
-from inferences. An inference must remain visibly an inference. If nothing in a
-category matters to continuing the session, leave it empty.
+The schema uses one Pydantic model with plain text fields. Each item ends with
+inline evidence references such as `[messages 3, 8]`. Prefix inferences with
+`Inferred:`. Schema validation checks field types, while reference validation
+must check the cited indices separately. Leave irrelevant categories empty.
 
 Do not use a paraphrase as a replacement for material that requires exactness:
 
