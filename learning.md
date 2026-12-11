@@ -25,37 +25,55 @@ Code references for [configuration](src/harness/memory/context_config.py), [the 
 - After successful generation, the runtime records the actual output usage and checks the provider’s reported input count against preflight. A mismatch or missing count stops the run before tool execution.
 - SQLite holds the active conversation and the latest context measurement. The JSONL transcript records durable session events before UI forwarding. The transcript and event handler live in the [session events package](src/harness/session_events/README.md). Prompt construction currently loads history from SQLite.
 
-### Agent turn pseudocode
+### From user message to final reply
 
-The session already contains the user's message when `AgentRuntime.advance()` starts.
+The outer loop shows the conversation from the user's perspective. The app
+saves each new user message and calls `AgentRuntime.advance()` for that turn.
 
 ```text
-for each allowed model step:
-    copy the current session history
-    if context preflight is enabled and the prompt exceeds the threshold:
-        record the pause and generate a preview if configured
-        end the turn
+While the conversation continues:
+    Receive a user message and add it to the session history.
 
-    call the model with the history
-    record usage and verify token counts if preflight is enabled
-    if verification fails:
-        record the response with its tool calls marked as skipped
-        stop with a context counting error
+    For this turn, repeat up to the limit on model calls:
+        Read the current history, including any tool results already saved.
 
-    if the response has no tool calls:
-        save it as the final reply and end the turn
-    if no model steps remain:
-        save the response with its tool calls marked as skipped
-        record that the step budget is exhausted and end the turn
+        If the app provided a context checker:
+            Check the size of the prompt we are about to send.
+            If it exceeds the configured threshold:
+                Tell the user the turn paused.
+                Generate a compaction preview if configured.
+                End this turn.
 
-    save the assistant response (tool calls and optional text)
-    for each requested tool in order:
-        check the run deadline
-        dispatch the call through the tool registry
-        append the result or tool error to the session history
+        Send the history to the model and record its token usage.
+        If the context checker ran and the model's token counts fail validation:
+            Save the response, mark any requested tools as skipped, and stop.
+
+        If the model asked for no tools:
+            Save its reply as the final answer and end this turn.
+
+        If we have used the last allowed model call:
+            Save the response, mark its tool requests as skipped,
+            tell the user the limit was reached, and end this turn.
+
+        Save the model's tool requests and any text it returned.
+        For each requested tool, in order:
+            Check whether there is time left in the turn.
+            Run the tool through the registry.
+            Add its result or error to the history.
+
+        Go back to the prompt check before the next model call.
 ```
 
-The next preflight sees the entire tool batch in history. A large tool result can therefore trigger a pause after the tools have run. A compaction preview leaves the working history intact and ends the current turn. The run deadline also applies during preflight, generation, and tool execution. See [the runtime loop](src/harness/runtime.py#L145).
+A model call can request several tools. For example, if the first model call
+requests two tools, both results are saved before the second model call.
+That second call counts toward the limit on model calls. Each tool runs
+inside the tool loop, using the same turn deadline.
+
+The context checker is optional. When present, it can pause the turn before
+the next model call if the tool results made the prompt too large. A compaction
+preview leaves the working history intact and ends the current turn. The time
+limit also applies while checking the prompt, calling the model, and running
+tools. See [the runtime loop](src/harness/runtime.py#L145).
 
 ### Compaction design for session continuity
 
