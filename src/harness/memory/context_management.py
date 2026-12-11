@@ -33,6 +33,11 @@ class ContextWindow:
             ) from exc
 
     @classmethod
+    def count_liquid_prompt(cls, rendered: str) -> int:
+        """Count rendered input for the Liquid GGUF verified by preflight."""
+        return len(cls._liquid_tokenizer().encode(rendered, add_special_tokens=True).ids)
+
+    @classmethod
     def should_compact(
         cls,
         *,
@@ -49,7 +54,7 @@ class ContextWindow:
                 "LFM2.5-1.2B-Instruct GGUF. This model/digest needs tokenizer validation before use."
             )
         # The GGUF tokenizer adds BOS; the debug-rendered prompt does not contain it.
-        input_tokens = len(cls._liquid_tokenizer().encode(rendered, add_special_tokens=True).ids)
+        input_tokens = cls.count_liquid_prompt(rendered)
         window = min(context_config.CONTEXT_WINDOW, context_window)
         threshold = window * context_config.COMPACTION_PERCENT // 100 + 1
         required = input_tokens >= threshold

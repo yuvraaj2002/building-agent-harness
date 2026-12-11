@@ -111,6 +111,11 @@ class ContextCompactor:
                 turn_complete = not pending_tools
             elif message.role == RoleEnum.TOOL:
                 break
+        else:
+            # On the first turn, a finished tool batch is a usable checkpoint
+            # even if the agent paused before writing its final reply.
+            if not boundaries and in_turn and not pending_tools and messages[-1].role == RoleEnum.TOOL:
+                boundaries.append(len(messages))
 
         for cut in reversed(boundaries):
             body = self.engine.request_body(
@@ -132,12 +137,14 @@ class ContextCompactor:
         *,
         system_prompt: str = CONTEXT_COMPACTION_SYSTEM_PROMPT,
     ) -> ContextCompaction:
-        return self.engine.generate(
+        summary = self.engine.generate(
             self._prompt_messages(messages),
             model=self.model,
             system_prompt=system_prompt,
             response_schema=ContextCompaction,
         )
+        # This boundary describes the input supplied by the caller.
+        return summary.model_copy(update={"summarized_through_message_index": len(messages) - 1})
 
     @staticmethod
     def _prompt_messages(messages: list[Message]) -> list[Message]:
@@ -155,5 +162,8 @@ class ContextCompactor:
             }
             for index, message in enumerate(messages)
         ]
-        prompt = CONTEXT_COMPACTION_USER_PROMPT.format(messages=json.dumps(transcript, ensure_ascii=False))
+        prompt = CONTEXT_COMPACTION_USER_PROMPT.format(
+            last_index=len(messages) - 1,
+            messages=json.dumps(transcript, ensure_ascii=False),
+        )
         return [Message(role=RoleEnum.USER, content=prompt)]

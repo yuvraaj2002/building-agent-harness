@@ -26,15 +26,14 @@ from that history.
 - API model calls are preflighted against Ollama's rendered prompt. The current
   supported Liquid model uses a pinned tokenizer and verified model digest.
 - The configured context request is 32,768 tokens. Preflight triggers when the
-  rendered input exceeds 80% of the effective loaded allocation, which can be
+  rendered input exceeds 5% of the effective loaded allocation, which can be
   smaller. The provider separately caps generation at 4,096 tokens.
-- The runtime emits `context_updated` and `compaction_required`, then pauses
-  while preserving history. It does not yet call a summarizer, replace working
-  context, or resume automatically.
+- The runtime emits `context_updated` and `compaction_required`, pauses the
+  agent, and attempts a summary preview. The UI displays the recorded result.
+  Replacing working context and resuming are still pending.
 - The [compaction prompts](../src/harness/prompts/context_compaction_prompt.py)
   and [Pydantic output model](../src/harness/memory/context_compaction.py) are
-  defined. Runtime integration is pending. The caller supplies zero-based
-  message indices.
+  used by the preview. The compactor numbers the supplied prefix from zero.
 - SQLite is still the active source for conversation history. JSONL transcript
   replay is not integrated into model-context reconstruction.
 

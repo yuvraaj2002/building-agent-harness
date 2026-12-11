@@ -41,22 +41,22 @@ def check_rendered_count(monkeypatch, count, window, required):
 
 
 @pytest.mark.parametrize("count,required,reason", [
-    (23757, False, None),
-    (26214, False, None),
-    (26215, True, "occupancy_threshold"),
+    (1000, False, None),
+    (1638, False, None),
+    (1639, True, "occupancy_threshold"),
     (40000, True, "occupancy_threshold"),
 ])
 def test_32k_input_threshold(monkeypatch, count, required, reason):
     snapshot = check_rendered_count(monkeypatch, count, 32768, required)
     assert snapshot.context_window == 32768
-    assert snapshot.threshold_tokens == 26215
-    assert snapshot.max_input_tokens == 26214
+    assert snapshot.threshold_tokens == 1639
+    assert snapshot.max_input_tokens == 1638
     assert snapshot.reserved_output == 0
     assert snapshot.compaction_required == required
     assert snapshot.reason == reason
 
 
-@pytest.mark.parametrize("count,required", [(3200, False), (3201, True)])
+@pytest.mark.parametrize("count,required", [(200, False), (201, True)])
 def test_smaller_active_allocation_wins_over_requested_window(monkeypatch, count, required):
     snapshot = check_rendered_count(monkeypatch, count, 4000, required)
     assert snapshot.context_window == 4000

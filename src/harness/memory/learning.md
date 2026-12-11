@@ -7,10 +7,10 @@
 - We ask Ollama to render the full prompt without running inference. We verify the loaded context allocation through `/api/ps` and use the smaller of that allocation and the configured 32,768-token window.
 - We tokenize the rendered prompt with the pinned Liquid tokenizer, including the beginning-of-sequence token. The check is validated for one Liquid GGUF digest. Missing render or allocation data and an unverified tokenizer stop the call.
 
-## The 80% preflight check
+## The preflight check
 
-- The previous policy counted a 4,096-token output reserve toward an 85% threshold. The current policy measures only the rendered input and triggers when it **exceeds 80%** of the effective context window.
-- At 32,768 tokens, 26,214 input tokens are allowed and 26,215 triggers the pause. At exactly 80% on a window where that lands on a whole token, the call is allowed.
+- The previous policy counted a 4,096-token output reserve toward an 85% threshold. The current policy measures only the rendered input and triggers when it **exceeds 5%** of the effective context window.
+- At 32,768 tokens, 1,638 input tokens are allowed and 1,639 triggers the pause. At exactly 5% on a window where that lands on a whole token, the call is allowed.
 - `ContextWindow.should_compact()` counts the rendered prompt, compares it with the threshold, and returns a boolean. An optional callback supplies the token counts for the UI and event log.
 - The runtime checks before each generation, including calls after tool results. A large response or tool result affects the decision when it appears in the next rendered prompt.
 - The provider still caps generation at 4,096 tokens. The generation cap is independent of the compaction calculation.
@@ -25,7 +25,7 @@ Code references for [configuration](context_config.py), [the boolean check](cont
 
 ## Compaction design for session continuity
 
-- The first version is scoped to continuing the active session. The [compaction prompts](../prompts/context_compaction_prompt.py) and [output schema](context_compaction.py) capture structured session state and source references. The runtime currently implements detection and pause. Summarization, replacing working context, and resuming are still pending.
+- The first version is scoped to continuing the active session. The [compaction prompts](../prompts/context_compaction_prompt.py) and [output schema](context_compaction.py) capture structured session state and source references. The runtime generates a preview after the pause, records it, and displays it in the UI. Replacing working context and resuming are still pending.
 - The design compacts an older prefix and keeps a recent tail verbatim. Select the prefix at complete exchange boundaries so an assistant tool call stays with its result. Keep explicit user requirements distinguishable from inferences and validate source references.
 - Measure the reassembled prompt before resuming. The summarizer has its own input and output budget, so a large prefix may need to be processed in chunks. Keep the original transcript for inspection and recovery.
 
@@ -38,7 +38,7 @@ Use `--model` to select an installed model and `--input` to supply a JSON
 array of messages.
 
 `ContextCompactor.select_prefix()` takes a rendered-input budget and a token
-counter for the summarizer. It tries cuts before user messages, preserves
-complete tool batches, and backs up until the rendered prompt fits. The
-returned index splits the prefix from the verbatim tail. Zero means no prefix
-fits.
+counter for the summarizer. It tries cuts before user messages and backs up
+until the rendered prompt fits. If the first turn pauses after a complete tool
+batch, it can use that batch as a checkpoint. The returned index splits the
+prefix from the verbatim tail. Zero means no prefix fits.

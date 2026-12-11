@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -31,6 +32,8 @@ class Message(BaseModel):
     usage: TokenUsage | None = None
     run_usage: TokenUsage | None = None
     stop_reason: str | None = None
+    compaction_preview: str | None = Field(default=None, description="Display-only summary preview for a compaction pause.")
+    compaction_preview_status: Literal["completed", "failed"] | None = None
     steps_used: int | None = Field(default=None, ge=0, description="Model calls used when a run stops at a budget.")
     created_at: datetime = Field(
         default_factory=_utc_now,

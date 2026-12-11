@@ -8,6 +8,7 @@ from typing import TypeVar
 
 from harness.enums import RoleEnum
 from harness.events import RuntimeEvent
+from harness.memory.context_compaction import ContextCompaction
 from harness.memory.context_management import ContextCountingUnavailable
 from harness.types.context import ContextSnapshot
 from harness.providers.model import Model
@@ -16,6 +17,7 @@ from harness.types import Message, Session, TokenUsage, ToolCall
 
 EventSink = Callable[[RuntimeEvent], None]
 ContextPreflight = Callable[[list[Message], Callable[[ContextSnapshot], None]], bool]
+CompactionPreview = Callable[[list[Message], ContextSnapshot], ContextCompaction | None]
 T = TypeVar("T")
 DEFAULT_MAX_STEPS = 20
 DEFAULT_MAX_RUN_SECONDS = 300.0
@@ -83,6 +85,7 @@ class AgentRuntime:
         max_steps: int = DEFAULT_MAX_STEPS,
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
         preflight: ContextPreflight | None = None,
+        preview_compaction: CompactionPreview | None = None,
     ) -> None:
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
             raise ValueError("max_steps must be a positive integer")
@@ -93,6 +96,7 @@ class AgentRuntime:
         self.max_steps = max_steps
         self.max_run_seconds = max_run_seconds
         self.preflight = preflight
+        self.preview_compaction = preview_compaction
         self.model = model
         self.registry = registry
         self._workers: list[threading.Thread] = []
@@ -151,15 +155,16 @@ class AgentRuntime:
             session.context = snapshot
             session.touch()
 
-        def pause_for_compaction(snapshot: ContextSnapshot) -> None:
+        def pause_for_compaction(snapshot: ContextSnapshot) -> Message:
             notice = (
                 f"Paused: context compaction is required ({snapshot.used_tokens:,} / "
                 f"{snapshot.context_window:,} tokens; {snapshot.occupancy_percent:.1f}%). "
-                "History has been preserved. Start a new session to continue; "
-                "automatic compaction is not available yet."
+                "History has been preserved. Start a new session to continue."
             )
-            append(Message(role=RoleEnum.ASSISTANT, content=notice, stop_reason="compaction_required"))
+            message = Message(role=RoleEnum.ASSISTANT, content=notice, stop_reason="compaction_required")
+            append(message)
             emit("compaction_required", {**snapshot.model_dump(mode="json"), "message": notice})
+            return message
 
         def record_response(response: Message, measured_context: ContextSnapshot | None) -> None:
             if response.usage is not None:
@@ -198,7 +203,33 @@ class AgentRuntime:
                     measured_context = measurements[0]
                     set_context(measured_context)
                     if should_compact:
-                        pause_for_compaction(measured_context)
+                        notice = pause_for_compaction(measured_context)
+                        if self.preview_compaction is not None:
+                            emit("compaction_started", {"model": measured_context.model})
+                            try:
+                                summary = deadline.call(lambda: self.preview_compaction(history, measured_context))
+                            except RunDeadlineExceeded:
+                                notice.compaction_preview = "Compaction preview exceeded the run deadline."
+                                notice.compaction_preview_status = "failed"
+                                emit("compaction_failed", {"message": notice.compaction_preview})
+                                raise
+                            except Exception as exc:
+                                notice.compaction_preview = f"Could not generate a compaction preview: {exc}"
+                                notice.compaction_preview_status = "failed"
+                                emit("compaction_failed", {"message": notice.compaction_preview})
+                            else:
+                                if summary is None:
+                                    notice.compaction_preview = "No complete conversation prefix fits the compaction budget."
+                                    notice.compaction_preview_status = "failed"
+                                    emit("compaction_failed", {"message": notice.compaction_preview})
+                                else:
+                                    text = summary.to_text()
+                                    emit("compaction_completed", {
+                                        "summary": summary.model_dump(mode="json"),
+                                        "message": text,
+                                    })
+                                    notice.compaction_preview = text
+                                    notice.compaction_preview_status = "completed"
                         break
 
                 def generate() -> Message:

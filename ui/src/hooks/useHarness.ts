@@ -155,6 +155,25 @@ export function useHarness() {
         ));
         return;
       }
+      if (event.event === "compaction_started") {
+        setRuns((previous) => ({
+          ...previous,
+          [sid]: { phase: "compacting", step: previous[sid]?.step ?? 1 },
+        }));
+        return;
+      }
+      if (event.event === "compaction_completed" || event.event === "compaction_failed") {
+        const status = event.event === "compaction_completed" ? "completed" : "failed";
+        updateMessages(sid, (messages) => {
+          const index = messages.findLastIndex((message) => message.stop_reason === "compaction_required");
+          return messages.map((message, position) =>
+            position === index
+              ? { ...message, compaction_preview: String(data.message), compaction_preview_status: status }
+              : message,
+          );
+        });
+        return;
+      }
       if (event.event === "thinking") {
         const text =
           (thinking.current.get(sid) || "") +

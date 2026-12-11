@@ -522,20 +522,43 @@ def test_thinking_reaches_sse_before_model_finishes(tmp_path, monkeypatch):
         assert any(e.type == "assistant_message" and e.payload["message"]["content"] == "Answer" for e in records)
 
 
-def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(tmp_path, monkeypatch):
+@pytest.mark.parametrize("has_prefix", [False, True])
+def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(tmp_path, monkeypatch, has_prefix):
+    from harness.enums import RoleEnum
+    from harness.memory.context_compaction import ContextCompaction
+    from harness.memory.context_management import ContextWindow
     from harness.providers import OllamaModel
+    from harness.types import Message
 
     monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "compaction.db"))
     mock_preflight(monkeypatch, 26215)
-    def no_generation(*args, **kwargs):
-        pytest.fail("preflight pause must prevent model generation")
-    monkeypatch.setattr(OllamaModel, "generate", no_generation)
+    def summarize(self, messages, *, response_schema=None, **kwargs):
+        assert has_prefix and response_schema is ContextCompaction
+        assert "Earlier request" in messages[0].content
+        assert "long history" not in messages[0].content
+        return ContextCompaction(summarized_through_message_index=1, current_objective="Earlier request")
+
+    monkeypatch.setattr(OllamaModel, "generate", summarize)
+    monkeypatch.setattr(OllamaModel, "render_prompt", lambda self, body: body["messages"][1]["content"])
+    monkeypatch.setattr(ContextWindow, "count_liquid_prompt", staticmethod(lambda rendered: len(rendered)))
     app = create_app()
     with TestClient(app) as client:
         session = client.post("/sessions", json={"model": "LiquidAI/lfm2.5-1.2b-instruct:latest"}).json()
+        prior = []
+        if has_prefix:
+            prior = [
+                Message(role=RoleEnum.USER, content="Earlier request"),
+                Message(role=RoleEnum.ASSISTANT, content="Earlier response"),
+            ]
+            saved = app.state.sessions.get(session["id"])
+            saved.messages = prior.copy()
+            app.state.sessions.save(saved)
         response = client.post(f"/sessions/{session['id']}/messages", json={"content": "long history"})
         events = _parse_sse(response.text)
-        assert [name for name, _ in events] == ["run_started", "context_updated", "compaction_required", "done"]
+        result_event = "compaction_completed" if has_prefix else "compaction_failed"
+        assert [name for name, _ in events] == [
+            "run_started", "context_updated", "compaction_required", "compaction_started", result_event, "done",
+        ]
         assert events[-1][1]["status"] == "compaction_required"
         assert events[2][1]["context_window"] == 32768
         assert events[2][1]["threshold_tokens"] == 26215
@@ -543,9 +566,17 @@ def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(tmp_pat
         persisted = client.get(f"/sessions/{session['id']}").json()
         assert persisted["context"]["input_tokens"] == 26215
         assert persisted["input_tokens"] == 0
-        assert persisted["messages"][0]["content"] == "long history"
+        assert persisted["messages"][:len(prior)] == [message.model_dump(mode="json") for message in prior]
+        assert persisted["messages"][-2]["content"] == "long history"
         assert persisted["messages"][-1]["stop_reason"] == "compaction_required"
-        assert "compaction_required" in [record.type for record in transcript_records(app, session)]
+        assert persisted["messages"][-1]["compaction_preview"] == events[4][1]["message"]
+        assert persisted["messages"][-1]["compaction_preview_status"] == ("completed" if has_prefix else "failed")
+        records = transcript_records(app, session)
+        result = next(record for record in records if record.type == result_event)
+        assert result.payload == events[4][1]
+        if has_prefix:
+            assert result.payload["summary"]["current_objective"] == "Earlier request"
     with TestClient(create_app()) as client:
         restored = client.get(f"/sessions/{session['id']}").json()
         assert restored["context"] == persisted["context"]
+        assert restored["messages"] == persisted["messages"]

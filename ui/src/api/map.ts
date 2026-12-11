@@ -44,6 +44,8 @@ export function mapApiMessages(apiMessages: ApiMessage[]): Message[] {
         tool_calls: tool_calls.length ? tool_calls : undefined,
         skipped_tool_calls: m.skipped_tool_calls,
         stop_reason: m.stop_reason,
+        compaction_preview: m.compaction_preview,
+        compaction_preview_status: m.compaction_preview_status,
         steps_used: m.steps_used,
         usage: m.usage,
         run_usage: m.run_usage,

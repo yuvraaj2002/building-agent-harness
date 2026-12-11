@@ -15,35 +15,14 @@ Record incomplete work under pending_actions and confirmed implementation or too
 state under workspace_or_tool_state. Use unresolved_questions only for an
 explicitly raised question or choice that still awaits an answer.
 
-Example transcript:
-[0] User: Add /status. Return HTTP 204. Do not call the cache.
-[1] Assistant: I suggest using the cache for readiness.
-[2] User: Keep /status for liveness. Put readiness in a separate endpoint later.
-[3] Assistant: /status is unimplemented. Next, add it and test the response.
-
-Example output:
-{
-  "summarized_through_message_index": 3,
-  "current_objective": "Add /status. [messages 0]",
-  "success_criteria": ["Return HTTP 204. [messages 0]"],
-  "constraints": ["Do not call the cache. [messages 0]"],
-  "decisions": ["Use /status for liveness and defer readiness to a separate endpoint. [messages 2]"],
-  "relevant_facts": [],
-  "unresolved_questions": [],
-  "pending_actions": ["Add /status and test the response. [messages 3]"],
-  "workspace_or_tool_state": ["/status is unimplemented. [messages 3]"]
-}
-
-Apply the example's format to the actual transcript, using only its facts and
-indices. Set summarized_through_message_index to the highest supplied index.
+Set summarized_through_message_index to the highest supplied index.
 Use null for an unsupported objective and [] for empty lists."""
 
 
 CONTEXT_COMPACTION_USER_PROMPT = """Compact the supplied transcript prefix into the requested schema.
 
 The input contains messages with zero-based indices. Set
-`summarized_through_message_index` to the highest index included in the prefix.
-Do not assume later messages are included.
+`summarized_through_message_index` to {last_index}. Use only the prefix below.
 
 Transcript prefix:
 {messages}"""

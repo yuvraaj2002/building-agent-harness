@@ -17,6 +17,8 @@ export interface ApiMessage {
   tool_calls?: ApiToolCall[];
   skipped_tool_calls?: ApiToolCall[];
   stop_reason?: string | null;
+  compaction_preview?: string | null;
+  compaction_preview_status?: "completed" | "failed" | null;
   steps_used?: number | null;
   usage?: TokenUsage | null;
   run_usage?: TokenUsage | null;
@@ -41,6 +43,9 @@ export interface ApiSession {
 export type SseEventName =
   | "context_updated"
   | "compaction_required"
+  | "compaction_started"
+  | "compaction_completed"
+  | "compaction_failed"
   | "run_started"
   | "budget_exhausted"
   | "run_timeout"

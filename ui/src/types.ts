@@ -31,6 +31,8 @@ export interface Message {
   tool_calls?: ToolCall[];
   skipped_tool_calls?: ToolCall[];
   stop_reason?: string | null;
+  compaction_preview?: string | null;
+  compaction_preview_status?: "completed" | "failed" | null;
   steps_used?: number | null;
   usage?: TokenUsage | null;
   run_usage?: TokenUsage | null;
@@ -73,7 +75,7 @@ export interface Session {
   updated_at: number;
 }
 
-export type RunPhase = "thinking" | "tool" | "streaming";
+export type RunPhase = "thinking" | "tool" | "streaming" | "compacting";
 
 export interface RunState {
   phase: RunPhase;

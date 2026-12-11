@@ -96,11 +96,12 @@ function AssistantTurn({
   const results = messages.filter((m) => m.role === "tool");
   const timedOut = messages.some((m) => m.stop_reason === "run_timeout");
   const compaction = messages.some((m) => m.stop_reason === "compaction_required");
+  const previewDisplayed = messages.some((m) => m.compaction_preview);
   const budget = messages.some((m) => m.stop_reason === "budget_exhausted");
   const failed = results.some((m) => m.tool_result?.error);
   const [copied, setCopied] = useState(false);
   const text = messages
-    .filter((m) => m.role === "assistant" && m.content)
+    .filter((m) => m.role === "assistant" && m.content && m.stop_reason !== "compaction_required")
     .map((m) => m.content)
     .join("\n\n");
   const pairedResults = new Map(
@@ -142,7 +143,7 @@ function AssistantTurn({
                   />
                 );
               })}
-              {message.content && (
+              {message.content && message.stop_reason !== "compaction_required" && (
                 <div
                   className={
                     message.stop_reason ? "run-notice" : "response-text"
@@ -152,12 +153,29 @@ function AssistantTurn({
                   <Markdown source={message.content} />
                 </div>
               )}
+              {message.compaction_preview && (
+                <details className="tool-trace">
+                  <summary>
+                    <Timer size={14} />
+                    <span className="tool-name">
+                      {message.compaction_preview_status === "completed" ? "Compacted" : "Compaction preview"}
+                    </span>
+                    <span className="tool-outcome">
+                      {message.compaction_preview_status === "completed" ? <Check size={13} /> : <CircleAlert size={13} />}
+                    </span>
+                    <ChevronRight size={12} className="detail-chevron" />
+                  </summary>
+                  <div className="tool-detail"><pre>{message.compaction_preview}</pre></div>
+                </details>
+              )}
             </div>
           ))}
-        {run && (
+        {run && !(run.phase === "compacting" && previewDisplayed) && (
           <div className="live-activity" role="status">
             <span className="activity-orb" />
-            {run.phase === "tool"
+            {run.phase === "compacting"
+              ? "Compacting"
+              : run.phase === "tool"
               ? "Exploring your workspace"
               : run.phase === "streaming"
                 ? "Writing a response"
@@ -173,12 +191,10 @@ function AssistantTurn({
             )}
           </div>
         )}
-        {!run && (
+        {!run && !compaction && (
           <div className="turn-footer">
-            <span className={timedOut || budget || compaction || failed ? "warn-text" : ""}>
-              {compaction
-                ? "Context compaction required"
-                : timedOut
+            <span className={timedOut || budget || failed ? "warn-text" : ""}>
+              {timedOut
                 ? "Time limit reached"
                 : budget
                   ? "Step limit reached"

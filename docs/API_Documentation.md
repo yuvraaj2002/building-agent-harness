@@ -552,7 +552,7 @@ by `context_updated` SSE events. Preflight snapshots count the fully rendered ne
 request using the model tokenizer. `last_call` snapshots use the latest model
 call's input plus output. Neither uses cumulative session usage. Sessions without
 a snapshot retain the previous last-call estimate. Hover/focus also shows the
-80% input threshold and cumulative session usage.
+5% UI-test input threshold and cumulative session usage.
 
 ### Context preflight and compaction-needed events
 
@@ -573,8 +573,8 @@ Every real response's reported prompt count is compared to preflight; a mismatch
 or missing count stops processing before tool execution.
 
 Before generation, the runtime emits `compaction_required` when
-the rendered input exceeds 80% of the effective window. At a 32768-token
-allocation, 26215 input tokens trigger compaction and 26214 is the largest
+the rendered input exceeds 5% of the effective window. At a 32768-token
+allocation, 1639 input tokens trigger compaction and 1638 is the largest
 permitted input. The generation cap is independent of this decision.
 After generation, actual output is recorded in the last-call measurement.
 The event uses
@@ -584,9 +584,13 @@ persisted assistant notice has the same `stop_reason`. No oversized generation
 request is sent. Checks repeat inside tool loops; a tool batch is kept complete
 before pausing, and new results are counted before another model invocation.
 
-This step detects and pauses; it does not generate a summary, discard history or
-resume automatically. Original conversations/transcripts are preserved. The next
-turn always rechecks the full request rather than trusting a prior snapshot.
+After pausing, the runtime emits `compaction_started` and attempts a summary
+of a complete older prefix using the verified Liquid model. A successful
+`compaction_completed` event carries a structured `summary` and a display
+`message`. If no prefix fits or inference fails, `compaction_failed` carries
+the reason. These events are recorded before forwarding, and the preview text
+is saved with the pause notice for display after reload. The original messages
+stay in place, and the next turn rechecks the full request.
 
 Tokenizer support is deliberately limited to the currently validated local
 LiquidAI/LFM2.5-1.2B-Instruct GGUF digest. Other models or changed artifacts fail
