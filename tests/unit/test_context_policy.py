@@ -1,33 +1,67 @@
+from types import SimpleNamespace
+
 import pytest
 
-from harness.memory.context import ContextWindow
+from harness.memory import context_config
+from harness.types.context import ContextSnapshot
+
+from harness.memory.context_management import ContextWindow
 from harness.runtime import AgentRuntime
 from harness.enums import RoleEnum
 from harness.types import Message, Session, TokenUsage, ToolCall, ToolSpec
 from harness.tools import ToolRegistry
 
 
+def preflight_with_count(count):
+    def preflight(messages, on_context):
+        snapshot = ContextSnapshot(model="test", input_tokens=count, context_window=32768, threshold_tokens=26215)
+        required = count >= snapshot.threshold_tokens
+        on_context(snapshot.model_copy(update={
+            "compaction_required": required,
+            "reason": "occupancy_threshold" if required else None,
+        }))
+        return required
+
+    return preflight
+
+
+def check_rendered_count(monkeypatch, count, window, required):
+    def encode(rendered, *, add_special_tokens):
+        assert rendered == "full rendered prompt" and add_special_tokens
+        return SimpleNamespace(ids=range(count))
+
+    tokenizer = SimpleNamespace(encode=encode)
+    monkeypatch.setattr(ContextWindow, "_liquid_tokenizer", staticmethod(lambda: tokenizer))
+    snapshots = []
+    assert ContextWindow.should_compact(
+        model=context_config.LIQUID_MODEL, digest=context_config.LIQUID_DIGEST,
+        rendered="full rendered prompt", context_window=window, on_context=snapshots.append,
+    ) is required
+    return snapshots[0]
+
+
 @pytest.mark.parametrize("count,required,reason", [
-    (23756, False, None),
-    (23757, True, "occupancy_threshold"),
-    (26624, True, "occupancy_threshold"),
-    (27853, True, "occupancy_threshold"),
+    (23757, False, None),
+    (26214, False, None),
+    (26215, True, "occupancy_threshold"),
     (40000, True, "occupancy_threshold"),
 ])
-def test_32k_threshold_and_output_reserve(count, required, reason):
-    snapshot = ContextWindow.evaluate_budget(model="test", input_tokens=count, context_window=32768)
+def test_32k_input_threshold(monkeypatch, count, required, reason):
+    snapshot = check_rendered_count(monkeypatch, count, 32768, required)
     assert snapshot.context_window == 32768
-    assert snapshot.threshold_tokens == 27853
-    assert snapshot.max_input_tokens == 23756
+    assert snapshot.threshold_tokens == 26215
+    assert snapshot.max_input_tokens == 26214
+    assert snapshot.reserved_output == 0
     assert snapshot.compaction_required == required
     assert snapshot.reason == reason
 
 
-def test_smaller_active_allocation_wins_over_requested_window():
-    snapshot = ContextWindow.evaluate_budget(model="test", input_tokens=100, context_window=4096)
-    assert snapshot.context_window == 4096
+@pytest.mark.parametrize("count,required", [(3200, False), (3201, True)])
+def test_smaller_active_allocation_wins_over_requested_window(monkeypatch, count, required):
+    snapshot = check_rendered_count(monkeypatch, count, 4000, required)
+    assert snapshot.context_window == 4000
     assert snapshot.requested_context_window == 32768
-    assert snapshot.compaction_required
+    assert snapshot.compaction_required == required
 
 
 def test_preflight_pauses_without_generation_or_tools_and_preserves_history():
@@ -38,9 +72,7 @@ def test_preflight_pauses_without_generation_or_tools_and_preserves_history():
     user = Message(role=RoleEnum.USER, content="long input")
     session = Session(id="s", messages=[user])
     events = []
-    runtime = AgentRuntime(Model(), ToolRegistry(), preflight=lambda messages: ContextWindow.evaluate_budget(
-        model="test", input_tokens=27853, context_window=32768,
-    ))
+    runtime = AgentRuntime(Model(), ToolRegistry(), preflight=preflight_with_count(26215))
     runtime.advance(session, on_event=events.append)
     assert session.messages[0] == user
     assert session.messages[-1].stop_reason == "compaction_required"
@@ -61,9 +93,9 @@ def test_rechecks_large_tool_results_before_next_model_call():
                 ToolCall(id="b", name="read", arguments={}),
             ], usage=TokenUsage(input_tokens=10, output_tokens=2))
 
-    def preflight(messages):
+    def preflight(messages, on_context):
         histories.append(messages)
-        return ContextWindow.evaluate_budget(model="test", input_tokens=next(counts), context_window=32768)
+        return preflight_with_count(next(counts))(messages, on_context)
 
     registry = ToolRegistry()
     registry.register(ToolSpec(name="read", description="read", parameters={}, handler=lambda: (executed.append(True), "x" * 20000)[1]))
@@ -84,9 +116,7 @@ def test_cumulative_usage_is_not_context_occupancy():
             return Message(role=RoleEnum.ASSISTANT, content="ok", usage=TokenUsage(input_tokens=20, output_tokens=2))
     session = Session(id="s", input_tokens=1_000_000, messages=[Message(role=RoleEnum.USER, content="hello")])
     events = []
-    AgentRuntime(Model(), ToolRegistry(), preflight=lambda messages: ContextWindow.evaluate_budget(
-        model="test", input_tokens=20, context_window=32768,
-    )).advance(session, on_event=events.append)
+    AgentRuntime(Model(), ToolRegistry(), preflight=preflight_with_count(20)).advance(session, on_event=events.append)
     assert session.input_tokens == 1_000_020
     assert session.context.used_tokens == 22
     assert not any(e.type == "compaction_required" for e in events)
@@ -101,9 +131,7 @@ def test_count_mismatch_stops_tools_and_preserves_unexecuted_proposal():
     registry.register(ToolSpec(name="act", description="act", parameters={}, handler=lambda: pytest.fail("tool executed")))
     session = Session(id="s")
     with pytest.raises(RuntimeError, match="counts disagree"):
-        AgentRuntime(Model(), registry, preflight=lambda messages: ContextWindow.evaluate_budget(
-            model="test", input_tokens=10, context_window=32768,
-        )).advance(session)
+        AgentRuntime(Model(), registry, preflight=preflight_with_count(10)).advance(session)
     assert session.messages[-1].tool_calls == []
     assert session.messages[-1].skipped_tool_calls[0].id == "a"
 
@@ -113,7 +141,7 @@ def test_context_snapshot_survives_sqlite_restart(tmp_path):
     path = tmp_path / "sessions.db"
     store = SessionStore(path)
     session = store.create()
-    session.context = ContextWindow.evaluate_budget(model="test", input_tokens=30000, context_window=32768)
+    session.context = ContextSnapshot(model="test", input_tokens=30000, context_window=32768, threshold_tokens=26215)
     store.save(session)
     store.close()
     reopened = SessionStore(path)
@@ -123,39 +151,28 @@ def test_context_snapshot_survives_sqlite_restart(tmp_path):
         reopened.close()
 
 
-def test_output_threshold_pauses_only_after_complete_tool_batch():
-    executed = []
+def test_last_call_output_does_not_trigger_compaction():
     class Model:
         def generate(self, messages, *, on_token=None):
-            return Message(role=RoleEnum.ASSISTANT, tool_calls=[
-                ToolCall(id="a", name="read", arguments={}),
-                ToolCall(id="b", name="read", arguments={}),
-            ], usage=TokenUsage(input_tokens=23700, output_tokens=100))
-    registry = ToolRegistry()
-    registry.register(ToolSpec(name="read", description="read", parameters={}, handler=lambda: (executed.append(True), "ok")[1]))
+            return Message(role=RoleEnum.ASSISTANT, content="ok",
+                           usage=TokenUsage(input_tokens=26200, output_tokens=100))
+
     session = Session(id="s")
     events = []
-    AgentRuntime(Model(), registry, preflight=lambda messages: ContextWindow.evaluate_budget(
-        model="test", input_tokens=23700, context_window=32768,
-    )).advance(session, on_event=events.append)
-    assert executed == [True, True]
-    assert session.context.used_tokens == 23800
-    assert events[-1].type == "compaction_required"
-    assert events[-1].data["reason"] == "occupancy_threshold"
-    assert sum(e.type == "tool_result" for e in events) == 2
-    assert [m.role for m in session.messages] == [RoleEnum.ASSISTANT, RoleEnum.TOOL, RoleEnum.TOOL, RoleEnum.ASSISTANT]
+    AgentRuntime(Model(), ToolRegistry(), preflight=preflight_with_count(26200)).advance(session, on_event=events.append)
+    assert session.context.used_tokens == 26300
+    assert not session.context.compaction_required
+    assert not any(e.type == "compaction_required" for e in events)
 
 
-def test_compaction_event_is_not_hidden_by_simultaneous_step_limit():
+def test_step_limit_does_not_trigger_post_generation_compaction():
     class Model:
         def generate(self, messages, *, on_token=None):
             return Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="a", name="act", arguments={})],
-                           usage=TokenUsage(input_tokens=23700, output_tokens=100))
+                           usage=TokenUsage(input_tokens=26200, output_tokens=100))
     session = Session(id="s")
     events = []
-    AgentRuntime(Model(), ToolRegistry(), max_steps=1, preflight=lambda messages: ContextWindow.evaluate_budget(
-        model="test", input_tokens=23700, context_window=32768,
-    )).advance(session, on_event=events.append)
+    AgentRuntime(Model(), ToolRegistry(), max_steps=1, preflight=preflight_with_count(26200)).advance(session, on_event=events.append)
     assert any(e.type == "budget_exhausted" for e in events)
-    assert events[-1].type == "compaction_required"
-    assert not any(e.type == "tool_call" for e in events)
+    assert events[-1].type == "budget_exhausted"
+    assert not any(e.type in {"tool_call", "compaction_required"} for e in events)

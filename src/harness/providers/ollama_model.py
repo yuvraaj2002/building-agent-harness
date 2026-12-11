@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 
 from harness.enums import RoleEnum
 from harness.memory import context_config
-from harness.memory.context import ContextCountingUnavailable, ContextWindow
+from harness.memory.context_management import ContextCountingUnavailable, ContextWindow
 from harness.types.context import ContextSnapshot
 from harness.prompts import SYSTEM_PROMPT
 from harness.providers.model import TokenSink
@@ -197,11 +198,15 @@ class OllamaModel:
             "think": self.think,
             "truncate": False,
             "shift": False,
-            "options": {"num_ctx": context_config.CONTEXT_WINDOW, "num_predict": context_config.RESERVED_OUTPUT},
+            "options": {"num_ctx": context_config.CONTEXT_WINDOW, "num_predict": context_config.MAX_OUTPUT_TOKENS},
         }
 
-    def preflight(self, messages: list[Message]) -> ContextSnapshot:
-        """Render without inference, verify active allocation, count the exact prompt."""
+    def preflight(
+        self,
+        messages: list[Message],
+        on_context: Callable[[ContextSnapshot], None] | None = None,
+    ) -> bool:
+        """Render without inference and check the prompt against the active allocation."""
         body = self.request_body(messages)
         response = self._client.post(f"{self.host}/api/chat", json={
             **body, "stream": False, "_debug_render_only": True,
@@ -218,8 +223,10 @@ class OllamaModel:
                 window = loaded.get("context_length")
                 if not isinstance(window, int) or isinstance(window, bool) or window <= 0:
                     break
-                count = ContextWindow.count_rendered_prompt(self.model, loaded.get("digest", ""), rendered)
-                return ContextWindow.evaluate_budget(model=self.model, input_tokens=count, context_window=window)
+                return ContextWindow.should_compact(
+                    model=self.model, digest=loaded.get("digest", ""), rendered=rendered,
+                    context_window=window, on_context=on_context,
+                )
         raise ContextCountingUnavailable("Cannot verify Ollama's active context allocation; generation paused.")
 
     def generate(

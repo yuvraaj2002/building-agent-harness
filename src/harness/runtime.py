@@ -8,13 +8,14 @@ from typing import TypeVar
 
 from harness.enums import RoleEnum
 from harness.events import RuntimeEvent
-from harness.memory.context import ContextCountingUnavailable, ContextWindow
+from harness.memory.context_management import ContextCountingUnavailable
 from harness.types.context import ContextSnapshot
 from harness.providers.model import Model
 from harness.tools import ToolRegistry
 from harness.types import Message, Session, TokenUsage, ToolCall
 
 EventSink = Callable[[RuntimeEvent], None]
+ContextPreflight = Callable[[list[Message], Callable[[ContextSnapshot], None]], bool]
 T = TypeVar("T")
 DEFAULT_MAX_STEPS = 20
 DEFAULT_MAX_RUN_SECONDS = 300.0
@@ -81,7 +82,7 @@ class AgentRuntime:
         self, model: Model, registry: ToolRegistry, *,
         max_steps: int = DEFAULT_MAX_STEPS,
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
-        preflight: Callable[[list[Message]], ContextSnapshot] | None = None,
+        preflight: ContextPreflight | None = None,
     ) -> None:
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
             raise ValueError("max_steps must be a positive integer")
@@ -179,11 +180,10 @@ class AgentRuntime:
                         "Tokenizer/provider counts disagree or provider counts are missing. "
                         "Generation paused before tool execution; tokenizer compatibility must be rechecked."
                     )
-                set_context(ContextWindow.evaluate_budget(
-                    model=measured_context.model, input_tokens=response.usage.input_tokens,
-                    output_tokens=response.usage.output_tokens,
-                    context_window=measured_context.context_window, measurement="last_call",
-                ))
+                set_context(measured_context.model_copy(update={
+                    "output_tokens": response.usage.output_tokens,
+                    "measurement": "last_call",
+                }))
 
         try:
             for step in range(1, self.max_steps + 1):
@@ -192,9 +192,12 @@ class AgentRuntime:
                 history = [message.model_copy(deep=True) for message in session.messages]
                 measured_context = None
                 if self.preflight is not None:
-                    measured_context = deadline.call(lambda: self.preflight(history))
+                    # Collect telemetry locally. Only the runtime thread updates the session.
+                    measurements: list[ContextSnapshot] = []
+                    should_compact = deadline.call(lambda: self.preflight(history, measurements.append))
+                    measured_context = measurements[0]
                     set_context(measured_context)
-                    if measured_context.compaction_required:
+                    if should_compact:
                         pause_for_compaction(measured_context)
                         break
 
@@ -225,8 +228,6 @@ class AgentRuntime:
                         "max_steps": self.max_steps, "message": notice,
                         "skipped_tool_calls": [call.model_dump() for call in pending],
                     })
-                    if measured_context is not None and session.context.compaction_required:
-                        pause_for_compaction(session.context)
                     break
 
                 append(response, final_response=not pending)
@@ -252,10 +253,6 @@ class AgentRuntime:
                     append(tool_message)
                     active_tool = None
 
-                # Complete every requested tool/result group before pausing.
-                if measured_context is not None and session.context.compaction_required:
-                    pause_for_compaction(session.context)
-                    break
                 if not response.tool_calls:
                     break
         except RunDeadlineExceeded:

@@ -71,7 +71,7 @@ export function ContextMeter({
   const pendingUser = session?.messages.at(-1)?.role === "user";
   return (
     <span
-      className={`context-meter ${paused || (fraction != null && fraction >= 0.85) ? "context-near-limit" : ""}`}
+      className={`context-meter ${paused || (snapshot != null && input > snapshot.max_input_tokens) ? "context-near-limit" : ""}`}
       tabIndex={0}
       role="img"
       aria-label={summary}
@@ -112,10 +112,7 @@ export function ContextMeter({
           <span>{count(measured ? output : null)}</span>
         </span>
         {snapshot && (
-          <>
-            <span className="context-row"><span>Compaction threshold · 85%</span><span>{count(snapshot.threshold_tokens)}</span></span>
-            <span className="context-row"><span>Reserved output</span><span>{count(snapshot.reserved_output)}</span></span>
-          </>
+          <span className="context-row"><span>Compaction threshold</span><span>{count(snapshot.threshold_tokens)}</span></span>
         )}
         <span className="context-session-label">
           Session usage · cumulative reported tokens
@@ -134,7 +131,7 @@ export function ContextMeter({
             ? "Full next-request count uses the model tokenizer on Ollama’s rendered prompt. "
             : "Footprint = latest input + output, not cumulative usage. New messages and tool results may change the next prompt. "}
           {!limit ? "Active capacity is unavailable until measured. " : "Uses the verified active allocation. "}
-          {snapshot ? "Compaction triggers when measured tokens plus reserved output reach the threshold." : "Send a message to measure usage."}
+          {snapshot ? "Compaction is checked against the full input before each model call." : "Send a message to measure usage."}
         </span>
       </span>
     </span>

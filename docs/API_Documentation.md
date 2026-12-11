@@ -532,7 +532,7 @@ by `context_updated` SSE events. Preflight snapshots count the fully rendered ne
 request using the model tokenizer. `last_call` snapshots use the latest model
 call's input plus output. Neither uses cumulative session usage. Sessions without
 a snapshot retain the previous last-call estimate. Hover/focus also shows the
-85% threshold, output reservation and cumulative session usage.
+80% input threshold and cumulative session usage.
 
 ### Context preflight and compaction-needed events
 
@@ -547,17 +547,17 @@ Missing rendering/counting/capacity information stops the run with an SSE error;
 there is no character-based fallback.
 
 `context_updated` carries a `ContextSnapshot`: model, requested/effective window,
-input/output/used counts, occupancy percentage, threshold, output reserve, maximum input, measurement stage, and compaction state/reason. The snapshot
+input/output/used counts, occupancy percentage, threshold, maximum input, measurement stage, and compaction state/reason. The snapshot
 is persisted in SQLite and the event is recorded in JSONL before UI delivery.
 Every real response's reported prompt count is compared to preflight; a mismatch
 or missing count stops processing before tool execution.
 
 Before generation, the runtime emits `compaction_required` when
-`input + 4096 output reserve >= ceil(effective window * .85)`. At a 32768-token
-allocation the threshold is 27853, so input of 23757 triggers compaction and
-23756 is the largest permitted input. There is no separate safety margin.
-After generation, actual output is included in measured history and another
-4096 tokens are reserved for the next response. The event uses
+the rendered input exceeds 80% of the effective window. At a 32768-token
+allocation, 26215 input tokens trigger compaction and 26214 is the largest
+permitted input. The generation cap is independent of this decision.
+After generation, actual output is recorded in the last-call measurement.
+The event uses
 `reason: "occupancy_threshold"` and includes the snapshot and
 a visible `message`. Completion uses `done.status: "compaction_required"`; a
 persisted assistant notice has the same `stop_reason`. No oversized generation
@@ -572,7 +572,7 @@ Tokenizer support is deliberately limited to the currently validated local
 LiquidAI/LFM2.5-1.2B-Instruct GGUF digest. Other models or changed artifacts fail
 explicitly until their tokenizer/template compatibility is validated. The pinned
 Hugging Face tokenizer is downloaded on first use and cached outside the project.
-See `src/harness/memory/context.py` for the artifact revision and digest.
+See `src/harness/memory/context_config.py` for the artifact revision and digest.
 
 Local checks on 2026-12-08 confirmed 32768 active tokens. Counts matched provider
 usage at 669/678 tokens for text/Unicode prompts and 1425/1454 tokens with file-tool
@@ -601,9 +601,9 @@ available in the separate `context` router and Swagger's **context** group.
     "output_tokens": 192,
     "used_tokens": 8192,
     "occupancy_percent": 25.0,
-    "reserved_output": 4096,
-    "threshold_tokens": 27853,
-    "max_input_tokens": 23756,
+    "reserved_output": 0,
+    "threshold_tokens": 26215,
+    "max_input_tokens": 26214,
     "measurement": "last_call",
     "count_source": "model_tokenizer_on_ollama_rendered_prompt",
     "compaction_required": false,
@@ -613,8 +613,7 @@ available in the separate `context` router and Swagger's **context** group.
 ```
 
 `context_window` is the effective capacity used for that measurement;
-`occupancy_percent = 100 × used_tokens / context_window`. Reserved output is
-budget headroom, not actual usage. Counts are for one request, not cumulative
+`occupancy_percent = 100 × used_tokens / context_window`. `reserved_output` is zero for new snapshots and retained for historical snapshots. Counts are for one request, not cumulative
 session billing. `measurement` distinguishes preflight input from the last call's
 input + output. New messages, tool results, active runs, or a changed model
 allocation can make the saved measurement stale; this is not a live token meter.

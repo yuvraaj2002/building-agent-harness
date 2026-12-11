@@ -1,11 +1,12 @@
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from harness.enums import RoleEnum
 from harness.memory import context_config
-from harness.memory.context import ContextCountingUnavailable, ContextWindow
+from harness.memory.context_management import ContextCountingUnavailable, ContextWindow
 from harness.providers import OllamaModel
 from harness.tools import build_default_registry
 from harness.types import Message
@@ -26,15 +27,17 @@ def test_provider_renders_full_request_without_truncation_and_uses_active_capaci
         assert body["messages"][-1]["content"] == "hello"
         assert body["tools"]
         return httpx.Response(200, json={"_debug_info": {"rendered_template": "rendered roles + tools + content"}})
-    def count(model, digest, rendered):
-        assert (model, digest, rendered) == (MODEL, context_config.LIQUID_DIGEST, "rendered roles + tools + content")
-        return 27853
-    monkeypatch.setattr(ContextWindow, "count_rendered_prompt", staticmethod(count))
+    def encode(rendered, *, add_special_tokens):
+        assert rendered == "rendered roles + tools + content"
+        assert add_special_tokens
+        return SimpleNamespace(ids=range(26215))
+    tokenizer = SimpleNamespace(encode=encode)
+    monkeypatch.setattr(ContextWindow, "_liquid_tokenizer", staticmethod(lambda: tokenizer))
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         model = OllamaModel(build_default_registry(workspace=tmp_path), model=MODEL, client=client)
-        snapshot = model.preflight([Message(role=RoleEnum.USER, content="hello")])
-    assert snapshot.compaction_required
-    assert snapshot.context_window == 32768
+        snapshots = []
+        assert model.preflight([Message(role=RoleEnum.USER, content="hello")], snapshots.append) is True
+    assert snapshots[0].context_window == 32768
     assert [r.url.path for r in requests] == ["/api/chat", "/api/ps"]
 
 
@@ -47,6 +50,8 @@ def test_no_render_debug_support_fails_closed():
 
 def test_unverified_model_or_changed_digest_has_no_approximate_fallback():
     with pytest.raises(ContextCountingUnavailable, match="needs tokenizer validation"):
-        ContextWindow.count_rendered_prompt(MODEL, "changed-digest", "hello")
+        ContextWindow.should_compact(model=MODEL, digest="changed-digest", rendered="hello", context_window=32768)
     with pytest.raises(ContextCountingUnavailable, match="needs tokenizer validation"):
-        ContextWindow.count_rendered_prompt("some-other-model", context_config.LIQUID_DIGEST, "hello")
+        ContextWindow.should_compact(
+            model="some-other-model", digest=context_config.LIQUID_DIGEST, rendered="hello", context_window=32768,
+        )

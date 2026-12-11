@@ -83,16 +83,16 @@ and model-context reconstruction remain outside this implementation.
 
 ## Context budgeting
 
-`context_config.py` defines a 32768-token window, 4096-token generation limit/output
-reserve and an 85% compaction threshold. API runtimes
+`context_config.py` defines a 32768-token window, 4096-token generation cap
+and an 80% preflight input threshold. API runtimes
 preflight each model call using Ollama's exact rendered prompt and a pinned
 model tokenizer. The active allocation is verified and smaller windows are
 respected. Compatibility is validated only for the current Liquid GGUF digest;
 unsupported models, missing counts or count discrepancies stop execution.
 
 `context_updated` snapshots are persisted separately from cumulative token usage.
-`compaction_required` pauses when input plus reserved output reaches the threshold
-(23,757 input tokens at 32K capacity). After generation, actual output is included
-in history and room for the next response is reserved. There is no safety margin. Events use the same durable handler/UI queue.
+`compaction_required` pauses when the rendered input exceeds 80% of the effective
+window (26,215 input tokens at 32K capacity). Output usage is recorded after
+generation. Events use the same durable handler/UI queue.
 No summarizer or history deletion is implemented. See the context section of
 `docs/API_Documentation.md` for payloads and live verification evidence.

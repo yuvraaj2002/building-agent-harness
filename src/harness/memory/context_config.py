@@ -1,9 +1,9 @@
 """Shared context-window limits and verified tokenizer configuration."""
 
 CONTEXT_WINDOW = 32768
-# Maximum generation length, reserved inside the compaction threshold.
-RESERVED_OUTPUT = 4096
-COMPACTION_FRACTION = 0.85
+# Provider generation cap, independent of the compaction threshold.
+MAX_OUTPUT_TOKENS = 4096
+COMPACTION_PERCENT = 80
 
 # Pinning down the exact repo and the liquid model tokenizer's version
 LIQUID_REPO = "LiquidAI/LFM2.5-1.2B-Instruct"

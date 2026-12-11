@@ -13,7 +13,8 @@ class ContextSnapshot(BaseModel):
     requested_context_window: int = Field(default=context_config.CONTEXT_WINDOW, gt=0)
     input_tokens: int = Field(ge=0)
     output_tokens: int = Field(default=0, ge=0)
-    reserved_output: int = Field(default=context_config.RESERVED_OUTPUT, ge=0)
+    # Retained for historical snapshots and existing API consumers.
+    reserved_output: int = Field(default=0, ge=0)
     threshold_tokens: int = Field(gt=0)
     measurement: Literal["preflight", "last_call"] = "preflight"
     count_source: str = "model_tokenizer_on_ollama_rendered_prompt"
@@ -34,5 +35,5 @@ class ContextSnapshot(BaseModel):
     @computed_field
     @property
     def max_input_tokens(self) -> int:
-        """Largest input strictly below the compaction trigger, including reserve."""
+        """Largest input strictly below the compaction trigger, accounting for any historical output reserve."""
         return max(0, self.threshold_tokens - self.reserved_output - 1)

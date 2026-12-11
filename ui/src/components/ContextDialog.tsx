@@ -55,7 +55,6 @@ export function ContextDialog({ sessionId, onClose }: {
           <dt>Input tokens</dt><dd>{count(context.input_tokens)}</dd>
           <dt>Output tokens</dt><dd>{count(context.output_tokens)}</dd>
           <dt>Remaining capacity</dt><dd>{count(Math.max(0, context.context_window - context.used_tokens))}</dd>
-          <dt>Reserved output</dt><dd>{count(context.reserved_output)}</dd>
           <dt>Compaction threshold</dt><dd>{count(context.threshold_tokens)} tokens</dd>
           <dt>Maximum input before pause</dt><dd>{count(context.max_input_tokens)}</dd>
           <dt>Compaction required</dt><dd>{context.compaction_required ? "Yes — generation paused" : "No"}</dd>

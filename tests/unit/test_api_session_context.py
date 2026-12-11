@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from harness.api.app import create_app
-from harness.memory.context import ContextWindow
+from harness.types.context import ContextSnapshot
 
 
 @pytest.fixture
@@ -29,16 +29,16 @@ def test_unmeasured_session_does_not_claim_zero_usage(app):
 
 
 @pytest.mark.parametrize("measurement,window,count,output", [
-    ("preflight", 32768, 23757, 0),
+    ("preflight", 32768, 26215, 0),
     ("last_call", 16384, 4000, 96),
 ])
 def test_saved_context_survives_restart_and_is_not_cumulative(app, measurement, window, count, output):
     with TestClient(app):
         session = app.state.sessions.create(model="test")
         session.input_tokens = 1_000_000
-        session.context = ContextWindow.evaluate_budget(
+        session.context = ContextSnapshot(
             model="test", input_tokens=count, output_tokens=output,
-            context_window=window, measurement=measurement,
+            context_window=window, threshold_tokens=window * 80 // 100 + 1, measurement=measurement,
         )
         app.state.sessions.save(session)
     with TestClient(create_app()) as client:

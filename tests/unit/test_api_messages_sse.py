@@ -22,16 +22,28 @@ def workspace_request(tmp_path):
     return {"repo": str(repo), "baseline_sha": sha, "model": "qwen3:4b"}
 
 
+def mock_preflight(monkeypatch, count):
+    from harness.providers import OllamaModel
+    from harness.types.context import ContextSnapshot
+
+    def preflight(self, messages, on_context):
+        required = count >= 26215
+        on_context(ContextSnapshot(
+            model=self.model, input_tokens=count, context_window=32768, threshold_tokens=26215,
+            compaction_required=required, reason="occupancy_threshold" if required else None,
+        ))
+        return required
+
+    monkeypatch.setattr(OllamaModel, "preflight", preflight)
+
+
 @pytest.fixture
 def ollama_http(monkeypatch):
     """Exercise the real Ollama adapter with test-only HTTP response fixtures."""
     from harness.providers import OllamaModel
 
     requests = []
-    from harness.memory.context import ContextWindow
-    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.evaluate_budget(
-        model=self.model, input_tokens=12, context_window=32768,
-    ))
+    mock_preflight(monkeypatch, 12)
 
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -272,10 +284,7 @@ def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatc
         return Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="list_files", arguments={"path": "."})],
                        usage=TokenUsage(input_tokens=10, output_tokens=2))
 
-    from harness.memory.context import ContextWindow
-    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.evaluate_budget(
-        model=self.model, input_tokens=10, context_window=32768,
-    ))
+    mock_preflight(monkeypatch, 10)
     monkeypatch.setattr(OllamaModel, "generate", generate)
     with TestClient(create_app()) as client:
         sid = client.post("/sessions", json=workspace_request(tmp_path)).json()["id"]
@@ -514,13 +523,10 @@ def test_thinking_reaches_sse_before_model_finishes(tmp_path, monkeypatch):
 
 
 def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(tmp_path, monkeypatch):
-    from harness.memory.context import ContextWindow
     from harness.providers import OllamaModel
 
     monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "compaction.db"))
-    monkeypatch.setattr(OllamaModel, "preflight", lambda self, messages: ContextWindow.evaluate_budget(
-        model=self.model, input_tokens=27853, context_window=32768,
-    ))
+    mock_preflight(monkeypatch, 26215)
     def no_generation(*args, **kwargs):
         pytest.fail("preflight pause must prevent model generation")
     monkeypatch.setattr(OllamaModel, "generate", no_generation)
@@ -532,10 +538,10 @@ def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(tmp_pat
         assert [name for name, _ in events] == ["run_started", "context_updated", "compaction_required", "done"]
         assert events[-1][1]["status"] == "compaction_required"
         assert events[2][1]["context_window"] == 32768
-        assert events[2][1]["threshold_tokens"] == 27853
+        assert events[2][1]["threshold_tokens"] == 26215
         assert events[2][1]["reason"] == "occupancy_threshold"
         persisted = client.get(f"/sessions/{session['id']}").json()
-        assert persisted["context"]["input_tokens"] == 27853
+        assert persisted["context"]["input_tokens"] == 26215
         assert persisted["input_tokens"] == 0
         assert persisted["messages"][0]["content"] == "long history"
         assert persisted["messages"][-1]["stop_reason"] == "compaction_required"
