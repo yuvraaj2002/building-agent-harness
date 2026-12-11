@@ -686,7 +686,12 @@ export default function App() {
         </div>
       </main>
       {contextSessionId && (
-        <ContextDialog key={contextSessionId} sessionId={contextSessionId} onClose={() => setContextSessionId(null)} />
+        <ContextDialog
+          key={contextSessionId}
+          sessionId={contextSessionId}
+          snapshot={sessions.find((session) => session.id === contextSessionId)?.context}
+          onClose={() => setContextSessionId(null)}
+        />
       )}
       {modelDialogOpen && session && (
         <ModelDialog model={currentModel} onClose={() => setModelDialogOpen(false)}

@@ -1963,13 +1963,73 @@ h1 {
 }
 
 .context-dialog { max-width: 560px; }
-.context-dialog-summary { margin: 22px 0 12px; color: var(--muted); }
-.context-dialog-summary strong { font-size: 2rem; color: var(--text); }
-.context-dialog-progress { width: 100%; height: 10px; accent-color: #5893eb; }
-.context-dialog-details { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px; margin: 24px 0; font-size: 13px; }
-.context-dialog-details dt { color: var(--muted); }
-.context-dialog-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
-.context-dialog-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.context-dialog-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 20px 0;
+}
+.context-dialog-stats dt { color: var(--secondary); font-size: 13px; }
+.context-dialog-stats dd { margin: 0; overflow-wrap: anywhere; }
+.context-dialog-capacity,
+.context-dialog-stat {
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.context-dialog-capacity {
+  grid-column: 1 / -1;
+  background: var(--accent-soft);
+}
+.context-dialog-capacity dd,
+.context-dialog-stat dd {
+  margin-top: 4px;
+  font-size: 1.3rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.context-dialog-capacity dd { font-size: clamp(1.4rem, 5vw, 2rem); }
+.context-dialog-capacity dd span { color: var(--secondary); font-size: 0.875rem; }
+.context-dialog-capacity .context-dialog-fill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.context-dialog-fill meter {
+  flex: 1;
+  min-width: 0;
+  height: 12px;
+  appearance: none;
+}
+.context-dialog-fill meter::-webkit-meter-bar {
+  background: var(--panel);
+  border: 0;
+  border-radius: 999px;
+}
+.context-dialog-fill meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+  border-radius: 999px;
+}
+.context-dialog-fill span { white-space: nowrap; }
+.context-dialog-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 7px 0;
+  font-size: 13px;
+}
+.context-suggestion { color: var(--secondary); }
+.context-suggestion-active {
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 650;
+}
 .composer-command-hint { color: var(--muted); font-size: 11px; }
 
 .model-dialog { max-width: 520px; }

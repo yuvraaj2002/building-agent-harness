@@ -92,10 +92,10 @@ The window loads the built frontend and does not start the Python API for you.
 Type `/context` in the composer and press Enter (or Send) to open the current
 session's context dialog. The UI calls `GET /sessions/{session_id}/context`;
 the command is not sent to the model or appended to conversation history.
-The dialog displays the last saved capacity, token counts, percentage used,
-output reservation and compaction threshold/status. Refresh fetches the saved
-measurement again; it does not run inference. New sessions show an unmeasured
-state, and failed requests show Retry. Close with Escape or the close controls.
+The dialog shows the total context window, cumulative input and output tokens,
+the model, and the latest compaction suggestion. Refresh fetches saved data
+without running inference. Unmeasured capacity and suggestions display as
+Unmeasured, and failed requests show Retry. Close with Escape or the close controls.
 Context meters no longer appear below responses or the composer.
 
 Type `/clear` and press Enter to clear the current session's messages and its

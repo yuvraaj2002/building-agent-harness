@@ -64,7 +64,9 @@ export interface ModelContext {
 }
 
 export interface SessionContextResponse {
-  session_id: string;
-  status: "last_measured" | "unmeasured";
-  context: ContextSnapshot | null;
+  context_window: number | null;
+  cumulative_input_tokens: number;
+  cumulative_output_tokens: number;
+  model: string;
+  compaction_suggested: boolean | null;
 }

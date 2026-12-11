@@ -2,9 +2,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { getSessionContext } from "../api/client";
 import type { SessionContextResponse } from "../api/types";
+import type { ContextSnapshot } from "../types";
 
-export function ContextDialog({ sessionId, onClose }: {
+export function ContextDialog({ sessionId, snapshot, onClose }: {
   sessionId: string;
+  snapshot?: ContextSnapshot | null;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -31,38 +33,56 @@ export function ContextDialog({ sessionId, onClose }: {
     return () => { active = false; };
   }, [sessionId, refresh]);
 
-  const context = data?.context;
-  const count = (value: number) => value.toLocaleString();
+  const count = (value: number | null) => value?.toLocaleString() ?? "Unmeasured";
+  const suggestion = data?.compaction_suggested;
+  const suggestionLabel = suggestion == null ? "Unmeasured" : suggestion ? "Suggested" : "No suggestion";
+  const measurement = snapshot && data?.model === snapshot.model
+    && data.context_window === snapshot.context_window ? snapshot : null;
   return (
     <dialog ref={dialog} className="settings-dialog context-dialog"
       aria-labelledby={titleId}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       onClick={(event) => { if (event.target === dialog.current) onClose(); }}>
       <div className="dialog-heading">
-        <div><span className="eyebrow">CURRENT SESSION</span><h2 id={titleId}>Context usage</h2></div>
+        <h2 id={titleId}>Session context</h2>
         <button className="icon-button" onClick={onClose} aria-label="Close context dialog" autoFocus><X size={18} /></button>
       </div>
       {loading && <p role="status">Loading context…</p>}
       {error && <p className="field-error" role="alert">Could not load context: {error}</p>}
-      {data?.status === "unmeasured" && <p>No context measurement yet. Send a message to measure usage; capacity and utilization are currently unknown.</p>}
-      {context && <>
-        <p className="context-dialog-summary"><strong>{context.occupancy_percent.toFixed(1)}%</strong> of context used</p>
-        <progress className="context-dialog-progress" max={context.context_window}
-          value={Math.min(context.used_tokens, context.context_window)}
-          aria-label={`${context.occupancy_percent.toFixed(1)}% context used`} />
-        <dl className="context-dialog-details">
-          <dt>Used / total tokens</dt><dd>{count(context.used_tokens)} / {count(context.context_window)}</dd>
-          <dt>Input tokens</dt><dd>{count(context.input_tokens)}</dd>
-          <dt>Output tokens</dt><dd>{count(context.output_tokens)}</dd>
-          <dt>Remaining capacity</dt><dd>{count(Math.max(0, context.context_window - context.used_tokens))}</dd>
-          <dt>Compaction threshold</dt><dd>{count(context.threshold_tokens)} tokens</dd>
-          <dt>Maximum input before pause</dt><dd>{count(context.max_input_tokens)}</dd>
-          <dt>Compaction required</dt><dd>{context.compaction_required ? "Yes — generation paused" : "No"}</dd>
-          <dt>Model</dt><dd>{context.model}</dd>
-          <dt>Measurement</dt><dd>{context.measurement === "preflight" ? "Before generation" : "Last model call"}</dd>
+      {data && (
+        <dl className="context-dialog-stats">
+          <div className="context-dialog-capacity">
+            <dt>Total context window</dt>
+            <dd>{count(data.context_window)}{data.context_window != null && <span> tokens</span>}</dd>
+            {measurement && (
+              <dd className="context-dialog-fill">
+                <meter min={0} max={measurement.context_window}
+                  value={Math.min(measurement.used_tokens, measurement.context_window)}
+                  aria-label="Last measured context usage"
+                  aria-valuetext={`${count(measurement.used_tokens)} of ${count(measurement.context_window)} tokens`} />
+                <span>{measurement.occupancy_percent.toLocaleString(undefined, { maximumFractionDigits: 1 })}% used</span>
+              </dd>
+            )}
+          </div>
+          <div className="context-dialog-stat">
+            <dt>Cumulative input tokens</dt>
+            <dd>{count(data.cumulative_input_tokens)}</dd>
+          </div>
+          <div className="context-dialog-stat">
+            <dt>Cumulative output tokens</dt>
+            <dd>{count(data.cumulative_output_tokens)}</dd>
+          </div>
+          <div className="context-dialog-meta">
+            <dt>Model</dt><dd>{data.model}</dd>
+          </div>
+          <div className="context-dialog-meta">
+            <dt>Compaction suggestion</dt>
+            <dd><span className={suggestion ? "context-suggestion context-suggestion-active" : "context-suggestion"}>
+              {suggestionLabel}
+            </span></dd>
+          </div>
         </dl>
-        <p className="context-dialog-note">Last saved measurement, not a live count. New messages, tool results, or an active response may change usage. Reserved output is headroom, not used tokens.</p>
-      </>}
+      )}
       <div className="dialog-footer">
         <button className="secondary-button" disabled={loading} onClick={() => { setLoading(true); setError(""); setData(null); setRefresh((value) => value + 1); }}><RefreshCw size={14} />{error ? "Retry" : "Refresh"}</button>
         <button className="secondary-button" onClick={onClose}>Close</button>

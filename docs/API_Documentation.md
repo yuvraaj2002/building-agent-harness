@@ -605,40 +605,22 @@ documents 32768, and Ollama describes active allocation in its
 
 ### `GET /sessions/{session_id}/context`
 
-Returns the session's **last persisted context measurement**, without loading a
-model, generating output, recounting history, or modifying the session. It is
-available in the separate `context` router and Swagger's **context** group.
+Returns saved session usage and the latest preflight decision. The endpoint
+reads SQLite and works with Ollama stopped.
 
 ```json
 {
-  "session_id": "<session-id>",
-  "status": "last_measured",
-  "context": {
-    "model": "LiquidAI/lfm2.5-1.2b-instruct:latest",
-    "context_window": 32768,
-    "requested_context_window": 32768,
-    "input_tokens": 8000,
-    "output_tokens": 192,
-    "used_tokens": 8192,
-    "occupancy_percent": 25.0,
-    "reserved_output": 0,
-    "threshold_tokens": 26215,
-    "max_input_tokens": 26214,
-    "measurement": "last_call",
-    "count_source": "model_tokenizer_on_ollama_rendered_prompt",
-    "compaction_required": false,
-    "reason": null
-  }
+  "context_window": 32768,
+  "cumulative_input_tokens": 42000,
+  "cumulative_output_tokens": 1200,
+  "model": "LiquidAI/lfm2.5-1.2b-instruct:latest",
+  "compaction_suggested": false
 }
 ```
 
-`context_window` is the effective capacity used for that measurement;
-`occupancy_percent = 100 × used_tokens / context_window`. `reserved_output` is zero for new snapshots and retained for historical snapshots. Counts are for one request, not cumulative
-session billing. `measurement` distinguishes preflight input from the last call's
-input + output. New messages, tool results, active runs, or a changed model
-allocation can make the saved measurement stale; this is not a live token meter.
-
-Before the first measurement, return HTTP 200 with
-`{"session_id": "<session-id>", "status": "unmeasured", "context": null}`.
-Unknown usage/capacity is not reported as zero or replaced with an advertised
-model maximum. A missing session returns HTTP 404. Ollama need not be running.
+`context_window` is the effective capacity last verified for the model.
+Cumulative counts include all reported calls in the session and can exceed the
+capacity of a single call. `compaction_suggested` reflects the latest saved
+decision. The next rendered prompt is checked again before any generation.
+Without a saved measurement, the window and suggestion are `null`. A missing
+session returns HTTP 404.
