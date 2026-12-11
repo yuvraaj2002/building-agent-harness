@@ -6,7 +6,8 @@ Keep this file updated as endpoints land. Design context: [ui-sse-bridge-plan.md
 **Base URL (local):** `http://127.0.0.1:8000`  
 **Start server:** `uv run harness` (or `uv run python -m harness.api` / `uv run uvicorn harness.api.app:app --host 127.0.0.1 --port 8000`)  
 **UI proxy:** Vite rewrites `/api/*` → `http://127.0.0.1:8000/*`  
-**Interactive docs:** `http://127.0.0.1:8000/docs`  
+**Interactive docs:** Scalar at `http://127.0.0.1:8000/scalar` and Swagger UI at `http://127.0.0.1:8000/docs`. Both use `/openapi.json`. Scalar loads its JavaScript from a CDN.
+
 **SQLite default:** `.harness/sessions.db` (override with `HARNESS_DB_PATH`)
 
 ---
