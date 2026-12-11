@@ -1,0 +1,32 @@
+# Memory management learning notes
+
+## The context window belongs to one model call
+
+- Each call sends a freshly rendered prompt. Ollama renders system instructions, conversation history, tool definitions, tool calls and results, and chat template markers.
+- Cumulative session usage counts tokens across calls. The same history can count again on each call, so that total cannot tell us how full the next prompt is.
+- We ask Ollama to render the full prompt without running inference. We verify the loaded context allocation through `/api/ps` and use the smaller of that allocation and the configured 32,768-token window.
+- We tokenize the rendered prompt with the pinned Liquid tokenizer, including the beginning-of-sequence token. The check is validated for one Liquid GGUF digest. Missing render or allocation data and an unverified tokenizer stop the call.
+
+## The 80% preflight check
+
+- The previous policy counted a 4,096-token output reserve toward an 85% threshold. The current policy measures only the rendered input and triggers when it **exceeds 80%** of the effective context window.
+- At 32,768 tokens, 26,214 input tokens are allowed and 26,215 triggers the pause. At exactly 80% on a window where that lands on a whole token, the call is allowed.
+- `ContextWindow.should_compact()` counts the rendered prompt, compares it with the threshold, and returns a boolean. An optional callback supplies the token counts for the UI and event log.
+- The runtime checks before each generation, including calls after tool results. A large response or tool result affects the decision when it appears in the next rendered prompt.
+- The provider still caps generation at 4,096 tokens. The generation cap is independent of the compaction calculation.
+
+Code references for [configuration](context_config.py), [the boolean check](context_management.py), [Ollama preflight](../providers/ollama_model.py), and [runtime orchestration](../runtime.py).
+
+## What happens at the boundary
+
+- Preflight publishes `context_updated`. If the check returns true, the runtime emits `compaction_required` and pauses before generation. The original history stays available.
+- After successful generation, the runtime records the actual output usage and checks the provider’s reported input count against preflight. A mismatch or missing count stops the run before tool execution.
+- SQLite holds the active conversation and the latest context measurement. The JSONL transcript records durable session events before UI forwarding. The transcript and event handler live in the [session events package](../session_events/README.md). Prompt construction currently loads history from SQLite.
+
+## Compaction design for session continuity
+
+- The first version is scoped to continuing the active session. The [initial prompt and output schema](context_compaction.py) capture structured session state and source references. The runtime currently implements detection and pause. Summarization, replacing working context, and resuming are still pending.
+- The design compacts an older prefix and keeps a recent tail verbatim. Select the prefix at complete exchange boundaries so an assistant tool call stays with its result. Keep explicit user requirements distinguishable from inferences and validate source references.
+- Measure the reassembled prompt before resuming. The summarizer has its own input and output budget, so a large prefix may need to be processed in chunks. Keep the original transcript for inspection and recovery.
+
+See the [compaction learning guide](../../../docs/context-compaction-learning-guide.md) for the design in depth and the [API documentation](../../../docs/API_Documentation.md) for event and snapshot payloads.
