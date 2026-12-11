@@ -36,3 +36,9 @@ to print a sample transcript, its structured summary, and the rendered
 compaction message using local Ollama.
 Use `--model` to select an installed model and `--input` to supply a JSON
 array of messages.
+
+`ContextCompactor.select_prefix()` takes a rendered-input budget and a token
+counter for the summarizer. It tries cuts before user messages, preserves
+complete tool batches, and backs up until the rendered prompt fits. The
+returned index splits the prefix from the verbatim tail. Zero means no prefix
+fits.

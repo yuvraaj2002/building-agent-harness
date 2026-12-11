@@ -1,6 +1,8 @@
 """Generate structured summaries for session-only context compaction."""
 
 import json
+from collections import deque
+from collections.abc import Callable
 
 from pydantic import BaseModel, Field
 
@@ -72,12 +74,73 @@ class ContextCompactor:
         self.engine = engine
         self.model = model
 
+    def select_prefix(
+        self,
+        messages: list[Message],
+        *,
+        input_budget: int,
+        count_tokens: Callable[[str], int],
+        system_prompt: str = CONTEXT_COMPACTION_SYSTEM_PROMPT,
+    ) -> int:
+        """Return the split index, or zero if no complete prefix fits.
+
+        The budget is for input after reserving summary output. The counter
+        must match the compaction model's rendered prompt.
+        """
+        if input_budget < 0:
+            raise ValueError("Compaction input budget cannot be negative")
+
+        boundaries: list[int] = []
+        pending_tools: deque[str] = deque()
+        in_turn = False
+        turn_complete = False
+        for index, message in enumerate(messages):
+            if pending_tools:
+                if message.role != RoleEnum.TOOL or message.name != pending_tools[0]:
+                    break
+                pending_tools.popleft()
+            elif message.role == RoleEnum.USER:
+                if in_turn:
+                    if not turn_complete:
+                        break
+                    boundaries.append(index)
+                in_turn = True
+                turn_complete = False
+            elif message.role == RoleEnum.ASSISTANT and in_turn:
+                pending_tools.extend(call.name for call in message.tool_calls)
+                turn_complete = not pending_tools
+            elif message.role == RoleEnum.TOOL:
+                break
+
+        for cut in reversed(boundaries):
+            body = self.engine.request_body(
+                self._prompt_messages(messages[:cut]),
+                model=self.model,
+                system_prompt=system_prompt,
+                response_schema=ContextCompaction,
+            )
+            tokens = count_tokens(self.engine.render_prompt(body))
+            if tokens < 0:
+                raise ValueError("Rendered prompt token count cannot be negative")
+            if tokens <= input_budget:
+                return cut
+        return 0
+
     def compact(
         self,
         messages: list[Message],
         *,
         system_prompt: str = CONTEXT_COMPACTION_SYSTEM_PROMPT,
     ) -> ContextCompaction:
+        return self.engine.generate(
+            self._prompt_messages(messages),
+            model=self.model,
+            system_prompt=system_prompt,
+            response_schema=ContextCompaction,
+        )
+
+    @staticmethod
+    def _prompt_messages(messages: list[Message]) -> list[Message]:
         if not messages:
             raise ValueError("Context compaction requires at least one message")
 
@@ -93,9 +156,4 @@ class ContextCompactor:
             for index, message in enumerate(messages)
         ]
         prompt = CONTEXT_COMPACTION_USER_PROMPT.format(messages=json.dumps(transcript, ensure_ascii=False))
-        return self.engine.generate(
-            [Message(role=RoleEnum.USER, content=prompt)],
-            model=self.model,
-            system_prompt=system_prompt,
-            response_schema=ContextCompaction,
-        )
+        return [Message(role=RoleEnum.USER, content=prompt)]

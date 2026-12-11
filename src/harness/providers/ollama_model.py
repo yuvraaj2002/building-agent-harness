@@ -223,13 +223,8 @@ class OllamaModel:
             body["format"] = response_schema.model_json_schema()
         return body
 
-    def preflight(
-        self,
-        messages: list[Message],
-        on_context: Callable[[ContextSnapshot], None] | None = None,
-    ) -> bool:
-        """Render without inference and check the prompt against the active allocation."""
-        body = self.request_body(messages)
+    def render_prompt(self, body: dict[str, Any]) -> str:
+        """Ask Ollama to render a prepared chat request without generating."""
         response = self._client.post(f"{self.host}/api/chat", json={
             **body, "stream": False, "_debug_render_only": True,
         })
@@ -237,6 +232,15 @@ class OllamaModel:
         rendered = response.json().get("_debug_info", {}).get("rendered_template")
         if not isinstance(rendered, str):
             raise ContextCountingUnavailable("Ollama did not return a rendered prompt; preflight is unavailable.")
+        return rendered
+
+    def preflight(
+        self,
+        messages: list[Message],
+        on_context: Callable[[ContextSnapshot], None] | None = None,
+    ) -> bool:
+        """Render without inference and check the prompt against the active allocation."""
+        rendered = self.render_prompt(self.request_body(messages))
         running = self._client.get(f"{self.host}/api/ps")
         running.raise_for_status()
         for loaded in running.json().get("models", []):
