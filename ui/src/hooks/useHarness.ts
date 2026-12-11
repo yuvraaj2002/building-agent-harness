@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createSession,
+  clearSessionHistory,
   deleteSession,
   getSession,
   postMessageStream,
@@ -328,6 +329,25 @@ export function useHarness() {
     }
   }, [sessions]);
 
+  const clearHistory = useCallback(async (sid: string): Promise<boolean> => {
+    if (controllers.current.has(sid)) {
+      setError("Wait for this chat's run to finish before clearing its history.");
+      return false;
+    }
+    try {
+      const updated = mapApiSession(await clearSessionHistory(sid), "New session");
+      setSessions((previous) => previous.map((session) =>
+        session.id === sid ? { ...updated, title: "New session" } : session,
+      ));
+      thinking.current.delete(sid);
+      setError(null);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }, [sessions]);
+
   const send = useCallback(
     async (raw: string) => {
       const text = raw.trim();
@@ -465,6 +485,7 @@ export function useHarness() {
     selectSession: setActiveId,
     newSession,
     changeSessionModel,
+    clearHistory,
     removeSession,
     send,
     disconnect,

@@ -39,6 +39,11 @@ without a repository use `<data-root>/unbound/sessions/<session-id>/transcript.j
 Creation errors clean up the new transcript and worktree. Session deletion also
 removes the transcript, while retaining worktree files as before.
 
+The explicit `Transcript.clear()` operation truncates a transcript under its
+exclusive file lock and fsyncs the empty file. The `/sessions/{id}/clear`
+endpoint uses it together with clearing SQLite messages and context state. This
+is an intentional exception to ordinary append-only transcript handling.
+
 SQLite and the filesystem do not share an atomic transaction: abrupt process
 termination during creation/deletion may leave an orphaned file. Automatic crash
 reconciliation is not implemented. Changing the data root or moving the source

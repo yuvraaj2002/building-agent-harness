@@ -46,5 +46,5 @@ in this test. Do not equate tool use or a `done: ok` event with verified correct
 The model card also cautions against using this particular model for programming.
 
 Contract tests verify the LiquidAI history format, argument quoting, preserved
-observations, and unchanged structured serialization for Qwen. Existing runtime,
-API, deadline, and tool tests remain enabled.
+observations, and provider serialization. Existing runtime, API, deadline, and
+tool tests remain enabled.

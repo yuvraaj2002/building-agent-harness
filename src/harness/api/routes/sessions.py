@@ -114,6 +114,39 @@ def update_session_model(
     return session
 
 
+@router.post("/{session_id}/clear", response_model=Session)
+def clear_session_history(
+    session_id: str,
+    store: SessionStore = Depends(get_session_store),
+    transcripts: TranscriptStore = Depends(get_transcript_store),
+) -> Session:
+    """Clear a session's messages and transcript while retaining the session."""
+    try:
+        session = store.clear_history(
+            session_id,
+            before_commit=lambda current: transcripts.open_session(
+                workspace_root=current.source_repo or current.workspace,
+                session_id=current.id,
+            ).clear(),
+        )
+    except SessionInUseError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": "run_in_progress"},
+        ) from None
+    except (OSError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": "transcript_clear_failed", "message": str(exc)},
+        ) from exc
+    if session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"session not found: {session_id}",
+        )
+    return session
+
+
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_session(
     session_id: str,

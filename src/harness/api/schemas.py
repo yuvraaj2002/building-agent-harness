@@ -1,6 +1,15 @@
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
+from harness.providers import DEFAULT_MODEL
 from harness.runtime import DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
+
+
+def _supported_model(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if value.strip().removesuffix(":latest").casefold() != DEFAULT_MODEL.removesuffix(":latest").casefold():
+        raise ValueError(f"Only {DEFAULT_MODEL} is currently supported.")
+    return DEFAULT_MODEL
 
 
 class CreateSessionRequest(BaseModel):
@@ -12,8 +21,13 @@ class CreateSessionRequest(BaseModel):
     )
     model: str | None = Field(
         default=None,
-        description="Optional model label stored on the session (e.g. qwen3:4b).",
+        description=f"Optional model label; currently only {DEFAULT_MODEL} is supported.",
     )
+
+    @field_validator("model")
+    @classmethod
+    def validate_model(cls, value: str | None) -> str | None:
+        return _supported_model(value)
 
     baseline_sha: str | None = Field(
         default=None, pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
@@ -48,4 +62,9 @@ class UpdateSessionModelRequest(BaseModel):
     """Body for PATCH /sessions/{session_id}/model."""
 
     model: str = Field(min_length=1, max_length=200, description="Ollama model ID for subsequent queries.")
+
+    @field_validator("model")
+    @classmethod
+    def validate_model(cls, value: str) -> str:
+        return _supported_model(value) or DEFAULT_MODEL
 

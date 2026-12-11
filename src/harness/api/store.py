@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
+from harness.providers import DEFAULT_MODEL
 from harness.types import Session
 
 _SCHEMA = """
@@ -46,6 +48,14 @@ class SessionStore:
                     self._conn.execute(f"ALTER TABLE sessions ADD COLUMN {column} TEXT")
             if "context_json" not in columns:
                 self._conn.execute("ALTER TABLE sessions ADD COLUMN context_json TEXT")
+            rows = self._conn.execute("SELECT id, model FROM sessions WHERE model IS NOT NULL").fetchall()
+            for row in rows:
+                model = row["model"]
+                if model.strip().removesuffix(":latest").casefold() != DEFAULT_MODEL.removesuffix(":latest").casefold():
+                    self._conn.execute(
+                        "UPDATE sessions SET model = ?, context_json = NULL WHERE id = ?",
+                        (DEFAULT_MODEL, row["id"]),
+                    )
             self._conn.commit()
 
     def close(self) -> None:
@@ -105,6 +115,32 @@ class SessionStore:
             cursor = self._conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             self._conn.commit()
             return cursor.rowcount > 0
+
+    def clear_history(self, session_id: str, *, before_commit: Callable[[Session], None]) -> Session | None:
+        """Clear message/context state while preventing a concurrent run claim."""
+        with self._lock:
+            if session_id in self._busy:
+                raise SessionInUseError(session_id)
+            row = self._conn.execute(
+                "SELECT * FROM sessions WHERE id = ?", (session_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            session = self._row_to_session(row)
+            session.messages = []
+            session.context = None
+            session.input_tokens = 0
+            session.output_tokens = 0
+            session.touch()
+            # SQLite and the JSONL file cannot share one transaction. Clear the
+            # transcript while holding the run guard, then persist empty history.
+            before_commit(session)
+            self._conn.execute(
+                "UPDATE sessions SET messages_json = '[]', context_json = NULL, input_tokens = 0, output_tokens = 0, updated_at = ? WHERE id = ?",
+                (session.updated_at.isoformat(), session_id),
+            )
+            self._conn.commit()
+            return session
 
     def update_model(self, session_id: str, model: str) -> Session | None:
         """Persist a session's model when it has no active run."""

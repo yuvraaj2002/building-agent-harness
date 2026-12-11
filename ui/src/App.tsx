@@ -184,10 +184,8 @@ function SettingsDialog({
         </div>
         <div className="settings-field">
           <label htmlFor="setup-model">Ollama model</label>
-          <input id="setup-model" required disabled={saving} value={values.model}
-            onChange={(event) => setValues({ ...values, model: event.target.value })}
-            placeholder="qwen3:4b" />
-          <small>Use the exact name of a model installed in your local Ollama.</small>
+          <input id="setup-model" required disabled={saving} value={values.model} readOnly />
+          <small>Harness currently uses LiquidAI LFM 2.5 through your local Ollama.</small>
         </div>
         <div aria-live="polite">
           {inspecting && <p>Inspecting repository…</p>}
@@ -315,11 +313,18 @@ export default function App() {
   }, [currentRepo, settingsOpen, deleteTarget]);
   const executeCommand = (name: SlashCommandName) => {
     if (!session || busy) return;
-    const commands: Record<SlashCommandName, () => void> = {
+    const commands: Record<SlashCommandName, () => void | Promise<void>> = {
       "/context": () => setContextSessionId(session.id),
+      "/clear": async () => {
+        if (!window.confirm("Clear all conversation history for this session? This cannot be undone.")) return;
+        if (await harness.clearHistory(session.id)) {
+          setDraft("");
+          setContextSessionId(null);
+        }
+      },
       "/model": () => setModelDialogOpen(true),
     };
-    commands[name]();
+    void commands[name]();
     setDraft("");
   };
   const submit = () => {

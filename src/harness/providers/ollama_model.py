@@ -16,7 +16,7 @@ from harness.tools import ToolRegistry
 from harness.types import Message, TokenUsage, ToolCall, ToolSpec
 
 DEFAULT_HOST = "http://localhost:11434"
-DEFAULT_MODEL = "qwen3:4b"
+DEFAULT_MODEL = "LiquidAI/lfm2.5-1.2b-instruct:latest"
 
 
 def tool_specs_to_ollama(specs: list[ToolSpec]) -> list[dict[str, object]]:
@@ -151,7 +151,7 @@ def response_to_message(data: dict[str, Any]) -> Message:
 
 
 def strip_leaked_thinking(content: str) -> str:
-    """Remove qwen-style thinking that leaked into content (</think> / <think>)."""
+    """Remove hidden reasoning tags that leaked into visible content."""
     lower = content.lower()
     marker = "</think>"
     idx = lower.rfind(marker)

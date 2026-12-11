@@ -1,8 +1,5 @@
-export const DEFAULT_MODEL =
-  (import.meta.env.VITE_HARNESS_MODEL as string | undefined)?.trim() ||
-  "qwen3:4b";
+export const DEFAULT_MODEL = "LiquidAI/lfm2.5-1.2b-instruct:latest";
 export const MODEL_OPTIONS = [
-  { id: "qwen3:4b", label: "Qwen 3 · 4B" },
   {
     id: "LiquidAI/lfm2.5-1.2b-instruct:latest",
     label: "LiquidAI LFM 2.5 · 1.2B",
@@ -29,7 +26,7 @@ export function readPreferences(): Preferences {
           ? value.repo
           : defaults.repo,
       model:
-        typeof value.model === "string" && value.model.trim()
+        typeof value.model === "string" && MODEL_OPTIONS.some((option) => option.id === value.model)
           ? value.model
           : defaults.model,
     };

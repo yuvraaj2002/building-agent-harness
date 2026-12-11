@@ -28,7 +28,7 @@ class Session(BaseModel):
     )
     model: str | None = Field(
         default=None,
-        description="Model / provider label for this session (e.g. qwen3:4b).",
+        description="Model / provider label for this session (currently LiquidAI LFM 2.5).",
     )
     workspace: str | None = Field(
         default=None,

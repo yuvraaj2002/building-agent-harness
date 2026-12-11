@@ -29,6 +29,7 @@ Keep this file updated as endpoints land. Design context: [ui-sse-bridge-plan.md
 | `POST` | `/sessions` | Live |
 | `GET` | `/sessions/{session_id}` | Live |
 | `PATCH` | `/sessions/{session_id}/model` | Live |
+| `POST` | `/sessions/{session_id}/clear` | Live |
 | `GET` | `/sessions/{session_id}/context` | Live |
 | `POST` | `/sessions/{session_id}/messages` | Live (SSE) |
 | `POST` | `/sessions/{session_id}/cancel` | Planned |
@@ -85,7 +86,8 @@ Inspect a local Git repository without changing files, creating a session or cre
 
 ### `PATCH /sessions/{session_id}/model`
 
-Set the model stored for this session. New queries use that model; existing
+Set the model stored for this session. Currently only
+`LiquidAI/lfm2.5-1.2b-instruct:latest` is supported. New queries use that model; existing
 conversation messages remain in the session. The previous context snapshot is
 cleared because it was measured for the old model. The request is rejected with
 `409` while a query is running, and returns `404` for a missing session.
@@ -93,7 +95,7 @@ cleared because it was measured for the old model. The request is rejected with
 **Request**
 
 ```json
-{ "model": "qwen3:4b" }
+{ "model": "LiquidAI/lfm2.5-1.2b-instruct:latest" }
 ```
 
 **Response `200`**: the updated session object, including the selected `model`.
@@ -111,7 +113,7 @@ Create a session and persist it in SQLite. With `repo`, create a detached, sessi
   "repo": "/path/to/project",
   "baseline_sha": "0123456789abcdef0123456789abcdef01234567",
   "exclude_local_changes": true,
-  "model": "qwen3:4b"
+  "model": "LiquidAI/lfm2.5-1.2b-instruct:latest"
 }
 ```
 
@@ -132,7 +134,7 @@ Create a session and persist it in SQLite. With `repo`, create a detached, sessi
   "messages": [],
   "created_at": "2026-12-08T05:30:00+00:00",
   "updated_at": "2026-12-08T05:30:00+00:00",
-  "model": "qwen3:4b",
+  "model": "LiquidAI/lfm2.5-1.2b-instruct:latest",
   "workspace": "/absolute/state/workspaces/8f3c…",
   "source_repo": "/path/to/project",
   "baseline_sha": "0123456789abcdef0123456789abcdef01234567",
@@ -174,7 +176,7 @@ INSPECTION=$(curl -fsS -X POST http://127.0.0.1:8000/workspaces/inspect \
   -H 'content-type: application/json' -d '{"path":"/path/to/project"}')
 SHA=$(printf '%s' "$INSPECTION" | jq -r .head)
 jq -n --arg repo /path/to/project --arg sha "$SHA" \
-  '{repo:$repo,baseline_sha:$sha,exclude_local_changes:false,model:"qwen3:4b"}' | \
+  '{repo:$repo,baseline_sha:$sha,exclude_local_changes:false,model:"LiquidAI/lfm2.5-1.2b-instruct:latest"}' | \
   curl -fsS -X POST http://127.0.0.1:8000/sessions \
     -H 'content-type: application/json' --data-binary @-
 ```
@@ -247,10 +249,10 @@ Uses `session.model`:
 
 | `session.model` | Backend |
 |-----------------|---------|
-| omitted / `""` | `OllamaModel` with default `qwen3:4b` |
-| any other string (e.g. `qwen3:4b`) | `OllamaModel` (`OLLAMA_HOST`, default `http://localhost:11434`) |
+| omitted / `""` | `OllamaModel` with default `LiquidAI/lfm2.5-1.2b-instruct:latest` |
+| `LiquidAI/lfm2.5-1.2b-instruct:latest` | `OllamaModel` (`OLLAMA_HOST`, default `http://localhost:11434`) |
 
-UI default is `qwen3:4b` (`VITE_HARNESS_MODEL` to select another installed Ollama model).
+The UI and API accept only `LiquidAI/lfm2.5-1.2b-instruct:latest`.
 
 Workspace tools (`list_files`, `read_file`, `search_files`, `git_diff`) are bound to `session.workspace`, the managed worktree for new repository sessions. `source_repo` identifies the original repository and is not used as the tools’ root.
 
@@ -364,7 +366,7 @@ data: {"run_id":"…","status":"ok"}
 ```bash
 SID=$(curl -s -X POST http://127.0.0.1:8000/sessions \
   -H 'content-type: application/json' \
-  -d '{"repo":"/path/to/project","baseline_sha":"<full inspected commit SHA>","exclude_local_changes":false,"model":"qwen3:4b"}' | jq -r .id)
+  -d '{"repo":"/path/to/project","baseline_sha":"<full inspected commit SHA>","exclude_local_changes":false,"model":"LiquidAI/lfm2.5-1.2b-instruct:latest"}' | jq -r .id)
 
 curl -N -X POST "http://127.0.0.1:8000/sessions/$SID/messages" \
   -H 'content-type: application/json' \
@@ -398,7 +400,7 @@ Request cooperative cancel of the active run. UI Stop button should call this.
 3. On Send: `POST /sessions/{id}/messages` → consume SSE events into transcript.
 4. On Stop: `POST /sessions/{id}/cancel` (when implemented).
 5. On message `409`: show “run in progress”. On session-creation dirty-state `409`: keep the dialog open, recheck the repository and request exclusion acknowledgment.
-6. Dev: Vite proxies `/api` → `:8000`; CORS allows `http://127.0.0.1:5173` / `localhost:5173`. Optional `VITE_API_BASE` / `VITE_HARNESS_MODEL`.
+6. Dev: Vite proxies `/api` → `:8000`; CORS allows `http://127.0.0.1:5173` / `localhost:5173`. Optional `VITE_API_BASE`.
 
 ---
 
@@ -493,6 +495,23 @@ removes the chat from browser history only after success. Deleting the active
 chat selects another; deleting the last chat opens a fresh empty session. Errors
 leave the original chat visible. Another client's prior deletion (404) is treated
 as locally complete. Running chats cannot be deleted from the UI.
+
+### `POST /sessions/{session_id}/clear`
+
+Clears the session's conversation history while retaining the session record,
+model selection, and workspace. The endpoint empties `messages` in SQLite,
+clears the saved context snapshot, and truncates that session's
+`transcript.jsonl` to zero bytes under its exclusive file lock. Cumulative token
+usage is reset to zero so the existing session starts fresh. The browser's
+`/clear` slash command asks for confirmation before calling this endpoint; it
+is not sent to the model.
+
+Returns the updated session (**200**), **404** if the session does not exist,
+and **409** with `detail: {"error": "run_in_progress"}` while a run or
+in-flight operation is finishing. SQLite and the transcript file cannot share
+an atomic transaction, so a process or storage failure between the two writes
+can leave them out of sync. The endpoint serializes the operation against
+in-process run claims and transcript appends.
 
 ### Token usage
 

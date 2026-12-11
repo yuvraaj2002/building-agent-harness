@@ -20,8 +20,8 @@ npm run dev
 ```
 
 Open http://127.0.0.1:5173. Vite proxies `/api` to `127.0.0.1:8000`.
-`VITE_API_BASE` overrides that URL; `VITE_HARNESS_MODEL` changes the initial model
-(default `qwen3:4b`). Configure the workspace path in Settings. Model step and
+`VITE_API_BASE` overrides that URL. Harness currently uses
+`LiquidAI/lfm2.5-1.2b-instruct:latest`. Configure the workspace path in Settings. Model step and
 run-time limits stay on the API.
 Choose the model directly in the composer. Ollama must be running with the chosen
 model installed.
@@ -97,6 +97,11 @@ output reservation and compaction threshold/status. Refresh fetches the saved
 measurement again; it does not run inference. New sessions show an unmeasured
 state, and failed requests show Retry. Close with Escape or the close controls.
 Context meters no longer appear below responses or the composer.
+
+Type `/clear` and press Enter to clear the current session's messages and its
+`transcript.jsonl` contents while retaining the session and workspace. The UI
+asks for confirmation and calls `POST /sessions/{session_id}/clear`; a session
+with a run in progress cannot be cleared.
 
 Typing `/` opens the available-command picker. Continue typing to filter; use
 ↑/↓ and Enter or click a command to run it. Tab completes its name without

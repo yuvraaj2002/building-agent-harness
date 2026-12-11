@@ -12,9 +12,7 @@ export function ModelDialog({ model, onClose, onSelect }: {
   const [selected, setSelected] = useState(model);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const options = MODEL_OPTIONS.some((option) => option.id === model)
-    ? MODEL_OPTIONS
-    : [...MODEL_OPTIONS, { id: model, label: model }];
+  const options = MODEL_OPTIONS;
 
   useEffect(() => {
     const element = dialog.current;

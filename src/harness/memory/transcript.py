@@ -92,6 +92,14 @@ class Transcript:
             stream.flush()
             os.fsync(stream.fileno())
 
+    def clear(self) -> None:
+        """Explicitly clear all events under the transcript's exclusive lock."""
+        with self._locked_stream(writing=True) as stream:
+            stream.seek(0)
+            stream.truncate(0)
+            stream.flush()
+            os.fsync(stream.fileno())
+
     def read_events(self) -> list[TranscriptEvent]:
         """Read complete events under a shared lock; never repair partial data."""
         with self._locked_stream(writing=False) as stream:

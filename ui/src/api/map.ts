@@ -7,7 +7,7 @@ function parseTime(iso: string): number {
   return Number.isFinite(ms) ? ms : Date.now();
 }
 
-/** Drop qwen thinking that leaked into assistant content before </think>. */
+/** Drop hidden reasoning that leaked into assistant content. */
 export function stripLeakedThinking(content: string): string {
   const lower = content.toLowerCase();
   const marker = "</think>";
@@ -93,7 +93,7 @@ export function mapApiSession(api: ApiSession, titleHint?: string): Session {
   return {
     id: api.id,
     title: titleHint ?? deriveTitle(messages),
-    model: api.model?.trim() || "qwen3:4b",
+    model: api.model?.trim() || "LiquidAI/lfm2.5-1.2b-instruct:latest",
     messages,
     workspace: api.workspace ?? undefined,
     source_repo: api.source_repo ?? undefined,

@@ -57,6 +57,17 @@ export async function updateSessionModel(sessionId: string, model: string): Prom
   return response.json() as Promise<ApiSession>;
 }
 
+export async function clearSessionHistory(sessionId: string): Promise<ApiSession> {
+  const response = await fetch(
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/clear`,
+    { method: "POST" },
+  );
+  if (response.status === 409)
+    throw new Error("Wait for this chat's run to finish before clearing its history.");
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<ApiSession>;
+}
+
 export async function deleteSession(sessionId: string): Promise<void> {
   const response = await fetch(
     `${API_BASE}/sessions/${encodeURIComponent(sessionId)}`,
