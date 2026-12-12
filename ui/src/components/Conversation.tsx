@@ -16,7 +16,6 @@ import type {
   ToolCall,
 } from "../types";
 import { groupTurns } from "../lib/transcript";
-import { MODEL_OPTIONS } from "../config";
 import { Markdown } from "./Markdown";
 
 export function Mark({ small = false }: { small?: boolean }) {
@@ -74,14 +73,35 @@ function ToolTrace({
     </details>
   );
 }
+function RunTimer({ startedAt }: { startedAt: number }) {
+  const [seconds, setSeconds] = useState(() =>
+    Math.floor((performance.now() - startedAt) / 1000) + 1,
+  );
+  useEffect(() => {
+    let timeout: number;
+    function tick() {
+      const elapsed = performance.now() - startedAt;
+      const wholeSeconds = Math.floor(elapsed / 1000);
+      setSeconds(wholeSeconds + 1);
+      timeout = window.setTimeout(tick, (wholeSeconds + 1) * 1000 - elapsed);
+    }
+    tick();
+    return () => window.clearTimeout(timeout);
+  }, [startedAt]);
+
+  return (
+    <span className="run-timer" role="timer" aria-label="Elapsed time">
+      {seconds >= 60 && `${Math.floor(seconds / 60)}m `}{seconds % 60}s
+    </span>
+  );
+}
+
 function AssistantTurn({
   messages,
   run,
-  model,
 }: {
   messages: Message[];
   run?: RunState;
-  model: string;
 }) {
   const results = messages.filter((m) => m.role === "tool");
   const timedOut = messages.some((m) => m.stop_reason === "run_timeout");
@@ -103,10 +123,10 @@ function AssistantTurn({
   );
   return (
     <section className="assistant-turn">
-      <div className="assistant-label">
+      <div className="assistant-label" data-working={Boolean(run)}>
         <Mark small />
         <span>Harness</span>
-        <span className="model-label">{MODEL_OPTIONS.find((option) => option.id === model)?.label ?? model}</span>
+        {run && <RunTimer startedAt={run.startedAt} />}
       </div>
       <div className="assistant-body">
         {messages
@@ -223,6 +243,10 @@ export function Conversation({
   const container = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const turns = groupTurns(session.messages);
+  // Keep the header mounted when the first streamed message arrives.
+  if (run && turns.at(-1)?.kind !== "run") {
+    turns.push({ kind: "run", key: "pending", messages: [] });
+  }
   useEffect(() => {
     if (nearBottom.current)
       container.current?.scrollTo({
@@ -258,15 +282,11 @@ export function Conversation({
             </div>
           ) : (
             <AssistantTurn
-              key={turn.key}
+              key={`reply-${turns[index - 1]?.key ?? turn.key}`}
               messages={turn.messages}
               run={index === turns.length - 1 ? run : undefined}
-              model={session.model}
             />
           ),
-        )}
-        {run && turns.at(-1)?.kind !== "run" && (
-          <AssistantTurn messages={[]} run={run} model={session.model} />
         )}
       </div>
     </div>

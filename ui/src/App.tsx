@@ -260,6 +260,7 @@ export default function App() {
     send,
   } = harness;
   const busy = Boolean(activeRun);
+  const texture = useRef<HTMLDivElement>(null);
   const empty = !session?.messages.length;
   const currentRepo = session?.source_repo || session?.workspace || preferences.repo;
   const currentModel = session?.model || preferences.model;
@@ -319,7 +320,6 @@ export default function App() {
     const commands: Record<SlashCommandName, () => void | Promise<void>> = {
       "/context": () => setContextSessionId(session.id),
       "/clear": async () => {
-        if (!window.confirm("Clear all conversation history for this session? This cannot be undone.")) return;
         if (await harness.clearHistory(session.id)) {
           setDraft("");
           setContextSessionId(null);
@@ -511,30 +511,23 @@ export default function App() {
           </div>
         </div>
         <div className="sidebar-bottom">
-          {session?.baseline_sha && (
-            <div className="working-copy" title={session.workspace}>
-              <GitCommitHorizontal size={16} />Working copy <code>{session.baseline_sha.slice(0, 8)}</code>
-            </div>
-          )}
-          <div className="local-note" role="status">
-            <span
-              className={`status-dot ${error ? "offline" : booting ? "connecting" : busy ? "busy" : ""}`}
-            />
-            <span>
-              {booting
-                ? "Connecting to your harness"
-                : error
-                  ? "Connection needs attention"
-                  : busy ? "Agent working" : "Local server connected"}
-            </span>
-          </div>
-
           <button
             className="nav-item settings-link"
+            aria-label="Workspace settings"
+            title={session?.workspace}
             onClick={() => setSettingsOpen(true)}
           >
-            <Settings2 size={16} />
-            <span>Workspace settings</span>
+            <Settings2 size={18} />
+            <span>
+              Workspace settings
+              {session?.baseline_sha && (
+                <span className="working-copy">
+                  <GitCommitHorizontal size={13} /> Base commit
+                  <code>{session.baseline_sha.slice(0, 8)}</code>
+                </span>
+              )}
+            </span>
+            <ChevronRight size={14} />
           </button>
         </div>
       </aside>
@@ -618,7 +611,18 @@ export default function App() {
           </div>
         )}
         <div className="session-content">
-          <div className={`main-stage ${empty ? "is-empty" : ""}`}>
+          <div
+            className={`main-stage ${empty ? "is-empty" : ""}`}
+            onPointerMove={(event) => {
+              const grid = texture.current;
+              if (!grid || event.pointerType !== "mouse" ||
+                  window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+              const bounds = grid.getBoundingClientRect();
+              grid.style.setProperty("--spot", `${event.clientX - bounds.left}px ${event.clientY - bounds.top}px`);
+            }}
+            onPointerLeave={() => texture.current?.style.removeProperty("--spot")}
+          >
+            <div ref={texture} className="stage-grid" data-working={busy} aria-hidden="true" />
             {empty && !session?.workspace ? (
               <WelcomeScreen night={theme === "dark"} booting={booting} onStart={chooseWorkspace} />
             ) : empty ? (

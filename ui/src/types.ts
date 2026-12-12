@@ -78,6 +78,7 @@ export interface Session {
 export type RunPhase = "thinking" | "tool" | "streaming" | "compacting";
 
 export interface RunState {
+  startedAt: number;
   phase: RunPhase;
   step: number;
   /** Live model thinking text streamed via SSE deltas. */

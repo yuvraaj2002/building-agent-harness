@@ -147,7 +147,7 @@ export function useHarness() {
   );
 
   const applyEvent = useCallback(
-    (sid: string, event: SseEvent) => {
+    (sid: string, event: SseEvent, startedAt: number) => {
       const data = event.data;
       if (event.event === "context_updated") {
         setSessions((previous) => previous.map((session) =>
@@ -158,7 +158,7 @@ export function useHarness() {
       if (event.event === "compaction_started") {
         setRuns((previous) => ({
           ...previous,
-          [sid]: { phase: "compacting", step: previous[sid]?.step ?? 1 },
+          [sid]: { startedAt, phase: "compacting", step: previous[sid]?.step ?? 1 },
         }));
         return;
       }
@@ -182,6 +182,7 @@ export function useHarness() {
         setRuns((previous) => ({
           ...previous,
           [sid]: {
+            startedAt,
             phase: "thinking",
             step: previous[sid]?.step ?? 1,
             thinking: text,
@@ -198,7 +199,7 @@ export function useHarness() {
         const trace = takeThinking();
         setRuns((previous) => ({
           ...previous,
-          [sid]: { phase: "tool", step: previous[sid]?.step ?? 1 },
+          [sid]: { startedAt, phase: "tool", step: previous[sid]?.step ?? 1 },
         }));
         const call: ToolCall = {
           id: String(data.id),
@@ -260,7 +261,7 @@ export function useHarness() {
         const isDelta = data.delta != null;
         setRuns((previous) => ({
           ...previous,
-          [sid]: { phase: "streaming", step: previous[sid]?.step ?? 1 },
+          [sid]: { startedAt, phase: "streaming", step: previous[sid]?.step ?? 1 },
         }));
         updateMessages(sid, (messages) => {
           const last = messages.at(-1);
@@ -383,10 +384,11 @@ export function useHarness() {
             s.id === sid ? { ...s, title: text.slice(0, 46) } : s,
           ),
         );
+      const startedAt = performance.now();
       append(sid, optimisticUserMessage(text));
       setRuns((previous) => ({
         ...previous,
-        [sid]: { phase: "thinking", step: 1 },
+        [sid]: { startedAt, phase: "thinking", step: 1 },
       }));
       const streamed: SseEvent[] = [];
       try {
@@ -395,7 +397,7 @@ export function useHarness() {
           skillName,
           onEvent: (event) => {
             streamed.push(event);
-            applyEvent(sid, event);
+            applyEvent(sid, event, startedAt);
           },
         });
         // Hydrate persisted budget metadata and actual results; retain thinking,
