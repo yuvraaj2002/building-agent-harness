@@ -12,7 +12,7 @@ from harness.providers.model import Model
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
 from harness.skills import SkillRegistry
 from harness.tools import ToolRegistry, build_default_registry
-from harness.types import Session, ToolSpec
+from harness.types import Session
 from harness.types.context import ContextSnapshot
 from harness.types.message import Message
 from harness.types.tool_result import ToolError
@@ -42,24 +42,9 @@ def build_runtime_for_session(
 
     label = (session.model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     host = os.environ.get("OLLAMA_HOST", DEFAULT_HOST)
-    skills = SkillRegistry.from_environment()
-    skill_catalog = ""
-    if skills is not None:
-        skill_catalog = skills.catalog()
-        if skill_catalog:
-            registry.register(ToolSpec(
-                name="load_skill",
-                description="Read instructions for a skill listed in Available skills.",
-                parameters={
-                    "type": "object",
-                    "additionalProperties": False,
-                    "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 64}},
-                    "required": ["name"],
-                },
-                handler=skills.load,
-            ))
     selected_skill = None
     if skill_name is not None:
+        skills = SkillRegistry.from_environment()
         if skills is None:
             raise ToolError("not_found", f"unknown skill: {skill_name}")
         try:
@@ -69,7 +54,7 @@ def build_runtime_for_session(
         except (OSError, UnicodeError) as exc:
             raise ToolError("io_error", f"could not read skill: {skill_name}") from exc
         selected_skill = (skill_name, instructions)
-    model = OllamaModel(registry, model=label, host=host, skill_catalog=skill_catalog)
+    model = OllamaModel(registry, model=label, host=host)
     compactor = ContextCompactor(model, model=label)
 
     def preview_compaction(messages: list[Message], context: ContextSnapshot) -> ContextCompaction | None:

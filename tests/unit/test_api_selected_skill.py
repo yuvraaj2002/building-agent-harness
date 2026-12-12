@@ -42,6 +42,7 @@ def test_turn_loads_selected_skill_before_preflight_and_generation(tmp_path, mon
             lambda registry, **kwargs: OllamaModel(registry, client=ollama_client, **kwargs),
         )
         with TestClient(create_app()) as client:
+            assert client.get("/skills").json() == [{"name": "sample", "description": "A sample skill."}]
             sid = client.post("/sessions", json={}).json()["id"]
             url = f"/sessions/{sid}/messages"
             missing = client.post(url, json={"content": "Explain caching.", "skill_name": "removed"})
@@ -55,15 +56,17 @@ def test_turn_loads_selected_skill_before_preflight_and_generation(tmp_path, mon
             preflight, generation = chats
             assert preflight["_debug_render_only"]
             assert preflight["messages"] == generation["messages"]
-            system, user, call, result = generation["messages"]
-            assert "A sample skill." in system["content"]
+            system, user = generation["messages"]
+            assert system["role"] == "system"
+            assert "User-selected skill (sample) for this turn:" in system["content"]
+            assert "Use a numbered example." in system["content"]
+            assert "A sample skill." not in system["content"]
             assert user["content"] == "Explain caching."
-            assert call["tool_calls"][0]["function"] == {"name": "load_skill", "arguments": {"name": "sample"}}
-            assert result == {"role": "tool", "tool_name": "load_skill", "content": "Use a numbered example."}
+            assert all(tool["function"]["name"] != "load_skill" for tool in generation.get("tools", []))
             persisted = client.get(f"/sessions/{sid}").json()["messages"]
             assert [message["role"] for message in persisted] == ["user", "assistant"]
             assert persisted[0]["content"] == "Explain caching."
 
             followup = client.post(url, json={"content": "What else?"})
             assert '"status": "ok"' in followup.text
-            assert not any(message["role"] == "tool" for message in chats[-1]["messages"])
+            assert all("Use a numbered example." not in message["content"] for message in chats[-1]["messages"])

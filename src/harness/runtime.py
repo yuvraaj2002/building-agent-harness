@@ -5,7 +5,6 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future, wait
 from typing import TypeVar
-from uuid import uuid4
 
 from harness.enums import RoleEnum
 from harness.memory.context_compaction import ContextCompaction
@@ -75,15 +74,6 @@ class AgentRuntime:
     ) -> list[Message]:
         """Process one user turn by alternating model calls and tool results."""
         produced: list[Message] = []
-        turn_start = len(session.messages)
-        loaded_skill: list[Message] = []
-        if self.selected_skill is not None:
-            name, instructions = self.selected_skill
-            call = ToolCall(id=str(uuid4()), name="load_skill", arguments={"name": name})
-            loaded_skill = [
-                Message(role=RoleEnum.ASSISTANT, tool_calls=[call]),
-                Message(role=RoleEnum.TOOL, name=call.name, content=instructions),
-            ]
         model_responses: list[Message] = []
         self.last_run_usage = None
         expires_at = time.monotonic() + self.max_run_seconds
@@ -163,8 +153,11 @@ class AgentRuntime:
                 response = None
                 # Isolate the transcript from late model completions/mutations.
                 history = [message.model_copy(deep=True) for message in session.messages]
-                # Present the user-triggered load in Ollama's regular tool format for this turn.
-                history[turn_start:turn_start] = [message.model_copy(deep=True) for message in loaded_skill]
+                if self.selected_skill is not None:
+                    name, instructions = self.selected_skill
+                    history.insert(0, Message(
+                        role=RoleEnum.SYSTEM, content=f"User-selected skill ({name}) for this turn:\n{instructions}",
+                    ))
                 measured_context = None
                 if self.preflight is not None:
                     # Collect telemetry locally. Only the runtime thread updates the session.
@@ -189,7 +182,8 @@ class AgentRuntime:
 
                         emit(SessionEventType.COMPACTION_STARTED, {"model": measured_context.model})
                         try:
-                            summary = run_operation(lambda: preview(history, measured_context))
+                            preview_history = history[1:] if self.selected_skill is not None else history
+                            summary = run_operation(lambda: preview(preview_history, measured_context))
                         except Exception as exc:
                             notice.compaction_preview = (
                                 "Compaction preview exceeded the run deadline." if exc is deadline_error

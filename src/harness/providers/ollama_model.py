@@ -43,6 +43,9 @@ def messages_to_ollama(
     """Map harness messages to the Ollama chat format."""
     # LFM2.5's template reads assistant content and ignores tool_calls.
     content_tool_calls = (model or "").rsplit("/", 1)[-1].lower().startswith("lfm2.5")
+    if messages and messages[0].role == RoleEnum.SYSTEM:
+        system_prompt += "\n\n" + messages[0].content
+        messages = messages[1:]
     payload: list[dict[str, object]] = [{"role": "system", "content": system_prompt}]
 
     for message in messages:
@@ -128,13 +131,11 @@ class OllamaModel:
         timeout: float = 300.0,
         client: httpx.Client | None = None,
         think: bool = True,
-        skill_catalog: str = "",
     ) -> None:
         self.registry = registry if registry is not None else ToolRegistry()
         self.model = model
         self.host = host.rstrip("/")
         self.think = think
-        self.skill_catalog = skill_catalog
         self._owns_client = client is None
         self._client = client or httpx.Client(timeout=timeout)
 
@@ -155,11 +156,6 @@ class OllamaModel:
         model_id = self.model if model is None else model
         if think is None:
             think = self.think if response_schema is None else False
-        if self.skill_catalog and response_schema is None and system_prompt == SYSTEM_PROMPT:
-            system_prompt += (
-                "\n\nAvailable skills:\n" + self.skill_catalog
-                + "\nUse load_skill for relevant skills whose instructions are not already loaded."
-            )
         body = {
             "model": model_id,
             "messages": messages_to_ollama(messages, model=model_id, system_prompt=system_prompt),

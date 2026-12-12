@@ -27,9 +27,6 @@ class SkillRegistry:
             for skill in self._skills.values()
         ]
 
-    def catalog(self) -> str:
-        return "\n".join(f"- {skill.name}: {skill.description}" for skill in self._skills.values())
-
     def load(self, name: str) -> str:
         skill = self._skills.get(name)
         if skill is None:
