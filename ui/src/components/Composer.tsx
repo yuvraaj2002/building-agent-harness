@@ -1,18 +1,18 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowUp, CornerDownLeft, Folder, Square } from "lucide-react";
-import { MODEL_OPTIONS, repoName } from "../config";
+import { ArrowUp, CornerDownLeft, Sparkles, Square, X } from "lucide-react";
+import { listSkills, type SkillSummary } from "../api/client";
+import { MODEL_OPTIONS } from "../config";
 import { SLASH_COMMANDS, type SlashCommandName } from "../lib/commands";
 
 interface Props {
   draft: string;
   setDraft: (value: string) => void;
-  onSend: () => void;
+  onSend: (skillName?: string) => void;
   onCommand: (name: SlashCommandName) => void;
   onDisconnect: () => void;
   busy: boolean;
   disabled: boolean;
   model: string;
-  repo: string;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }
 export function Composer({
@@ -24,7 +24,6 @@ export function Composer({
   busy,
   disabled,
   model,
-  repo,
   inputRef,
 }: Props) {
   const composing = useRef(false);
@@ -32,14 +31,55 @@ export function Composer({
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [selected, setSelected] = useState(0);
+  const [skillName, setSkillName] = useState<string>();
+  const [catalog, setCatalog] = useState<SkillSummary[] | null>(null);
+  const [catalogError, setCatalogError] = useState(false);
   const query = draft.trimStart().toLowerCase();
-  const matches = SLASH_COMMANDS.filter((command) => command.name.startsWith(query));
-  const showCommands = focused && !dismissed && !busy && !disabled && /^\/\S*$/.test(query);
+  const skillMode = /^\$[\w-]*$/.test(query);
+  const slashMatches = SLASH_COMMANDS.filter((command) => command.name.startsWith(query));
+  const matches = skillMode
+    ? (catalog ?? []).filter((skill) => skill.name.startsWith(query.slice(1)))
+    : slashMatches;
+  const pickerActive = !dismissed && !busy && !disabled && (skillMode || /^\/\S*$/.test(query));
+  const showPicker = focused && pickerActive;
+  const showSkills = showPicker && skillMode;
   const activeIndex = Math.min(selected, Math.max(0, matches.length - 1));
-  const chooseCommand = (name: SlashCommandName) => {
+  const chooseMatch = (index: number) => {
     setDismissed(true);
-    onCommand(name);
+    if (skillMode) {
+      setSkillName(matches[index].name);
+      setDraft("");
+      inputRef.current?.focus();
+    } else {
+      onCommand(slashMatches[index].name);
+    }
   };
+  const submit = () => {
+    if (busy || disabled || !draft.trim()) return;
+    if (pickerActive && matches.length) {
+      chooseMatch(activeIndex);
+    } else if (!pickerActive || !skillMode) {
+      onSend(skillName);
+      setSkillName(undefined);
+    }
+  };
+  useEffect(() => {
+    if (!showSkills) return;
+    const controller = new AbortController();
+    listSkills(controller.signal).then(
+      (skills) => {
+        if (controller.signal.aborted) return;
+        setCatalog(skills);
+        setCatalogError(false);
+      },
+      () => {
+        if (controller.signal.aborted) return;
+        setCatalog(null);
+        setCatalogError(true);
+      },
+    );
+    return () => controller.abort();
+  }, [showSkills]);
   useEffect(() => {
     const input = inputRef.current;
     if (input) {
@@ -49,46 +89,51 @@ export function Composer({
   }, [draft, inputRef]);
   return (
     <div className="composer-wrap">
-      {showCommands && (
+      {showPicker && (
         <div className="slash-command-menu">
-          <div className="slash-command-heading">Commands <span>↑ ↓ to select · Enter to run · Esc to dismiss</span></div>
-          <div id={listId} role="listbox" aria-label="Slash commands">
+          <div className="slash-command-heading">
+            {skillMode ? "Skills" : "Commands"}
+            <span>↑ ↓ to navigate · Enter to {skillMode ? "select" : "run"} · Esc to dismiss</span>
+          </div>
+          <div id={listId} role="listbox" aria-label={skillMode ? "Skills" : "Slash commands"}>
             {matches.map((command, index) => (
               <button key={command.name} id={`${listId}-${index}`} type="button" role="option"
+                tabIndex={-1}
                 aria-selected={index === activeIndex}
                 className={`slash-command-option ${index === activeIndex ? "active" : ""}`}
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setSelected(index)}
-                onClick={() => chooseCommand(command.name)}>
+                onClick={() => chooseMatch(index)}>
                 <strong>{command.name}</strong><span>{command.description}</span>
               </button>
             ))}
-            {!matches.length && <p className="slash-command-empty" role="status">No matching commands</p>}
           </div>
+          {!matches.length && (
+            <p className="slash-command-empty" role="status">
+              {skillMode
+                ? catalogError ? "Could not load skills" : catalog === null ? "Loading skills…" : "No matching skills"
+                : "No matching commands"}
+            </p>
+          )}
         </div>
       )}
       <form
         className="composer"
         onSubmit={(e) => {
           e.preventDefault();
-          if (busy || disabled || !draft.trim()) return;
-          if (!dismissed && /^\/\S*$/.test(query) && matches.length) {
-            chooseCommand(matches[activeIndex].name);
-          } else {
-            onSend();
-          }
+          submit();
         }}
       >
         <textarea
           ref={inputRef}
           aria-label="Message Harness"
-          placeholder="Ask about your code, or type / for commands…"
+          placeholder="Ask about your code, or type / for commands and $ for skills…"
           rows={2}
           value={draft}
           disabled={disabled}
           aria-autocomplete="list"
-          aria-controls={showCommands ? listId : undefined}
-          aria-activedescendant={showCommands && matches.length ? `${listId}-${activeIndex}` : undefined}
+          aria-controls={showPicker ? listId : undefined}
+          aria-activedescendant={showPicker && matches.length ? `${listId}-${activeIndex}` : undefined}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           onChange={(e) => { setDraft(e.target.value); setSelected(0); setDismissed(false); }}
@@ -100,7 +145,7 @@ export function Composer({
           }}
           onKeyDown={(e) => {
             if (composing.current || e.nativeEvent.isComposing) return;
-            if (showCommands) {
+            if (showPicker) {
               if (e.key === "Escape") {
                 e.preventDefault();
                 e.stopPropagation();
@@ -112,15 +157,13 @@ export function Composer({
                 setSelected((activeIndex + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length);
                 return;
               }
-              if (matches.length && e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                chooseCommand(matches[activeIndex].name);
-                return;
-              }
               if (matches.length && e.key === "Tab" && !e.shiftKey) {
                 e.preventDefault();
-                setDraft(matches[activeIndex].name);
-                setDismissed(true);
+                if (skillMode) chooseMatch(activeIndex);
+                else {
+                  setDraft(matches[activeIndex].name);
+                  setDismissed(true);
+                }
                 return;
               }
             }
@@ -131,7 +174,7 @@ export function Composer({
               !e.nativeEvent.isComposing
             ) {
               e.preventDefault();
-              if (!busy && !disabled && draft.trim()) onSend();
+              submit();
             }
           }}
         />
@@ -143,11 +186,14 @@ export function Composer({
                 {MODEL_OPTIONS.find((option) => option.id === model)?.label ?? model}
               </span>
             </div>
-            <span className="toolbar-divider" />
-            <span className="workspace-tag">
-              <Folder size={13} />
-              {repoName(repo)}
-            </span>
+            {skillName && (
+              <button type="button" className="composer-skill" aria-label={`Remove skill ${skillName}`}
+                title={skillName} onClick={() => { setSkillName(undefined); inputRef.current?.focus(); }}>
+                <Sparkles size={13} aria-hidden="true" />
+                <span>{skillName}</span>
+                <X size={12} aria-hidden="true" />
+              </button>
+            )}
           </div>
           <div className="composer-actions">
             {busy ? (
@@ -174,7 +220,7 @@ export function Composer({
         </div>
       </form>
       <div className="composer-footnote">
-        <span className="composer-command-hint">/context for context usage</span>
+        <span className="composer-command-hint">$ for skills · /context for context usage</span>
         <span className="composer-shortcuts">
           <CornerDownLeft size={11} />
           to send <span className="footnote-dot">·</span> shift + enter for a

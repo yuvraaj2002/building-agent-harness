@@ -1,7 +1,9 @@
 """Discover Agent Skills from an explicitly supplied local directory."""
 
+import os
 import re
 from pathlib import Path
+from typing import Self
 
 import yaml
 
@@ -13,6 +15,17 @@ class SkillRegistry:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve(strict=True)
         self._skills = discover_skills(self._root)
+
+    @classmethod
+    def from_environment(cls) -> Self | None:
+        directory = os.environ.get("HARNESS_SKILLS_DIR")
+        return cls(Path(directory).expanduser()) if directory else None
+
+    def list_metadata(self) -> list[dict[str, str]]:
+        return [
+            {"name": skill.name, "description": skill.description}
+            for skill in self._skills.values()
+        ]
 
     def catalog(self) -> str:
         return "\n".join(f"- {skill.name}: {skill.description}" for skill in self._skills.values())

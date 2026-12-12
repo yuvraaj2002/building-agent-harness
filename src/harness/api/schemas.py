@@ -56,6 +56,9 @@ class CreateMessageRequest(BaseModel):
         description="Overall orchestration deadline in seconds for this user turn.",
     )
     content: str = Field(min_length=1, description="User prompt to append and run.")
+    skill_name: str | None = Field(
+        default=None, min_length=1, max_length=64, description="Optional skill to load for this user turn.",
+    )
 
 
 class UpdateSessionModelRequest(BaseModel):

@@ -26,6 +26,7 @@ Keep this file updated as endpoints land. Design context: [ui-sse-bridge-plan.md
 | Method | Path | Status |
 |--------|------|--------|
 | `GET` | `/health` | Live |
+| `GET` | `/skills` | Live |
 | `POST` | `/workspaces/inspect` | Live |
 | `POST` | `/sessions` | Live |
 | `GET` | `/sessions/{session_id}` | Live |
@@ -42,6 +43,16 @@ Keep this file updated as endpoints land. Design context: [ui-sse-bridge-plan.md
 ### `GET /health`
 
 Liveness check.
+
+### `GET /skills`
+
+Returns an array of skill names and descriptions from the directory configured
+in `HARNESS_SKILLS_DIR` on the API server. An unset directory setting returns
+an empty array.
+
+```json
+[{"name":"explain-concept","description":"Explain a technical concept in plain language with a concrete example."}]
+```
 
 **Response `200`**
 
@@ -245,6 +256,14 @@ curl -s http://127.0.0.1:8000/sessions/<session_id>
 ### `POST /sessions/{session_id}/messages` — **Live**
 
 Append a user message, run `AgentRuntime`, stream progress over **SSE**.
+
+Optionally include `skill_name` alongside `content` to load a registered skill
+before the first model call for the turn. Requests that omit it use the normal
+agent loop.
+
+```json
+{"content":"Explain caching.","skill_name":"explain-concept"}
+```
 
 Uses `session.model`:
 

@@ -82,12 +82,24 @@ export async function deleteSession(sessionId: string): Promise<void> {
   if (!response.ok) throw new Error(await parseError(response));
 }
 
+export interface SkillSummary {
+  name: string;
+  description: string;
+}
+
+export async function listSkills(signal?: AbortSignal): Promise<SkillSummary[]> {
+  const response = await fetch(`${API_BASE}/skills`, { signal });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<SkillSummary[]>;
+}
+
 export async function postMessageStream(
   sessionId: string,
   content: string,
   handlers: {
     onEvent: (event: SseEvent) => void;
     signal?: AbortSignal;
+    skillName?: string;
   },
 ): Promise<void> {
   const response = await fetch(`${API_BASE}/sessions/${sessionId}/messages`, {
@@ -96,7 +108,7 @@ export async function postMessageStream(
       "content-type": "application/json",
       accept: "text/event-stream",
     },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, skill_name: handlers.skillName }),
     signal: handlers.signal,
   });
 

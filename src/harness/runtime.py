@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future, wait
 from typing import TypeVar
+from uuid import uuid4
 
 from harness.enums import RoleEnum
 from harness.memory.context_compaction import ContextCompaction
@@ -39,6 +40,7 @@ class AgentRuntime:
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
         preflight: ContextPreflight | None = None,
         preview_compaction: CompactionPreview | None = None,
+        selected_skill: tuple[str, str] | None = None,
     ) -> None:
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
             raise ValueError("max_steps must be a positive integer")
@@ -50,6 +52,7 @@ class AgentRuntime:
         self.max_run_seconds = max_run_seconds
         self.preflight = preflight
         self.preview_compaction = preview_compaction
+        self.selected_skill = selected_skill
         self.model = model
         self.registry = registry
         self._workers: list[threading.Thread] = []
@@ -72,6 +75,15 @@ class AgentRuntime:
     ) -> list[Message]:
         """Process one user turn by alternating model calls and tool results."""
         produced: list[Message] = []
+        turn_start = len(session.messages)
+        loaded_skill: list[Message] = []
+        if self.selected_skill is not None:
+            name, instructions = self.selected_skill
+            call = ToolCall(id=str(uuid4()), name="load_skill", arguments={"name": name})
+            loaded_skill = [
+                Message(role=RoleEnum.ASSISTANT, tool_calls=[call]),
+                Message(role=RoleEnum.TOOL, name=call.name, content=instructions),
+            ]
         model_responses: list[Message] = []
         self.last_run_usage = None
         expires_at = time.monotonic() + self.max_run_seconds
@@ -151,6 +163,8 @@ class AgentRuntime:
                 response = None
                 # Isolate the transcript from late model completions/mutations.
                 history = [message.model_copy(deep=True) for message in session.messages]
+                # Present the user-triggered load in Ollama's regular tool format for this turn.
+                history[turn_start:turn_start] = [message.model_copy(deep=True) for message in loaded_skill]
                 measured_context = None
                 if self.preflight is not None:
                     # Collect telemetry locally. Only the runtime thread updates the session.

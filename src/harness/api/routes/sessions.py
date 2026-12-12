@@ -24,6 +24,7 @@ from harness.session_events.events import (
     TranscriptRecordingError,
 )
 from harness.types import Message, Session
+from harness.types.tool_result import ToolError
 from harness.workspaces.manager import create_worktree, remove_worktree, workspace_root
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -235,6 +236,10 @@ def post_message(
     handler = None
     model = None
     try:
+        skill_options = {"skill_name": body.skill_name} if body.skill_name is not None else {}
+        runtime, model, _registry = build_runtime_for_session(
+            session, max_steps=body.max_steps, max_run_seconds=body.max_run_seconds, **skill_options,
+        )
         transcript = transcripts.open_session(
             workspace_root=session.source_repo or session.workspace, session_id=session_id,
         )
@@ -245,15 +250,19 @@ def post_message(
         }))
         session.append_message(message)
         store.save(session)
-        runtime, model, _registry = build_runtime_for_session(
-            session, max_steps=body.max_steps, max_run_seconds=body.max_run_seconds,
-        )
     except Exception as exc:
         try:
             if handler is not None:
                 handler.finish_error(exc, {"run_id": run_id, "status": "error", "usage": None})
         finally:
-            store.end_run(session_id)
+            try:
+                if isinstance(model, OllamaModel):
+                    model.close()
+            finally:
+                store.end_run(session_id)
+        if isinstance(exc, ToolError):
+            status_code = 404 if exc.code == "not_found" else 422
+            raise HTTPException(status_code, detail=str(exc)) from exc
         if isinstance(exc, TranscriptRecordingError):
             raise HTTPException(500, detail={
                 "code": "transcript_recording_failed", "message": str(exc),

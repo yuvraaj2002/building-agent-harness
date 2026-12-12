@@ -15,11 +15,13 @@ from harness.tools import ToolRegistry, build_default_registry
 from harness.types import Session, ToolSpec
 from harness.types.context import ContextSnapshot
 from harness.types.message import Message
+from harness.types.tool_result import ToolError
 
 
 def build_runtime_for_session(
     session: Session, *, max_steps: int = DEFAULT_MAX_STEPS,
     max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
+    skill_name: str | None = None,
 ) -> tuple[AgentRuntime, Model, ToolRegistry]:
     """Construct model + registry + runtime for an API session."""
     workspace = Path(session.workspace) if session.workspace else None
@@ -40,10 +42,9 @@ def build_runtime_for_session(
 
     label = (session.model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     host = os.environ.get("OLLAMA_HOST", DEFAULT_HOST)
-    skills_dir = os.environ.get("HARNESS_SKILLS_DIR")
+    skills = SkillRegistry.from_environment()
     skill_catalog = ""
-    if skills_dir:
-        skills = SkillRegistry(Path(skills_dir).expanduser())
+    if skills is not None:
         skill_catalog = skills.catalog()
         if skill_catalog:
             registry.register(ToolSpec(
@@ -57,6 +58,17 @@ def build_runtime_for_session(
                 },
                 handler=skills.load,
             ))
+    selected_skill = None
+    if skill_name is not None:
+        if skills is None:
+            raise ToolError("not_found", f"unknown skill: {skill_name}")
+        try:
+            instructions = skills.load(skill_name)
+        except FileNotFoundError as exc:
+            raise ToolError("not_found", f"skill is no longer available: {skill_name}") from exc
+        except (OSError, UnicodeError) as exc:
+            raise ToolError("io_error", f"could not read skill: {skill_name}") from exc
+        selected_skill = (skill_name, instructions)
     model = OllamaModel(registry, model=label, host=host, skill_catalog=skill_catalog)
     compactor = ContextCompactor(model, model=label)
 
@@ -78,5 +90,6 @@ def build_runtime_for_session(
     runtime = AgentRuntime(
         model=model, registry=registry, preflight=model.preflight, max_steps=max_steps,
         max_run_seconds=max_run_seconds, preview_compaction=preview_compaction,
+        selected_skill=selected_skill,
     )
     return runtime, model, registry

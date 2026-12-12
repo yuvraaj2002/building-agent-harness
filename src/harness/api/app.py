@@ -10,6 +10,7 @@ from harness.api.routes.context import router as context_router
 from harness.api.routes.health import router as health_router
 from harness.api.routes.models import router as models_router
 from harness.api.routes.sessions import router as sessions_router
+from harness.api.routes.skills import router as skills_router
 from harness.api.routes.workspaces import router as workspaces_router
 from harness.api.store import SessionStore
 from harness.session_events import TranscriptStore
@@ -54,6 +55,7 @@ def create_app() -> FastAPI:
     application.include_router(health_router)
     application.include_router(models_router)
     application.include_router(sessions_router)
+    application.include_router(skills_router)
     application.include_router(context_router)
     add_scalar_reference(application, agent=AgentScalarConfig(disabled=True), telemetry=False)
     return application

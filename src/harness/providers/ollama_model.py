@@ -158,7 +158,7 @@ class OllamaModel:
         if self.skill_catalog and response_schema is None and system_prompt == SYSTEM_PROMPT:
             system_prompt += (
                 "\n\nAvailable skills:\n" + self.skill_catalog
-                + "\nUse load_skill with the skill name when its instructions are relevant."
+                + "\nUse load_skill for relevant skills whose instructions are not already loaded."
             )
         body = {
             "model": model_id,

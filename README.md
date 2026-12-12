@@ -25,7 +25,7 @@ Early stage. The product requirements and engineering roadmap live in [`AGENT_HA
 
 ## Agent skills
 
-Set `HARNESS_SKILLS_DIR="$PWD/skills"` when starting the harness from this checkout to enable the example catalog. The agent prompt includes skill names and descriptions, and the model can call `load_skill` to read a skill's instructions.
+Set `HARNESS_SKILLS_DIR="$PWD/skills"` when starting the harness from this checkout to enable the example catalog. Type `$` at the start of a composer draft to pick a skill, then write your request and send. The harness loads the selected skill before the model answers. The model can also call `load_skill` during a turn.
 
 ## Docs
 

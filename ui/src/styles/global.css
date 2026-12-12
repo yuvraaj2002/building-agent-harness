@@ -606,22 +606,6 @@ h1 {
   background: var(--accent);
   flex-shrink: 0;
 }
-.toolbar-divider {
-  height: 12px;
-  background: var(--line);
-  width: 1px;
-}
-.workspace-tag {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--muted);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  max-width: 170px;
-}
 .send-button {
   width: 29px;
   height: 29px;
@@ -1437,9 +1421,6 @@ h1 {
   .environment-tools {
     display: none;
   }
-  .workspace-tag {
-    max-width: 95px;
-  }
   .breadcrumb-workspace {
     max-width: 105px;
     overflow: hidden;
@@ -2031,6 +2012,26 @@ h1 {
   font-weight: 650;
 }
 .composer-command-hint { color: var(--muted); font-size: 11px; }
+.composer-skill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.composer-skill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-skill > svg { flex-shrink: 0; }
 
 .model-dialog { max-width: 520px; }
 .model-dialog > p { color: var(--secondary); line-height: 1.55; }

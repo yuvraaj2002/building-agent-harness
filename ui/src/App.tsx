@@ -327,7 +327,7 @@ export default function App() {
     void commands[name]();
     setDraft("");
   };
-  const submit = () => {
+  const submit = (skillName?: string) => {
     const text = draft.trim();
     if (!text || busy || !session) return;
     const command = SLASH_COMMANDS.find((entry) => entry.name === text.toLowerCase());
@@ -336,7 +336,7 @@ export default function App() {
       return;
     }
     if (!session.workspace) return;
-    void send(draft);
+    void send(draft, skillName);
     setDraft("");
   };
   const chooseWorkspace = async () => {
@@ -648,6 +648,7 @@ export default function App() {
           )}
           {(!empty || session?.workspace) && <div className="bottom-zone">
             <Composer
+              key={session?.id}
               draft={draft}
               setDraft={setDraft}
               onSend={submit}
@@ -656,7 +657,6 @@ export default function App() {
               busy={busy}
               disabled={booting || !session?.workspace || pickingWorkspace}
               model={currentModel}
-              repo={currentRepo}
               inputRef={input}
             />
             <div className="environment-strip">
