@@ -10,8 +10,9 @@ from harness.memory.context_management import ContextWindow
 from harness.providers import DEFAULT_HOST, DEFAULT_MODEL, OllamaModel
 from harness.providers.model import Model
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
+from harness.skills import SkillRegistry
 from harness.tools import ToolRegistry, build_default_registry
-from harness.types import Session
+from harness.types import Session, ToolSpec
 from harness.types.context import ContextSnapshot
 from harness.types.message import Message
 
@@ -39,7 +40,24 @@ def build_runtime_for_session(
 
     label = (session.model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     host = os.environ.get("OLLAMA_HOST", DEFAULT_HOST)
-    model = OllamaModel(registry, model=label, host=host)
+    skills_dir = os.environ.get("HARNESS_SKILLS_DIR")
+    skill_catalog = ""
+    if skills_dir:
+        skills = SkillRegistry(Path(skills_dir).expanduser())
+        skill_catalog = skills.catalog()
+        if skill_catalog:
+            registry.register(ToolSpec(
+                name="load_skill",
+                description="Read instructions for a skill listed in Available skills.",
+                parameters={
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 64}},
+                    "required": ["name"],
+                },
+                handler=skills.load,
+            ))
+    model = OllamaModel(registry, model=label, host=host, skill_catalog=skill_catalog)
     compactor = ContextCompactor(model, model=label)
 
     def preview_compaction(messages: list[Message], context: ContextSnapshot) -> ContextCompaction | None:

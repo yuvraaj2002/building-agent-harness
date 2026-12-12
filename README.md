@@ -23,6 +23,10 @@ Early stage. The product requirements and engineering roadmap live in [`AGENT_HA
 - Every milestone leaves a runnable system, tests, a short concept note, and a reproducible demo
 - The model proposes; the runtime validates and enforces policy
 
+## Agent skills
+
+Set `HARNESS_SKILLS_DIR="$PWD/skills"` when starting the harness from this checkout to enable the example catalog. The agent prompt includes skill names and descriptions, and the model can call `load_skill` to read a skill's instructions.
+
 ## Docs
 
 | Document | Description |

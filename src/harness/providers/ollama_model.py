@@ -128,11 +128,13 @@ class OllamaModel:
         timeout: float = 300.0,
         client: httpx.Client | None = None,
         think: bool = True,
+        skill_catalog: str = "",
     ) -> None:
         self.registry = registry if registry is not None else ToolRegistry()
         self.model = model
         self.host = host.rstrip("/")
         self.think = think
+        self.skill_catalog = skill_catalog
         self._owns_client = client is None
         self._client = client or httpx.Client(timeout=timeout)
 
@@ -153,6 +155,11 @@ class OllamaModel:
         model_id = self.model if model is None else model
         if think is None:
             think = self.think if response_schema is None else False
+        if self.skill_catalog and response_schema is None and system_prompt == SYSTEM_PROMPT:
+            system_prompt += (
+                "\n\nAvailable skills:\n" + self.skill_catalog
+                + "\nUse load_skill with the skill name when its instructions are relevant."
+            )
         body = {
             "model": model_id,
             "messages": messages_to_ollama(messages, model=model_id, system_prompt=system_prompt),
