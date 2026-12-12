@@ -63,7 +63,7 @@ def test_runtime_keeps_unselected_skills_out_of_model_request(
         "---\nname: review-changes\ndescription: Review changes.\n---\nDetailed instructions.\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("HARNESS_SKILLS_DIR", str(tmp_path))
+
     _, model, _ = build_runtime_for_session(Session(id="skills-test"))
     try:
         body = model.request_body([])

@@ -1,6 +1,5 @@
 """Discover Agent Skills from an explicitly supplied local directory."""
 
-import os
 import re
 from pathlib import Path
 from typing import Self
@@ -17,9 +16,16 @@ class SkillRegistry:
         self._skills = discover_skills(self._root)
 
     @classmethod
-    def from_environment(cls) -> Self | None:
-        directory = os.environ.get("HARNESS_SKILLS_DIR")
-        return cls(Path(directory).expanduser()) if directory else None
+    def from_project(cls, project: str | Path | None) -> Self | None:
+        if project is None:
+            return None
+        root = Path(project).expanduser().resolve(strict=True)
+        directory = root / ".agents" / "skills"
+        if not directory.exists():
+            return None
+        if not directory.resolve(strict=True).is_relative_to(root):
+            raise ValueError("skills directory escapes the project root")
+        return cls(directory)
 
     def list_metadata(self) -> list[dict[str, str]]:
         return [

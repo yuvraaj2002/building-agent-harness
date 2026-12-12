@@ -648,6 +648,7 @@ export default function App() {
           )}
           {(!empty || session?.workspace) && <div className="bottom-zone">
             <Composer
+              sessionId={session?.id}
               key={session?.id}
               draft={draft}
               setDraft={setDraft}

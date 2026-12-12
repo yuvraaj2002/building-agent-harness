@@ -25,7 +25,7 @@ Early stage. The product requirements and engineering roadmap live in [`AGENT_HA
 
 ## Agent skills
 
-Set `HARNESS_SKILLS_DIR="$PWD/skills"` when starting the harness from this checkout to enable the example catalog. Type `$` at the start of a composer draft to pick a skill, then write your request and send. The harness loads the selected skill before the model answers.
+Place project skills in `.agents/skills/<skill-name>/SKILL.md` in the original project folder. Type `$` at the start of a composer draft to select one. Skills are read from the original project on each request, including for existing sessions.
 
 ## Docs
 

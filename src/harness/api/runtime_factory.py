@@ -44,7 +44,7 @@ def build_runtime_for_session(
     host = os.environ.get("OLLAMA_HOST", DEFAULT_HOST)
     selected_skill = None
     if skill_name is not None:
-        skills = SkillRegistry.from_environment()
+        skills = SkillRegistry.from_project(session.source_repo or session.workspace)
         if skills is None:
             raise ToolError("not_found", f"unknown skill: {skill_name}")
         try:

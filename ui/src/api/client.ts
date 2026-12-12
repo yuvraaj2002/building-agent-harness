@@ -87,8 +87,8 @@ export interface SkillSummary {
   description: string;
 }
 
-export async function listSkills(signal?: AbortSignal): Promise<SkillSummary[]> {
-  const response = await fetch(`${API_BASE}/skills`, { signal });
+export async function listSkills(sessionId: string, signal?: AbortSignal): Promise<SkillSummary[]> {
+  const response = await fetch(`${API_BASE}/skills?session_id=${encodeURIComponent(sessionId)}`, { signal });
   if (!response.ok) throw new Error(await parseError(response));
   return response.json() as Promise<SkillSummary[]>;
 }

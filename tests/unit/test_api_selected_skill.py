@@ -11,12 +11,11 @@ from harness.providers import DEFAULT_MODEL, OllamaModel
 
 
 def test_turn_loads_selected_skill_before_preflight_and_generation(tmp_path, monkeypatch):
-    directory = tmp_path / "sample"
-    directory.mkdir()
+    directory = tmp_path / "project" / ".agents" / "skills" / "sample"
+    directory.mkdir(parents=True)
     (directory / "SKILL.md").write_text(
         "---\nname: sample\ndescription: A sample skill.\n---\nUse a numbered example.\n", encoding="utf-8",
     )
-    monkeypatch.setenv("HARNESS_SKILLS_DIR", str(tmp_path))
     monkeypatch.setattr(
         ContextWindow, "_liquid_tokenizer",
         staticmethod(lambda: SimpleNamespace(encode=lambda *args, **kwargs: SimpleNamespace(ids=range(10)))),
@@ -42,8 +41,14 @@ def test_turn_loads_selected_skill_before_preflight_and_generation(tmp_path, mon
             lambda registry, **kwargs: OllamaModel(registry, client=ollama_client, **kwargs),
         )
         with TestClient(create_app()) as client:
-            assert client.get("/skills").json() == [{"name": "sample", "description": "A sample skill."}]
             sid = client.post("/sessions", json={}).json()["id"]
+            store = client.app.state.sessions
+            session = store.get(sid)
+            session.source_repo = str(tmp_path / "project")
+            store.save(session)
+            assert client.get("/skills", params={"session_id": sid}).json() == [
+                {"name": "sample", "description": "A sample skill."},
+            ]
             url = f"/sessions/{sid}/messages"
             missing = client.post(url, json={"content": "Explain caching.", "skill_name": "removed"})
             assert missing.status_code == 404

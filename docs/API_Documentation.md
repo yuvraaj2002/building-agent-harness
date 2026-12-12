@@ -44,10 +44,10 @@ Keep this file updated as endpoints land. Design context: [ui-sse-bridge-plan.md
 
 Liveness check.
 
-### `GET /skills`
+### `GET /skills?session_id=<session-id>`
 
-Returns an array of skill names and descriptions from the directory configured
-in `HARNESS_SKILLS_DIR` on the API server. An unset directory setting returns
+Returns an array of skill names and descriptions from the original project’s `.agents/skills` directory.
+The session ID selects the original project. A missing skills directory returns
 an empty array.
 
 ```json

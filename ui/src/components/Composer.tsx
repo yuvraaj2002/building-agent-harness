@@ -5,6 +5,7 @@ import { MODEL_OPTIONS } from "../config";
 import { SLASH_COMMANDS, type SlashCommandName } from "../lib/commands";
 
 interface Props {
+  sessionId?: string;
   draft: string;
   setDraft: (value: string) => void;
   onSend: (skillName?: string) => void;
@@ -16,6 +17,7 @@ interface Props {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }
 export function Composer({
+  sessionId,
   draft,
   setDraft,
   onSend,
@@ -64,9 +66,9 @@ export function Composer({
     }
   };
   useEffect(() => {
-    if (!showSkills) return;
+    if (!showSkills || !sessionId) return;
     const controller = new AbortController();
-    listSkills(controller.signal).then(
+    listSkills(sessionId, controller.signal).then(
       (skills) => {
         if (controller.signal.aborted) return;
         setCatalog(skills);
@@ -79,7 +81,7 @@ export function Composer({
       },
     );
     return () => controller.abort();
-  }, [showSkills]);
+  }, [showSkills, sessionId]);
   useEffect(() => {
     const input = inputRef.current;
     if (input) {
