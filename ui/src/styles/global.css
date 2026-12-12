@@ -2052,3 +2052,107 @@ h1 {
 .slash-command-option span { color: var(--secondary); font-size: 12px; }
 .slash-command-empty { padding: 10px; margin: 0; color: var(--muted); font-size: 13px; }
 @media (max-width: 560px) { .slash-command-option { flex-direction: column; gap: 5px; } }
+
+.session-content {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.session-content > .main-stage {
+  min-width: 0;
+}
+.workspace-files-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.workspace-files-toggle[aria-expanded="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.workspace-files {
+  flex: 0 0 clamp(260px, 30vw, 420px);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.workspace-files-heading,
+.workspace-files-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.workspace-files-heading h2,
+.workspace-files-toolbar code {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+}
+.workspace-files-toolbar code {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--secondary);
+}
+.workspace-files-toolbar .icon-button {
+  flex: none;
+}
+.workspace-file-list,
+.workspace-file-preview {
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+}
+.workspace-file-list > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.workspace-file-list > button:hover {
+  background: var(--hover);
+}
+.workspace-file-list > button > svg {
+  flex: none;
+  color: var(--secondary);
+}
+.workspace-files > p,
+.workspace-file-preview {
+  padding: 12px;
+  font-size: 12px;
+}
+.workspace-file-preview {
+  line-height: 1.6;
+  user-select: text;
+}
+@media (max-width: 850px) {
+  .workspace-files {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(100%, 420px);
+    z-index: 1;
+    box-shadow: var(--shadow);
+  }
+}
+@media (max-width: 520px) {
+  .workspace-files-toggle span {
+    display: none;
+  }
+}

@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from scalar_fastapi import AgentScalarConfig, add_scalar_reference
 
 from harness.api.routes.context import router as context_router
+from harness.api.routes.files import router as files_router
 from harness.api.routes.health import router as health_router
 from harness.api.routes.models import router as models_router
 from harness.api.routes.sessions import router as sessions_router
@@ -52,6 +53,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     application.include_router(workspaces_router)
+    application.include_router(files_router)
     application.include_router(health_router)
     application.include_router(models_router)
     application.include_router(sessions_router)

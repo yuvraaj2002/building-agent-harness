@@ -13,6 +13,7 @@ import {
   MessageSquare,
   Moon,
   PanelLeft,
+  PanelRight,
   Plus,
   Search,
   Settings2,
@@ -27,6 +28,7 @@ import type { Session } from "./types";
 import { SLASH_COMMANDS, type SlashCommandName } from "./lib/commands";
 import { ContextDialog } from "./components/ContextDialog";
 import { ModelDialog } from "./components/ModelDialog";
+import { WorkspaceFiles } from "./components/WorkspaceFiles";
 import { Composer } from "./components/Composer";
 import { Conversation, Mark } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
@@ -235,6 +237,8 @@ export default function App() {
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const filesToggle = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedWorkspace, setSelectedWorkspace] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
@@ -565,7 +569,22 @@ export default function App() {
               {session.baseline_sha.slice(0, 8)}
             </span>}
           </div>
-
+          {session?.workspace && (
+            <div className="topbar-right">
+              <button
+                ref={filesToggle}
+                className="secondary-button workspace-files-toggle"
+                aria-expanded={filesOpen}
+                aria-controls={filesOpen ? "workspace-files-panel" : undefined}
+                aria-label="Workspace files"
+                title="Workspace files"
+                onClick={() => setFilesOpen((open) => !open)}
+              >
+                <PanelRight size={16} />
+                <span>Files</span>
+              </button>
+            </div>
+          )}
         </header>
         {error && (
           <div className="connection-banner" role="alert">
@@ -589,101 +608,113 @@ export default function App() {
             </button>
           </div>
         )}
-        <div className={`main-stage ${empty ? "is-empty" : ""}`}>
-          <InteractiveTexture />
-          {empty && !session?.workspace ? (
-            <WelcomeScreen model={currentModel} booting={booting} error={error} onStart={startNew} />
-          ) : empty ? (
-            <div className="welcome">
-              <div className="welcome-inner">
-                <div className="welcome-mark">
-                  <Mark />
-                </div>
-                <div className="welcome-eyebrow">
-                  <span />
-                  YOUR CODE. YOUR CONTEXT.
-                </div>
-                <h1>
-                  What should we
-                  <br className="mobile-break" /> work on?
-                </h1>
-                <p className="welcome-description">
-                  A clear head for your codebase.
-                  <br />
-                  Explore, understand, and work through the details.
-                </p>
-                {session?.workspace ? <div className="workspace-pill">
-                  <Folder size={13} />
-                  <span>{repoName(currentRepo)}</span>
-                  <span className="pill-divider" />
-                  <span className="muted">{session.baseline_sha ? "Session working copy" : "Local workspace"}</span>
-                </div> : <button className="primary-button" onClick={startNew}>
-                  <FolderOpen size={14} /> Choose workspace and starting commit
-                </button>}
-                <div className="suggestions">
-                  {session?.workspace && suggestions.map(
-                    ({ icon: Icon, label, description, prompt }) => (
-                      <button
-                        className="suggestion-card"
-                        key={label}
-                        onClick={() => {
-                          setDraft(prompt);
-                          input.current?.focus();
-                        }}
-                      >
-                        <Icon size={18} strokeWidth={1.5} />
-                        <span className="suggestion-label">{label}</span>
-                        <span className="suggestion-description">
-                          {description}
-                        </span>
-                        <ArrowDownLeft className="suggestion-arrow" size={14} />
-                      </button>
-                    ),
-                  )}
+        <div className="session-content">
+          <div className={`main-stage ${empty ? "is-empty" : ""}`}>
+            <InteractiveTexture />
+            {empty && !session?.workspace ? (
+              <WelcomeScreen model={currentModel} booting={booting} error={error} onStart={startNew} />
+            ) : empty ? (
+              <div className="welcome">
+                <div className="welcome-inner">
+                  <div className="welcome-mark">
+                    <Mark />
+                  </div>
+                  <div className="welcome-eyebrow">
+                    <span />
+                    YOUR CODE. YOUR CONTEXT.
+                  </div>
+                  <h1>
+                    What should we
+                    <br className="mobile-break" /> work on?
+                  </h1>
+                  <p className="welcome-description">
+                    A clear head for your codebase.
+                    <br />
+                    Explore, understand, and work through the details.
+                  </p>
+                  {session?.workspace ? <div className="workspace-pill">
+                    <Folder size={13} />
+                    <span>{repoName(currentRepo)}</span>
+                    <span className="pill-divider" />
+                    <span className="muted">{session.baseline_sha ? "Session working copy" : "Local workspace"}</span>
+                  </div> : <button className="primary-button" onClick={startNew}>
+                    <FolderOpen size={14} /> Choose workspace and starting commit
+                  </button>}
+                  <div className="suggestions">
+                    {session?.workspace && suggestions.map(
+                      ({ icon: Icon, label, description, prompt }) => (
+                        <button
+                          className="suggestion-card"
+                          key={label}
+                          onClick={() => {
+                            setDraft(prompt);
+                            input.current?.focus();
+                          }}
+                        >
+                          <Icon size={18} strokeWidth={1.5} />
+                          <span className="suggestion-label">{label}</span>
+                          <span className="suggestion-description">
+                            {description}
+                          </span>
+                          <ArrowDownLeft className="suggestion-arrow" size={14} />
+                        </button>
+                      ),
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          ) : (
-            session && <Conversation session={session} run={activeRun} />
-          )}
-          {(!empty || session?.workspace) && <div className="bottom-zone">
-            <Composer
-              sessionId={session?.id}
-              key={session?.id}
-              draft={draft}
-              setDraft={setDraft}
-              onSend={submit}
-              onCommand={executeCommand}
-              onDisconnect={harness.disconnect}
-              busy={busy}
-              disabled={booting || !session?.workspace || pickingWorkspace}
-              model={currentModel}
-              inputRef={input}
+            ) : (
+              session && <Conversation session={session} run={activeRun} />
+            )}
+            {(!empty || session?.workspace) && <div className="bottom-zone">
+              <Composer
+                sessionId={session?.id}
+                key={session?.id}
+                draft={draft}
+                setDraft={setDraft}
+                onSend={submit}
+                onCommand={executeCommand}
+                onDisconnect={harness.disconnect}
+                busy={busy}
+                disabled={booting || !session?.workspace || pickingWorkspace}
+                model={currentModel}
+                inputRef={input}
+              />
+              <div className="environment-strip">
+                <span>
+                  <Code2 size={12} />
+                  Local agent harness
+                </span>
+                <span className="environment-tools" title={TOOLS.join(", ")}>
+                  {session?.workspace ? "4 workspace tools" : "Choose a workspace to start"}
+                  <span className="environment-divider">/</span>
+                  Ollama
+                </span>
+                <span className="environment-status" role="status">
+                  <span
+                    className={`status-dot ${error ? "offline" : booting ? "connecting" : busy ? "busy" : ""}`}
+                  />
+                  {booting
+                    ? "Connecting"
+                    : busy
+                      ? "Working"
+                      : error
+                        ? "Offline"
+                        : "Ready"}
+                </span>
+              </div>
+            </div>}
+          </div>
+          {filesOpen && session?.workspace && (
+            <WorkspaceFiles
+              key={session.id}
+              sessionId={session.id}
+              onClose={() => {
+                setFilesOpen(false);
+                filesToggle.current?.focus();
+              }}
             />
-            <div className="environment-strip">
-              <span>
-                <Code2 size={12} />
-                Local agent harness
-              </span>
-              <span className="environment-tools" title={TOOLS.join(", ")}>
-                {session?.workspace ? "4 workspace tools" : "Choose a workspace to start"}
-                <span className="environment-divider">/</span>
-                Ollama
-              </span>
-              <span className="environment-status" role="status">
-                <span
-                  className={`status-dot ${error ? "offline" : booting ? "connecting" : busy ? "busy" : ""}`}
-                />
-                {booting
-                  ? "Connecting"
-                  : busy
-                    ? "Working"
-                    : error
-                      ? "Offline"
-                      : "Ready"}
-              </span>
-            </div>
-          </div>}
+          )}
         </div>
       </main>
       {contextSessionId && (

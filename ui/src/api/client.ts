@@ -170,3 +170,12 @@ export async function getSessionContext(sessionId: string): Promise<SessionConte
   if (!response.ok) throw new Error(await parseError(response));
   return response.json() as Promise<SessionContextResponse>;
 }
+
+export async function inspectSessionFiles(
+  sessionId: string, path: string, preview: boolean, offset: number, signal: AbortSignal,
+): Promise<{ entries?: string[]; next_offset?: number | null; content?: string }> {
+  const params = new URLSearchParams({ path, preview: String(preview), offset: String(offset) });
+  const response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files?${params}`, { signal });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json();
+}
