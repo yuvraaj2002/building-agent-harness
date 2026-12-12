@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from harness.tools import build_default_registry
-from harness.tools.process import capture_bounded
+from harness.process import capture_bounded
 from harness.types import ToolCall
 
 

@@ -5,8 +5,8 @@ import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from harness.tools.errors import ToolError
-from harness.tools.workspace import resolve_in_workspace
+from harness.tools.registry import ToolRegistry
+from harness.types.tool_result import ToolError
 
 DEFAULT_MAX_MATCHES = 50
 DEFAULT_MAX_FILE_BYTES = 50_000
@@ -80,7 +80,7 @@ def make_search_files(workspace: Path) -> Callable[..., dict[str, object]]:
         except re.error as exc:
             raise ToolError("invalid_regex", f"invalid regex: {exc}") from exc
 
-        start = resolve_in_workspace(root, path)
+        start = ToolRegistry.resolve_in_workspace(root, path)
         if not start.exists():
             raise FileNotFoundError(f"path not found: {path}")
 
@@ -115,7 +115,7 @@ def _iter_text_files(root: Path, start: Path) -> list[Path]:
     files: list[Path] = []
     for path in sorted(start.rglob("*"), key=lambda p: (p.as_posix().casefold(), p.as_posix())):
         try:
-            checked = resolve_in_workspace(root, str(path))
+            checked = ToolRegistry.resolve_in_workspace(root, str(path))
         except (ValueError, OSError, RuntimeError):
             # Discovered links outside the workspace are not search candidates.
             continue
@@ -134,7 +134,7 @@ def _search_file(
 ) -> tuple[Iterator[dict[str, object]], bool]:
     try:
         # Recheck at the point of access, including discovered symlink targets.
-        target = resolve_in_workspace(root, str(file_path))
+        target = ToolRegistry.resolve_in_workspace(root, str(file_path))
         with target.open("rb") as stream:
             data = stream.read(DEFAULT_MAX_FILE_BYTES + 1)
     except (ValueError, OSError, RuntimeError):

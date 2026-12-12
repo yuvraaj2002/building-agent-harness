@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from harness.tools import build_default_registry
-from harness.tools.workspace import resolve_in_workspace
+from harness.tools.registry import ToolRegistry
 from harness.types import ToolCall
 
 
@@ -77,14 +77,14 @@ def test_listing_omits_outside_links(workspace):
 @pytest.mark.parametrize('path', ['inside.txt', 'safe-link', './inside.txt', 'sub/../inside.txt'])
 def test_resolution_allows_inside_paths(workspace, path):
     (workspace / 'sub').mkdir(exist_ok=True)
-    assert resolve_in_workspace(workspace, path) == workspace / 'inside.txt'
+    assert ToolRegistry.resolve_in_workspace(workspace, path) == workspace / 'inside.txt'
 
 
 def test_resolution_rejects_sibling_with_shared_prefix(workspace):
     sibling = workspace.with_name('workspace-other')
     sibling.mkdir()
     with pytest.raises(ValueError, match='escapes workspace'):
-        resolve_in_workspace(workspace, str(sibling))
+        ToolRegistry.resolve_in_workspace(workspace, str(sibling))
 
 
 def test_read_allows_inside_symlink(workspace):

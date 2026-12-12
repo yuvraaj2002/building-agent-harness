@@ -1,28 +1,23 @@
-from pathlib import Path
 import subprocess
-
-from harness.tools.errors import ToolError
+from pathlib import Path
+from typing import Self
 
 from jsonschema import Draft202012Validator, validators
 
-from harness.tools.git_diff import GIT_DIFF_PARAMETERS, make_git_diff
-from harness.tools.list_files import LIST_FILES_PARAMETERS, make_list_files
-from harness.tools.read_file import READ_FILE_PARAMETERS, make_read_file
-from harness.tools.search_files import SEARCH_FILES_PARAMETERS, make_search_files
 from harness.types import ToolCall, ToolResult, ToolSpec
-
-
-# Tool handlers expect Python integers, not JSON numbers such as 1.0 or booleans.
-ArgumentValidator = validators.extend(
-    Draft202012Validator,
-    type_checker=Draft202012Validator.TYPE_CHECKER.redefine(
-        "integer", lambda checker, value: type(value) is int,
-    ),
-)
+from harness.types.tool_result import ToolError
 
 
 class ToolRegistry:
     """Name → ToolSpec map used to validate and execute model-proposed tool calls."""
+
+    # Tool handlers expect Python integers, not JSON numbers such as 1.0 or booleans.
+    _argument_validator = validators.extend(
+        Draft202012Validator,
+        type_checker=Draft202012Validator.TYPE_CHECKER.redefine(
+            "integer", lambda checker, value: type(value) is int,
+        ),
+    )
 
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
@@ -30,7 +25,7 @@ class ToolRegistry:
     def register(self, spec: ToolSpec) -> None:
         if spec.name in self._tools:
             raise ValueError(f"tool already registered: {spec.name}")
-        ArgumentValidator.check_schema(spec.parameters)
+        self._argument_validator.check_schema(spec.parameters)
         self._tools[spec.name] = spec
 
     def get(self, name: str) -> ToolSpec | None:
@@ -51,7 +46,7 @@ class ToolRegistry:
                 error=f"unknown tool '{tool_call.name}'",
             )
 
-        errors = list(ArgumentValidator(spec.parameters).iter_errors(tool_call.arguments))
+        errors = list(self._argument_validator(spec.parameters).iter_errors(tool_call.arguments))
         if errors:
             error = errors[0]
             location = ".".join(str(part) for part in error.absolute_path) or "arguments"
@@ -84,17 +79,39 @@ class ToolRegistry:
 
         return ToolResult(tool_call_id=tool_call.id, result=result)
 
+    @staticmethod
+    def resolve_in_workspace(workspace: Path, relative_path: str) -> Path:
+        """Resolve traversal and symlinks, then require containment under workspace.
 
-def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
-    """Empty registry, or read-only file tools when a workspace is provided."""
-    registry = ToolRegistry()
+        Missing paths are left for the caller to report. This is application-level
+        validation, not protection against concurrent filesystem replacement.
+        """
+        root = workspace.resolve()
+        candidate = (root / relative_path).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError as exc:
+            raise ToolError("path_outside_workspace", f"path escapes workspace: {relative_path}") from exc
+        return candidate
 
-    if workspace is not None:
+    @classmethod
+    def build_default_registry(cls, workspace: Path | None = None) -> Self:
+        """Empty registry, or read-only file tools when a workspace is provided."""
+        registry = cls()
+
+        if workspace is None:
+            return registry
+
         root = workspace.resolve()
         if not root.is_dir():
             raise ValueError(f"workspace is not a directory: {root}")
 
-        registry.register(
+        from harness.tools.git_diff import GIT_DIFF_PARAMETERS, make_git_diff
+        from harness.tools.list_files import LIST_FILES_PARAMETERS, make_list_files
+        from harness.tools.read_file import READ_FILE_PARAMETERS, make_read_file
+        from harness.tools.search_files import SEARCH_FILES_PARAMETERS, make_search_files
+
+        for spec in (
             ToolSpec(
                 name="list_files",
                 description=(
@@ -105,9 +122,7 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
                 ),
                 parameters=LIST_FILES_PARAMETERS,
                 handler=make_list_files(root),
-            )
-        )
-        registry.register(
+            ),
             ToolSpec(
                 name="read_file",
                 description=(
@@ -118,9 +133,7 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
                 ),
                 parameters=READ_FILE_PARAMETERS,
                 handler=make_read_file(root),
-            )
-        )
-        registry.register(
+            ),
             ToolSpec(
                 name="search_files",
                 description=(
@@ -131,9 +144,7 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
                 ),
                 parameters=SEARCH_FILES_PARAMETERS,
                 handler=make_search_files(root),
-            )
-        )
-        registry.register(
+            ),
             ToolSpec(
                 name="git_diff",
                 description=(
@@ -143,7 +154,8 @@ def build_default_registry(workspace: Path | None = None) -> ToolRegistry:
                 ),
                 parameters=GIT_DIFF_PARAMETERS,
                 handler=make_git_diff(root),
-            )
-        )
+            ),
+        ):
+            registry.register(spec)
 
-    return registry
+        return registry

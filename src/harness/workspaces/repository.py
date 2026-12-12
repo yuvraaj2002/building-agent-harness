@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from harness.tools.process import capture_bounded
+from harness.process import capture_bounded
 
 
 class WorkspaceInspection(BaseModel):

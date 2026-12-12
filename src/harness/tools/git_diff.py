@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import shutil
-from harness.tools.errors import ToolError
-from harness.tools.process import capture_bounded
 from collections.abc import Callable
 from pathlib import Path
 
-from harness.tools.workspace import resolve_in_workspace
+from harness.process import capture_bounded
+from harness.tools.registry import ToolRegistry
+from harness.types.tool_result import ToolError
 
 DEFAULT_MAX_BYTES = 50_000
 
@@ -52,7 +52,7 @@ def make_git_diff(workspace: Path) -> Callable[..., str]:
         if shutil.which("git") is None:
             raise ToolError("dependency_missing", "git executable not found on PATH")
 
-        target = resolve_in_workspace(root, path)
+        target = ToolRegistry.resolve_in_workspace(root, path)
         rel = target.relative_to(root).as_posix()
         if rel == ".":
             pathspec = "."

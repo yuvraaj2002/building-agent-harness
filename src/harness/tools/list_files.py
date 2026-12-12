@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from harness.tools.workspace import resolve_in_workspace
+from harness.tools.registry import ToolRegistry
 
 
 DEFAULT_LIMIT = 100
@@ -35,7 +35,7 @@ def make_list_files(workspace: Path) -> Callable[..., dict[str, object]]:
     root = workspace.resolve()
 
     def list_files(path: str = ".", offset: int = 0, limit: int = DEFAULT_LIMIT) -> dict[str, object]:
-        target = resolve_in_workspace(root, path)
+        target = ToolRegistry.resolve_in_workspace(root, path)
         if not target.exists():
             raise FileNotFoundError(f"directory not found: {path}")
         if not target.is_dir():
@@ -45,7 +45,7 @@ def make_list_files(workspace: Path) -> Callable[..., dict[str, object]]:
         skipped = 0
         for entry in sorted(target.iterdir(), key=lambda p: (p.name.casefold(), p.name)):
             try:
-                checked = resolve_in_workspace(root, str(entry))
+                checked = ToolRegistry.resolve_in_workspace(root, str(entry))
             except (ValueError, OSError, RuntimeError):
                 continue
             if skipped < offset:

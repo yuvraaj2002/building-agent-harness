@@ -3,6 +3,14 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 
+class ToolError(ValueError):
+    """An expected tool failure with a stable code."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 class ToolResult(BaseModel):
     """Outcome of executing a ToolCall — success payload and/or an error."""
 

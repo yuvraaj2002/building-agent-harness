@@ -3,9 +3,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO
 
-from harness.tools.errors import ToolError
-
-from harness.tools.workspace import resolve_in_workspace
+from harness.tools.registry import ToolRegistry
+from harness.types.tool_result import ToolError
 
 DEFAULT_MAX_BYTES = 50_000
 MAX_LINE_NUMBER = 1_000_000
@@ -60,7 +59,7 @@ def make_read_file(workspace: Path) -> Callable[..., str]:
         if start_line < 1 or (end_line is not None and end_line < start_line):
             raise ToolError("invalid_arguments", "end_line must be greater than or equal to start_line (both 1-based)")
 
-        target = resolve_in_workspace(root, path)
+        target = ToolRegistry.resolve_in_workspace(root, path)
         if not target.exists():
             raise FileNotFoundError(f"file not found: {path}")
         if not target.is_file():
