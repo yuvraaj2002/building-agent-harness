@@ -4,7 +4,7 @@ CONTEXT_WINDOW = 32768
 # Provider generation cap, independent of the compaction threshold.
 MAX_OUTPUT_TOKENS = 4096
 # Low trigger for exercising compaction previews in the UI.
-COMPACTION_PERCENT = 5
+COMPACTION_PERCENT = 80
 COMPACTION_PREVIEW_BUDGET_PERCENT = 90
 
 # Pinning down the exact repo and the liquid model tokenizer's version
