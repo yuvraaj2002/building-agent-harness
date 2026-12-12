@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowUp, ChevronDown, Cpu, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, Sparkles, Square, X } from "lucide-react";
 import { listSkills, type SkillSummary } from "../api/client";
 import { MODEL_OPTIONS } from "../config";
 import { SLASH_COMMANDS, type SlashCommandName } from "../lib/commands";
@@ -11,7 +11,6 @@ interface Props {
   onSend: (skillName?: string) => void;
   onCommand: (name: SlashCommandName) => void;
   onDisconnect: () => void;
-  onModel: () => void;
   busy: boolean;
   disabled: boolean;
   model: string;
@@ -24,7 +23,6 @@ export function Composer({
   onSend,
   onCommand,
   onDisconnect,
-  onModel,
   busy,
   disabled,
   model,
@@ -184,13 +182,9 @@ export function Composer({
         />
         <div className="composer-toolbar">
           <div className="composer-options">
-            <button type="button" className="model-current" onClick={onModel} disabled={busy || disabled} aria-label={`Current model: ${model}`} title={model}>
-              <Cpu size={15} />
-              <span className="model-picker-label">
-                {MODEL_OPTIONS.find((option) => option.id === model)?.label ?? model}
-              </span>
-              <ChevronDown size={13} />
-            </button>
+            <span className="model-current" title={model}>
+              {MODEL_OPTIONS.find((option) => option.id === model)?.label ?? model}
+            </span>
             {skillName && (
               <button type="button" className="composer-skill" aria-label={`Remove skill ${skillName}`}
                 title={skillName} onClick={() => { setSkillName(undefined); inputRef.current?.focus(); }}>

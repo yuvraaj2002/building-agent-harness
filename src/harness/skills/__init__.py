@@ -22,7 +22,9 @@ class SkillRegistry:
         root = Path(project).expanduser().resolve(strict=True)
         directory = root / ".agents" / "skills"
         if not directory.exists():
-            return None
+            directory = root / "skills"
+            if not directory.is_dir():
+                return None
         if not directory.resolve(strict=True).is_relative_to(root):
             raise ValueError("skills directory escapes the project root")
         return cls(directory)

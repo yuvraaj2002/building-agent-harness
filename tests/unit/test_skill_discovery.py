@@ -93,3 +93,23 @@ def test_load_rechecks_skill_path_after_discovery(tmp_path: Path) -> None:
     with pytest.raises(ToolError, match="escapes the skills root") as exc:
         registry.load("review-changes")
     assert exc.value.code == "path_outside_workspace"
+
+
+def test_project_skills_fallback_and_precedence(tmp_path: Path) -> None:
+    for parent, expected in [(tmp_path, "fallback"), (tmp_path / ".agents", "preferred")]:
+        directory = parent / "skills" / "demo"
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(
+            f"---\nname: demo\ndescription: Demo\n---\n{expected}\n", encoding="utf-8",
+        )
+        registry = SkillRegistry.from_project(tmp_path)
+        assert registry is not None
+        assert registry.load("demo") == expected
+
+
+def test_fallback_skills_must_stay_in_project(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "skills").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="escapes the project root"):
+        SkillRegistry.from_project(project)

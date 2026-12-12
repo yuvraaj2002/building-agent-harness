@@ -641,7 +641,6 @@ export default function App() {
                 setDraft={setDraft}
                 onSend={submit}
                 onCommand={executeCommand}
-                onModel={() => setModelDialogOpen(true)}
                 onDisconnect={harness.disconnect}
                 busy={busy}
                 disabled={booting || !session?.workspace || pickingWorkspace}
