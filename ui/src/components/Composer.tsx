@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowUp, CornerDownLeft, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, ChevronDown, Cpu, Sparkles, Square, X } from "lucide-react";
 import { listSkills, type SkillSummary } from "../api/client";
 import { MODEL_OPTIONS } from "../config";
 import { SLASH_COMMANDS, type SlashCommandName } from "../lib/commands";
@@ -11,6 +11,7 @@ interface Props {
   onSend: (skillName?: string) => void;
   onCommand: (name: SlashCommandName) => void;
   onDisconnect: () => void;
+  onModel: () => void;
   busy: boolean;
   disabled: boolean;
   model: string;
@@ -23,6 +24,7 @@ export function Composer({
   onSend,
   onCommand,
   onDisconnect,
+  onModel,
   busy,
   disabled,
   model,
@@ -129,7 +131,7 @@ export function Composer({
         <textarea
           ref={inputRef}
           aria-label="Message Harness"
-          placeholder="Ask about your code, or type / for commands and $ for skills…"
+          placeholder="Ask Harness about your code…"
           rows={2}
           value={draft}
           disabled={disabled}
@@ -182,12 +184,13 @@ export function Composer({
         />
         <div className="composer-toolbar">
           <div className="composer-options">
-            <div className="model-current" aria-label={`Current model: ${model}`} title={model}>
-              <span className="model-dot" />
+            <button type="button" className="model-current" onClick={onModel} disabled={busy || disabled} aria-label={`Current model: ${model}`} title={model}>
+              <Cpu size={15} />
               <span className="model-picker-label">
                 {MODEL_OPTIONS.find((option) => option.id === model)?.label ?? model}
               </span>
-            </div>
+              <ChevronDown size={13} />
+            </button>
             {skillName && (
               <button type="button" className="composer-skill" aria-label={`Remove skill ${skillName}`}
                 title={skillName} onClick={() => { setSkillName(undefined); inputRef.current?.focus(); }}>
@@ -198,6 +201,16 @@ export function Composer({
             )}
           </div>
           <div className="composer-actions">
+            {!draft && !busy && !disabled && (
+              <button type="button" className="pick-skill" onClick={() => {
+                setSelected(0);
+                setDismissed(false);
+                setDraft("$");
+                inputRef.current?.focus();
+              }}>
+                <Sparkles size={14} /> Skills
+              </button>
+            )}
             {busy ? (
               <button
                 type="button"
@@ -222,12 +235,8 @@ export function Composer({
         </div>
       </form>
       <div className="composer-footnote">
-        <span className="composer-command-hint">$ for skills · /context for context usage</span>
-        <span className="composer-shortcuts">
-          <CornerDownLeft size={11} />
-          to send <span className="footnote-dot">·</span> shift + enter for a
-          new line
-        </span>
+        <span><kbd>/</kbd> Commands <kbd>$</kbd> Skills</span>
+        <span><kbd>⇧</kbd><kbd>Enter</kbd> New line</span>
       </div>
     </div>
   );

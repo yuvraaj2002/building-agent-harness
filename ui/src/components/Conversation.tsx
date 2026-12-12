@@ -16,24 +16,14 @@ import type {
   ToolCall,
 } from "../types";
 import { groupTurns } from "../lib/transcript";
+import { MODEL_OPTIONS } from "../config";
 import { Markdown } from "./Markdown";
 
 export function Mark({ small = false }: { small?: boolean }) {
   return (
-    <svg
-      className={`brand-mark ${small ? "small" : ""}`}
-      viewBox="0 0 32 32"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M11 5 3.5 16 11 27M21 5 28.5 16 21 27M19 5l-6 22"
-        stroke="currentColor"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <span className={`brand-mark ${small ? "small" : ""}`} aria-hidden="true">
+      <i /><i /><i />
+    </span>
   );
 }
 function ToolTrace({
@@ -116,7 +106,7 @@ function AssistantTurn({
       <div className="assistant-label">
         <Mark small />
         <span>Harness</span>
-        <span className="model-label">{model}</span>
+        <span className="model-label">{MODEL_OPTIONS.find((option) => option.id === model)?.label ?? model}</span>
       </div>
       <div className="assistant-body">
         {messages

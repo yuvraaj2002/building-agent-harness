@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowDownLeft,
+  GitCommitHorizontal,
   ArrowRight,
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  Code2,
+  Gauge,
   FileSearch,
   Folder,
   FolderOpen,
@@ -22,7 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { WelcomeScreen } from "./components/WelcomeScreen";
-import { InteractiveTexture } from "./components/InteractiveTexture";
+import { Landscape } from "./components/Landscape";
 import { DeleteChatDialog } from "./components/DeleteChatDialog";
 import type { Session } from "./types";
 import { SLASH_COMMANDS, type SlashCommandName } from "./lib/commands";
@@ -32,7 +32,7 @@ import { WorkspaceFiles } from "./components/WorkspaceFiles";
 import { Composer } from "./components/Composer";
 import { Conversation, Mark } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
-import { readPreferences, repoName, TOOLS, type Preferences } from "./config";
+import { readPreferences, repoName, type Preferences } from "./config";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
 
 import { inspectWorkspace, type WorkspaceInspection } from "./api/client";
@@ -40,22 +40,19 @@ import { inspectWorkspace, type WorkspaceInspection } from "./api/client";
 const suggestions = [
   {
     icon: Folder,
-    label: "Get the lay of the land",
-    description: "Understand this codebase",
+    label: "Explore codebase",
     prompt:
       "Explore this repository. Explain its structure, main components, and how they fit together.",
   },
   {
     icon: FileSearch,
-    label: "Find something worth fixing",
-    description: "Look for bugs and rough edges",
+    label: "Find bugs",
     prompt:
       "Read the code and identify a concrete bug or edge case. Explain the issue with file evidence; do not change files.",
   },
   {
     icon: GitBranch,
-    label: "Take a closer look",
-    description: "Understand the latest commit",
+    label: "Explain latest commit",
     prompt:
       "Explore the code relevant to the latest commit and explain its behavior with file evidence.",
   },
@@ -89,6 +86,10 @@ function SettingsDialog({
       setInspection(null);
       setExcludeChanges(false);
       setInspectionError("");
+      if (!values.repo.trim()) {
+        setInspecting(false);
+        return;
+      }
       setInspecting(true);
       void inspectWorkspace(values.repo.trim()).then((result) => {
         if (active) {
@@ -109,6 +110,7 @@ function SettingsDialog({
   return (
     <dialog
       className="settings-dialog"
+      aria-label="Set up a workspace"
       ref={dialog}
       onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}
       onClick={(e) => {
@@ -117,8 +119,7 @@ function SettingsDialog({
     >
       <div className="dialog-heading">
         <div>
-          <span className="eyebrow">YOUR ENVIRONMENT</span>
-          <h2>A workspace that works for you.</h2>
+          <h2>Set up a workspace</h2>
         </div>
         <button
           className="icon-button"
@@ -189,27 +190,23 @@ function SettingsDialog({
           <input id="setup-model" required disabled={saving} value={values.model} readOnly />
           <small>Harness currently uses LiquidAI LFM 2.5 through your local Ollama.</small>
         </div>
-        <div aria-live="polite">
+        <div className="inspection" aria-live="polite">
           {inspecting && <p>Inspecting repository…</p>}
           {inspectionError && <p className="field-error" role="alert">{inspectionError}</p>}
           {currentInspection && <div className="settings-field">
-            <p>Repository: {currentInspection.repository_root}</p>
+            <strong>{currentInspection.repository_root}</strong>
             <p>{currentInspection.head ? `Latest commit: ${currentInspection.head.slice(0, 12)}` : "No commits yet. Create an initial commit, then recheck."}</p>
             <p>{currentInspection.dirty ? "Local changes detected" : "Working tree is clean"}: {currentInspection.staged.length} staged, {currentInspection.unstaged.length} unstaged, {currentInspection.untracked.length} untracked.</p>
             {currentInspection.dirty && <details><summary>Changed files</summary>
               {(["staged", "unstaged", "untracked"] as const).map((kind) => <div key={kind}><strong>{kind}</strong><ul>{currentInspection[kind].map((path) => <li key={path}>{path}</li>)}</ul></div>)}
             </details>}
-            <p>A separate working copy will start from this commit. Your source working files stay unchanged. Ignored files are not copied; dependencies are not installed.</p>
+            <p>Harness starts a separate working copy from this commit. It excludes ignored files and skips dependency installation.</p>
             {currentInspection.dirty && <label className="snapshot-confirmation">
               <input type="checkbox" checked={excludeChanges} disabled={saving} onChange={(event) => setExcludeChanges(event.target.checked)} />
               Start from commit {currentInspection.head?.slice(0, 12)} and exclude my staged, unstaged and untracked changes.
             </label>}
           </div>}
-          <button type="button" className="secondary-button" disabled={saving || inspecting} onClick={() => { setInspection(null); setExcludeChanges(false); setRecheck((value) => value + 1); }}>Recheck repository</button>
-        </div>
-        <div className="settings-note">
-          <Folder size={15} />
-          <p>Starting creates a new chat with its own working copy.</p>
+          <button type="button" className="secondary-button" disabled={saving || inspecting || !values.repo.trim()} onClick={() => { setInspection(null); setExcludeChanges(false); setRecheck((value) => value + 1); }}>Recheck repository</button>
         </div>
         {error && (
           <p className="field-error" role="alert">
@@ -266,7 +263,8 @@ export default function App() {
   const empty = !session?.messages.length;
   const currentRepo = session?.source_repo || session?.workspace || preferences.repo;
   const currentModel = session?.model || preferences.model;
-  const visibleSessions = sessions.filter((s) =>
+  const chatSessions = sessions.filter((item) => item.workspace || item.messages.length);
+  const visibleSessions = chatSessions.filter((s) =>
     s.title.toLowerCase().includes(search.toLowerCase()),
   );
 
@@ -279,7 +277,7 @@ export default function App() {
     }
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", theme === "dark" ? "#191a19" : "#f7faff");
+      ?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
   }, [theme]);
   useEffect(() => {
     if (searchOpen) searchInput.current?.focus();
@@ -291,7 +289,7 @@ export default function App() {
   };
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
-      if (settingsOpen || deleteTarget) return;
+      if (settingsOpen || deleteTarget || modelDialogOpen || contextSessionId) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen(true);
@@ -309,12 +307,13 @@ export default function App() {
       }
       if (e.key === "Escape") {
         setNavOpen(false);
+        if (!navOpen && !searchOpen) setFilesOpen(false);
         setSearchOpen(false);
       }
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [currentRepo, settingsOpen, deleteTarget]);
+  }, [currentRepo, settingsOpen, deleteTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
   const executeCommand = (name: SlashCommandName) => {
     if (!session || busy) return;
     const commands: Record<SlashCommandName, () => void | Promise<void>> = {
@@ -391,7 +390,7 @@ export default function App() {
           <div className="brand">
             <Mark small />
             <span>
-              harness<span className="brand-period">.</span>
+              Harness
             </span>
           </div>
           <button
@@ -459,13 +458,13 @@ export default function App() {
         </div>
         <button className="workspace-nav" onClick={() => setSettingsOpen(true)}>
           <Folder size={16} />
-          <span>{repoName(currentRepo)}</span>
+          <span>{session?.workspace ? repoName(currentRepo) : "Choose repository"}</span>
           <ChevronDown size={13} />
         </button>
         <div className="chat-section">
           <div className="sidebar-section-heading">
             <span>Chats</span>
-            <span className="chat-count">{sessions.length || "—"}</span>
+            <span className="chat-count">{chatSessions.length}</span>
           </div>
           <div className="chat-list">
             {visibleSessions.map((chat) => (
@@ -501,46 +500,42 @@ export default function App() {
                 </button>
               </div>
             ))}
-            {!sessions.length && (
+            {!chatSessions.length && (
               <p className="sidebar-empty">
-                A little space for your next idea.
+                No chats yet
               </p>
             )}
-            {sessions.length > 0 && !visibleSessions.length && (
+            {chatSessions.length > 0 && !visibleSessions.length && (
               <p className="sidebar-empty">No matching chats.</p>
             )}
           </div>
         </div>
         <div className="sidebar-bottom">
-          <div className="local-note">
+          {session?.baseline_sha && (
+            <div className="working-copy" title={session.workspace}>
+              <GitCommitHorizontal size={16} />Working copy <code>{session.baseline_sha.slice(0, 8)}</code>
+            </div>
+          )}
+          <div className="local-note" role="status">
             <span
-              className={`status-dot ${error ? "offline" : booting ? "connecting" : ""}`}
+              className={`status-dot ${error ? "offline" : booting ? "connecting" : busy ? "busy" : ""}`}
             />
             <span>
               {booting
                 ? "Connecting to your harness"
                 : error
                   ? "Connection needs attention"
-                  : "Running on your machine"}
+                  : busy ? "Agent working" : "Local server connected"}
             </span>
           </div>
-          <div className="sidebar-bottom-row">
-            <button
-              className="nav-item settings-link"
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Settings2 size={16} />
-              <span>Settings</span>
-            </button>
-            <button
-              className="icon-button theme-toggle"
-              onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
-              title="Toggle theme"
-            >
-              {theme === "light" ? <Moon size={15} /> : <Sun size={15} />}
-            </button>
-          </div>
+
+          <button
+            className="nav-item settings-link"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings2 size={16} />
+            <span>Workspace settings</span>
+          </button>
         </div>
       </aside>
 
@@ -557,34 +552,48 @@ export default function App() {
             >
               <PanelLeft size={18} />
             </button>
-            <Folder size={15} className="muted" />
-            <span className="breadcrumb-workspace">
-              {repoName(currentRepo)}
-            </span>
-            <ChevronRight size={12} className="muted" />
-            <span className="breadcrumb-chat">
-              {empty ? "New chat" : session?.title}
-            </span>
-            {session?.baseline_sha && <span className="muted" title={`Working copy: ${session.workspace}`}>
-              {session.baseline_sha.slice(0, 8)}
-            </span>}
+            {session?.workspace ? (
+              <>
+                <Folder size={15} className="muted" />
+                <span className="breadcrumb-workspace" title={currentRepo}>{repoName(currentRepo)}</span>
+                <ChevronRight size={13} className="muted" />
+                <span className="breadcrumb-chat">{empty ? "New chat" : session.title}</span>
+              </>
+            ) : <span className="breadcrumb-workspace">Workspace setup</span>}
           </div>
-          {session?.workspace && (
-            <div className="topbar-right">
-              <button
-                ref={filesToggle}
-                className="secondary-button workspace-files-toggle"
-                aria-expanded={filesOpen}
-                aria-controls={filesOpen ? "workspace-files-panel" : undefined}
-                aria-label="Workspace files"
-                title="Workspace files"
-                onClick={() => setFilesOpen((open) => !open)}
-              >
-                <PanelRight size={16} />
-                <span>Files</span>
-              </button>
+          <div className="topbar-right">
+            {session?.workspace && (
+              <>
+                <button className="context-button" title="Session context" aria-label="Session context"
+                  onClick={() => setContextSessionId(session.id)}>
+                  <Gauge size={16} />
+                  <span>{session.context ? Math.round(session.context.occupancy_percent) + "%" : "Context"}</span>
+                </button>
+                <button
+                  ref={filesToggle}
+                  className="workspace-files-toggle"
+                  aria-expanded={filesOpen}
+                  aria-controls={filesOpen ? "workspace-files-panel" : undefined}
+                  aria-label="Workspace files"
+                  title="Workspace files"
+                  onClick={() => setFilesOpen((open) => !open)}
+                >
+                  <PanelRight size={16} />
+                  <span>Files</span>
+                </button>
+              </>
+            )}
+            <div className="theme-picker" role="group" aria-label="Appearance">
+              {(["light", "dark"] as const).map((mode) => {
+                const Icon = mode === "light" ? Sun : Moon;
+                const name = mode === "light" ? "Day" : "Night";
+                return <button key={mode} aria-label={name + " theme"} title={name + " theme"}
+                  aria-pressed={theme === mode} onClick={() => setTheme(mode)}>
+                  <Icon size={15} />
+                </button>;
+              })}
             </div>
-          )}
+          </div>
         </header>
         {error && (
           <div className="connection-banner" role="alert">
@@ -610,58 +619,12 @@ export default function App() {
         )}
         <div className="session-content">
           <div className={`main-stage ${empty ? "is-empty" : ""}`}>
-            <InteractiveTexture />
             {empty && !session?.workspace ? (
-              <WelcomeScreen model={currentModel} booting={booting} error={error} onStart={startNew} />
+              <WelcomeScreen night={theme === "dark"} booting={booting} onStart={chooseWorkspace} />
             ) : empty ? (
               <div className="welcome">
-                <div className="welcome-inner">
-                  <div className="welcome-mark">
-                    <Mark />
-                  </div>
-                  <div className="welcome-eyebrow">
-                    <span />
-                    YOUR CODE. YOUR CONTEXT.
-                  </div>
-                  <h1>
-                    What should we
-                    <br className="mobile-break" /> work on?
-                  </h1>
-                  <p className="welcome-description">
-                    A clear head for your codebase.
-                    <br />
-                    Explore, understand, and work through the details.
-                  </p>
-                  {session?.workspace ? <div className="workspace-pill">
-                    <Folder size={13} />
-                    <span>{repoName(currentRepo)}</span>
-                    <span className="pill-divider" />
-                    <span className="muted">{session.baseline_sha ? "Session working copy" : "Local workspace"}</span>
-                  </div> : <button className="primary-button" onClick={startNew}>
-                    <FolderOpen size={14} /> Choose workspace and starting commit
-                  </button>}
-                  <div className="suggestions">
-                    {session?.workspace && suggestions.map(
-                      ({ icon: Icon, label, description, prompt }) => (
-                        <button
-                          className="suggestion-card"
-                          key={label}
-                          onClick={() => {
-                            setDraft(prompt);
-                            input.current?.focus();
-                          }}
-                        >
-                          <Icon size={18} strokeWidth={1.5} />
-                          <span className="suggestion-label">{label}</span>
-                          <span className="suggestion-description">
-                            {description}
-                          </span>
-                          <ArrowDownLeft className="suggestion-arrow" size={14} />
-                        </button>
-                      ),
-                    )}
-                  </div>
-                </div>
+                <Landscape night={theme === "dark"} />
+                <h1>What are we building?</h1>
               </div>
             ) : (
               session && <Conversation session={session} run={activeRun} />
@@ -674,35 +637,25 @@ export default function App() {
                 setDraft={setDraft}
                 onSend={submit}
                 onCommand={executeCommand}
+                onModel={() => setModelDialogOpen(true)}
                 onDisconnect={harness.disconnect}
                 busy={busy}
                 disabled={booting || !session?.workspace || pickingWorkspace}
                 model={currentModel}
                 inputRef={input}
               />
-              <div className="environment-strip">
-                <span>
-                  <Code2 size={12} />
-                  Local agent harness
-                </span>
-                <span className="environment-tools" title={TOOLS.join(", ")}>
-                  {session?.workspace ? "4 workspace tools" : "Choose a workspace to start"}
-                  <span className="environment-divider">/</span>
-                  Ollama
-                </span>
-                <span className="environment-status" role="status">
-                  <span
-                    className={`status-dot ${error ? "offline" : booting ? "connecting" : busy ? "busy" : ""}`}
-                  />
-                  {booting
-                    ? "Connecting"
-                    : busy
-                      ? "Working"
-                      : error
-                        ? "Offline"
-                        : "Ready"}
-                </span>
-              </div>
+              {empty && (
+                <div className="suggestions">
+                  {suggestions.map(({ icon: Icon, label, prompt }) => (
+                    <button className="suggestion-card" key={label} onClick={() => {
+                      setDraft(prompt);
+                      input.current?.focus();
+                    }}>
+                      <Icon size={15} />{label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>}
           </div>
           {filesOpen && session?.workspace && (

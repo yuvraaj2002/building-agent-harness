@@ -365,7 +365,7 @@ export function useHarness() {
       setError(err instanceof Error ? err.message : String(err));
       return false;
     }
-  }, [sessions]);
+  }, []);
 
   const send = useCallback(
     async (raw: string, skillName?: string) => {

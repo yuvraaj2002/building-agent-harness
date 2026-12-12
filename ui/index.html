@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#fcfbf9" />
+    <meta name="theme-color" content="#faf9f6" />
     <meta
       name="description"
       content="A focused workspace for your local coding agent. Explore your codebase, follow tool activity, and work through the details."
@@ -13,7 +13,7 @@
     <script>
       try {
         document.documentElement.dataset.theme =
-          localStorage.getItem("harness.theme") || "light";
+          localStorage.getItem("harness.theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
       } catch {}
     </script>
   </head>
