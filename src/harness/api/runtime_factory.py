@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -21,7 +22,20 @@ def build_runtime_for_session(
 ) -> tuple[AgentRuntime, Model, ToolRegistry]:
     """Construct model + registry + runtime for an API session."""
     workspace = Path(session.workspace) if session.workspace else None
-    registry = build_default_registry(workspace=workspace)
+    source = Path(session.source_repo).resolve() if session.source_repo else None
+    managed = (
+        workspace is not None and source is not None and session.baseline_sha is not None
+        and workspace.resolve() != source
+    )
+    checks = None
+    if managed:
+        configured = json.loads(os.environ.get("HARNESS_RUN_CHECKS", "{}"))
+        if not isinstance(configured, dict):
+            raise ValueError("HARNESS_RUN_CHECKS must be a JSON object keyed by source repository")
+        checks = configured.get(str(source), {})
+        if not isinstance(checks, dict):
+            raise ValueError("HARNESS_RUN_CHECKS repository entry must map check names to argument arrays")
+    registry = build_default_registry(workspace=workspace, allow_edits=managed, checks=checks)
 
     label = (session.model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     host = os.environ.get("OLLAMA_HOST", DEFAULT_HOST)

@@ -142,7 +142,7 @@ def test_ollama_generate_streams_think_and_content(tmp_path) -> None:
     assert body["think"] is True
     assert body["messages"][0]["role"] == "system"
     tool_names = [tool["function"]["name"] for tool in body["tools"]]
-    assert tool_names == ["git_diff", "list_files", "read_file", "search_files"]
+    assert tool_names == ["git_diff", "git_show", "git_status", "list_files", "read_file", "search_files"]
 
 
 @pytest.mark.parametrize("chunks, error", [

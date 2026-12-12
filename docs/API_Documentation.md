@@ -255,7 +255,28 @@ Uses `session.model`:
 
 The UI and API accept only `LiquidAI/lfm2.5-1.2b-instruct:latest`.
 
-Workspace tools (`list_files`, `read_file`, `search_files`, `git_diff`) are bound to `session.workspace`, the managed worktree for new repository sessions. `source_repo` identifies the original repository and is not used as the tools’ root.
+Workspace tools use `session.workspace` as their root. New repository sessions
+use a managed worktree. `source_repo` identifies the original repository.
+
+| Tool | Availability and behavior |
+|---|---|
+| `git_status` | Workspace sessions. Reports staged, unstaged, and untracked paths. Narrow `path` if the result is truncated. |
+| `git_show` | Workspace sessions. Inspects an available commit or a tracked file at a revision. |
+| `apply_patch` | Managed repository sessions. Applies a unified diff inside the session worktree. |
+| `run_check` | Managed repository sessions with host-configured checks. Runs a named check and reports its exit code, bounded output, and timeout status. |
+
+Set `HARNESS_RUN_CHECKS` in the API server environment to a JSON object keyed
+by the canonical absolute path of each trusted source repository. Each value
+maps check names to argument arrays with an absolute executable path.
+
+```json
+{"/absolute/path/to/repo": {"tests": ["/absolute/path/to/python", "-m", "pytest", "-q"]}}
+```
+
+Only configure repositories where the operator trusts execution of both
+repository code and agent edits. Checks run in the session worktree under the
+API server's OS account. The subprocess environment is reduced to `PATH`.
+Repository code can still access resources available to that account.
 
 **Paginated directory listing**
 

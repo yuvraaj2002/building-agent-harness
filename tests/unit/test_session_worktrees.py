@@ -1,5 +1,7 @@
+import json
 import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -81,6 +83,55 @@ def test_exact_sha_used_after_head_advances_and_sessions_do_not_share_directorie
     assert first["workspace"] != second["workspace"]
     assert (Path(first["workspace"]) / "code.py").read_text() == "committed\n"
     assert client.get(f"/sessions/{first['id']}").json()["baseline_sha"] == sha
+
+
+def test_edit_and_check_tools_are_scoped_to_managed_sessions(setup, monkeypatch):
+    from harness.api.runtime_factory import build_runtime_for_session
+
+    repo, sha, app, client = setup
+    created = client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha})
+    assert created.status_code == 201
+    session = app.state.sessions.get(created.json()["id"])
+    monkeypatch.setenv("HARNESS_RUN_CHECKS", json.dumps({
+        str(repo): {
+            "verify": [sys.executable, "-c", "print(open('code.py').read().strip())"],
+        },
+    }))
+
+    _, legacy_model, legacy = build_runtime_for_session(
+        session.model_copy(update={"workspace": str(repo), "source_repo": None, "baseline_sha": None}),
+    )
+    _, model, registry = build_runtime_for_session(session)
+    try:
+        assert legacy.get("apply_patch") is None
+        assert legacy.get("run_check") is None
+        patch = (
+            "diff --git a/code.py b/code.py\n"
+            "--- a/code.py\n+++ b/code.py\n"
+            "@@ -1 +1 @@\n-committed\n+updated\n"
+        )
+        result = registry.execute(ToolCall(id="edit", name="apply_patch", arguments={"patch": patch}))
+        assert result.error is None, result
+        assert (repo / "code.py").read_text() == "committed\n"
+
+        status = registry.execute(ToolCall(id="status", name="git_status", arguments={}))
+        assert status.result["unstaged"] == ["code.py"]
+        check = registry.execute(ToolCall(id="check", name="run_check", arguments={"name": "verify"}))
+        assert check.error is None, check
+        assert check.result["exit_code"] == 0
+        assert check.result["stdout"].strip() == "updated"
+        assert registry.get("git_show") is not None
+    finally:
+        legacy_model.close()
+        model.close()
+
+    monkeypatch.delenv("HARNESS_RUN_CHECKS")
+    _, model, registry = build_runtime_for_session(session)
+    try:
+        assert registry.get("apply_patch") is not None
+        assert registry.get("run_check") is None
+    finally:
+        model.close()
 
 
 def test_invalid_requests_and_missing_commits(setup, tmp_path):

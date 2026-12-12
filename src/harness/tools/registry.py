@@ -1,4 +1,5 @@
 import subprocess
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Self
 
@@ -95,8 +96,11 @@ class ToolRegistry:
         return candidate
 
     @classmethod
-    def build_default_registry(cls, workspace: Path | None = None) -> Self:
-        """Empty registry, or read-only file tools when a workspace is provided."""
+    def build_default_registry(
+        cls, workspace: Path | None = None, *, allow_edits: bool = False,
+        checks: Mapping[str, Sequence[str]] | None = None,
+    ) -> Self:
+        """Build workspace tools with optional edits and trusted checks."""
         registry = cls()
 
         if workspace is None:
@@ -107,6 +111,8 @@ class ToolRegistry:
             raise ValueError(f"workspace is not a directory: {root}")
 
         from harness.tools.git_diff import GIT_DIFF_PARAMETERS, make_git_diff
+        from harness.tools.git_show import GIT_SHOW_PARAMETERS, make_git_show
+        from harness.tools.git_status import GIT_STATUS_PARAMETERS, make_git_status
         from harness.tools.list_files import LIST_FILES_PARAMETERS, make_list_files
         from harness.tools.read_file import READ_FILE_PARAMETERS, make_read_file
         from harness.tools.search_files import SEARCH_FILES_PARAMETERS, make_search_files
@@ -155,7 +161,44 @@ class ToolRegistry:
                 parameters=GIT_DIFF_PARAMETERS,
                 handler=make_git_diff(root),
             ),
+            ToolSpec(
+                name="git_status",
+                description=(
+                    "List staged, unstaged, and untracked paths in the workspace. "
+                    "Narrow path if the result is truncated."
+                ),
+                parameters=GIT_STATUS_PARAMETERS,
+                handler=make_git_status(root),
+            ),
+            ToolSpec(
+                name="git_show",
+                description=(
+                    "Inspect a commit and its workspace-scoped patch, or read a tracked text file "
+                    "at HEAD or a commit ID. Use git_diff for current uncommitted changes."
+                ),
+                parameters=GIT_SHOW_PARAMETERS,
+                handler=make_git_show(root),
+            ),
         ):
             registry.register(spec)
+
+        if allow_edits:
+            from harness.tools.apply_patch import APPLY_PATCH_PARAMETERS, make_apply_patch
+
+            registry.register(ToolSpec(
+                name="apply_patch",
+                description="Apply a unified diff to create, update, or delete workspace text files.",
+                parameters=APPLY_PATCH_PARAMETERS,
+                handler=make_apply_patch(root),
+            ))
+        if allow_edits and checks:
+            from harness.tools.run_check import make_run_check, run_check_parameters
+
+            registry.register(ToolSpec(
+                name="run_check",
+                description="Run a configured project check and return its exit code and bounded output.",
+                parameters=run_check_parameters(checks),
+                handler=make_run_check(root, checks),
+            ))
 
         return registry
