@@ -8,8 +8,6 @@ from harness.runtime import AgentRuntime
 from harness.tools import build_default_registry
 from harness.types import Message, Session, ToolCall
 
-FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "calculator"
-
 
 def model_with_tool_reply():
     """Test-only responses; production always uses the Ollama adapter."""
@@ -17,7 +15,7 @@ def model_with_tool_reply():
         Message(role=RoleEnum.ASSISTANT, tool_calls=[
             ToolCall(id="call_1", name="list_files", arguments={"path": "."}),
         ]),
-        Message(role=RoleEnum.ASSISTANT, content="The workspace includes calculator.py."),
+        Message(role=RoleEnum.ASSISTANT, content="The workspace includes main.py."),
     ])
 
     def generate(messages, *, on_token=None):
@@ -29,14 +27,14 @@ def model_with_tool_reply():
     return Mock(spec=Model, generate=Mock(side_effect=generate))
 
 
-def test_advance_runs_tool_call_then_final_assistant_reply() -> None:
+def test_advance_runs_tool_call_then_final_assistant_reply(sample_workspace: Path) -> None:
     session = Session(
         id="test-session",
         messages=[Message(role=RoleEnum.USER, content="What files are here?")],
     )
     runtime = AgentRuntime(
         model=model_with_tool_reply(),
-        registry=build_default_registry(workspace=FIXTURE),
+        registry=build_default_registry(workspace=sample_workspace),
     )
     events: list[str] = []
 
@@ -61,9 +59,9 @@ def test_advance_runs_tool_call_then_final_assistant_reply() -> None:
     assert tool_call.arguments == {"path": "."}
 
     assert tool_message.name == "list_files"
-    assert "calculator.py" in tool_message.content
+    assert "main.py" in tool_message.content
     assert final_assistant.tool_calls == []
-    assert "calculator.py" in final_assistant.content
+    assert "main.py" in final_assistant.content
 
     assert session.messages[0].role == RoleEnum.USER
     assert session.messages[1:] == produced
@@ -90,20 +88,20 @@ def test_advance_stops_when_model_returns_no_tool_calls() -> None:
     assert "already done" in produced[0].content
 
 
-def test_registry_execute_returns_tool_result_with_matching_id() -> None:
-    registry = build_default_registry(workspace=FIXTURE)
+def test_registry_execute_returns_tool_result_with_matching_id(sample_workspace: Path) -> None:
+    registry = build_default_registry(workspace=sample_workspace)
     tool_call = ToolCall(id="call_9", name="list_files", arguments={"path": "."})
 
     tool_result = registry.execute(tool_call)
 
     assert tool_result.tool_call_id == "call_9"
     assert isinstance(tool_result.result, dict)
-    assert "calculator.py" in tool_result.result["entries"]
+    assert "main.py" in tool_result.result["entries"]
     assert tool_result.error is None
 
 
-def test_registry_execute_unknown_tool_sets_error() -> None:
-    registry = build_default_registry(workspace=FIXTURE)
+def test_registry_execute_unknown_tool_sets_error(sample_workspace: Path) -> None:
+    registry = build_default_registry(workspace=sample_workspace)
     tool_call = ToolCall(id="call_2", name="missing", arguments={})
 
     tool_result = registry.execute(tool_call)
@@ -154,8 +152,8 @@ def test_budget_stops_all_proposals_on_last_step_and_resets_next_turn() -> None:
     assert executed == [0, 1, 0, 1]
 
 
-def test_final_answer_on_last_step_succeeds() -> None:
-    runtime = AgentRuntime(model_with_tool_reply(), build_default_registry(workspace=FIXTURE), max_steps=2)
+def test_final_answer_on_last_step_succeeds(sample_workspace: Path) -> None:
+    runtime = AgentRuntime(model_with_tool_reply(), build_default_registry(workspace=sample_workspace), max_steps=2)
     session = Session(id="final", messages=[Message(role=RoleEnum.USER, content="files?")])
     events = []
     runtime.advance(session, on_event=events.append)
@@ -291,7 +289,7 @@ def test_runtime_rejects_invalid_run_deadlines() -> None:
             AgentRuntime(model_with_tool_reply(), build_default_registry(), max_run_seconds=value)
 
 
-def test_usage_sums_model_steps_and_resets_for_each_turn() -> None:
+def test_usage_sums_model_steps_and_resets_for_each_turn(sample_workspace: Path) -> None:
     from harness.types import TokenUsage
 
     model = Mock(spec=Model, generate=Mock(side_effect=[
@@ -301,7 +299,7 @@ def test_usage_sums_model_steps_and_resets_for_each_turn() -> None:
         Message(role=RoleEnum.ASSISTANT, content="Next turn", usage=TokenUsage(input_tokens=30, output_tokens=5)),
     ]))
     session = Session(id="usage", messages=[Message(role=RoleEnum.USER, content="files")], input_tokens=5, output_tokens=6)
-    runtime = AgentRuntime(model, build_default_registry(workspace=FIXTURE))
+    runtime = AgentRuntime(model, build_default_registry(workspace=sample_workspace))
     runtime.advance(session)
     first_summary = session.messages[-1].run_usage
     assert first_summary.input_tokens == 240
@@ -334,7 +332,7 @@ def test_budget_stop_includes_usage_of_unexecuted_tool_proposal() -> None:
     assert not any(message.role == RoleEnum.TOOL for message in session.messages)
 
 
-def test_unreported_model_usage_makes_turn_partial() -> None:
+def test_unreported_model_usage_makes_turn_partial(sample_workspace: Path) -> None:
     from harness.types import TokenUsage
 
     model = Mock(spec=Model, generate=Mock(side_effect=[
@@ -343,7 +341,7 @@ def test_unreported_model_usage_makes_turn_partial() -> None:
         Message(role=RoleEnum.ASSISTANT, content="Usage not reported"),
     ]))
     session = Session(id="partial", messages=[Message(role=RoleEnum.USER, content="go")])
-    runtime = AgentRuntime(model, build_default_registry(workspace=FIXTURE))
+    runtime = AgentRuntime(model, build_default_registry(workspace=sample_workspace))
     runtime.advance(session)
     assert runtime.last_run_usage.total_tokens == 12
     assert runtime.last_run_usage.partial

@@ -5,7 +5,6 @@ export const MODEL_OPTIONS = [
     label: "LiquidAI LFM 2.5 · 1.2B",
   },
 ];
-export const DEFAULT_REPO = "fixtures/calculator";
 export const TOOLS = ["list_files", "read_file", "search_files", "git_diff"];
 export interface Preferences {
   repo: string;
@@ -13,7 +12,7 @@ export interface Preferences {
 }
 export function readPreferences(): Preferences {
   const defaults = {
-    repo: DEFAULT_REPO,
+    repo: "",
     model: DEFAULT_MODEL,
   };
   try {

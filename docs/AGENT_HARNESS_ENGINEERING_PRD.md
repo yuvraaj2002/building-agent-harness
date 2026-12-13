@@ -54,7 +54,7 @@ Non-goals: web UI, cloud deployment, multi-agent swarm, unrestricted internet ac
 ### Example end-to-end experience
 
 ```text
-$ harness run --repo ./fixtures/calculator --task "Fix division by zero behavior and add a regression test"
+$ harness run --repo /path/to/your/repository --task "Fix division by zero behavior and add a regression test"
 [session] created
 [tool] search_files → relevant files
 [tool] read_file → implementation and tests
@@ -122,7 +122,7 @@ Suggested pacing: 8–12 weeks part-time (estimate, not a deadline). Each milest
 **Build:**
 - [ ] Package and CLI skeleton; configuration and `.env.example` without secrets.
 - [ ] Typed `Message`, `ToolCall`, `ToolResult`, `Session`, `Usage`, `Outcome` records.
-- [ ] Model-protocol test fixtures and tiny calculator fixture repository.
+- [ ] Model-protocol test fixtures and temporary test repository.
 - [ ] Unit-test harness and deterministic test fixtures.
 
 **Experiment:** compare a one-shot response to a scripted action-observation sequence; diagram which component owns each decision.
@@ -414,7 +414,7 @@ The architecture, milestone durations and numerical targets in this document are
 ## 11. Start here — first development session
 
 1. Create the repository and copy this file into its root.
-2. Initialize Python package, pytest and a tiny calculator fixture.
+2. Initialize Python package, pytest and a temporary test workspace.
 3. Draw the lifecycle of one user message, model response, tool call and tool result.
 4. Implement typed message/tool records and test-only response fixtures returning one read-only tool call followed by a final answer.
 5. Write a test verifying that the tool result is added to the next model request and that the runtime stops at the configured maximum steps.

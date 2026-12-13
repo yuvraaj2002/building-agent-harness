@@ -1,5 +1,4 @@
 import json
-import shutil
 import subprocess
 
 import httpx
@@ -9,17 +8,16 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
+from harness.providers import DEFAULT_MODEL
 
-FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "calculator"
 
-
-def workspace_request(tmp_path):
-    repo = tmp_path / "calculator"
-    shutil.copytree(FIXTURE, repo)
+@pytest.fixture
+def workspace_request(sample_workspace):
+    repo = sample_workspace
     for args in (["init"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "fixture"]):
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
     sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]).decode().strip()
-    return {"repo": str(repo), "baseline_sha": sha, "model": "qwen3:4b"}
+    return {"repo": str(repo), "baseline_sha": sha}
 
 
 def mock_preflight(monkeypatch, count):
@@ -88,14 +86,14 @@ def _parse_sse(body: str) -> list[tuple[str, dict]]:
     return events
 
 
-def test_post_message_streams_tool_loop(tmp_path: Path, monkeypatch, ollama_http) -> None:
+def test_post_message_streams_tool_loop(tmp_path: Path, monkeypatch, ollama_http, workspace_request) -> None:
     monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
     app = create_app()
 
     with TestClient(app) as client:
         created = client.post(
             "/sessions",
-            json=workspace_request(tmp_path),
+            json=workspace_request,
         )
         assert created.status_code == 201
         session_id = created.json()["id"]
@@ -123,7 +121,7 @@ def test_post_message_streams_tool_loop(tmp_path: Path, monkeypatch, ollama_http
         tool_call = next(data for name, data in events if name == "tool_call")
         assert tool_call["name"] == "list_files"
         assert len(ollama_http) == 2
-        assert ollama_http[0]["model"] == "qwen3:4b"
+        assert ollama_http[0]["model"] == DEFAULT_MODEL
         assert ollama_http[1]["messages"][-1]["role"] == "tool"
 
         fetched = client.get(f"/sessions/{session_id}")
@@ -168,10 +166,10 @@ def test_post_message_404(tmp_path: Path, monkeypatch) -> None:
         assert response.status_code == 404
 
 
-def test_budget_event_and_skipped_proposals_persist(tmp_path: Path, monkeypatch, ollama_http) -> None:
+def test_budget_event_and_skipped_proposals_persist(tmp_path: Path, monkeypatch, ollama_http, workspace_request) -> None:
     monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "budget.db"))
     with TestClient(create_app()) as client:
-        sid = client.post("/sessions", json=workspace_request(tmp_path)).json()["id"]
+        sid = client.post("/sessions", json=workspace_request).json()["id"]
         response = client.post(f"/sessions/{sid}/messages", json={"content": "files?", "max_steps": 1})
         events = _parse_sse(response.text)
         assert [name for name, _ in events if name != "context_updated"] == ["run_started", "budget_exhausted", "done"]
@@ -268,7 +266,7 @@ def test_invalid_run_deadlines_rejected(tmp_path: Path, monkeypatch) -> None:
             assert response.status_code == 422
 
 
-def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatch) -> None:
+def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatch, workspace_request) -> None:
     from harness.enums import RoleEnum
     from harness.providers import OllamaModel
     from harness.types import Message, TokenUsage, ToolCall
@@ -287,7 +285,7 @@ def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatc
     mock_preflight(monkeypatch, 10)
     monkeypatch.setattr(OllamaModel, "generate", generate)
     with TestClient(create_app()) as client:
-        sid = client.post("/sessions", json=workspace_request(tmp_path)).json()["id"]
+        sid = client.post("/sessions", json=workspace_request).json()["id"]
         response = client.post(f"/sessions/{sid}/messages", json={"content": "go"})
         done = _parse_sse(response.text)[-1][1]
         assert done["status"] == "error"
@@ -311,11 +309,11 @@ def transcript_records(app, session):
     return Transcript(path).read_events()
 
 
-def test_transcript_contains_complete_tool_loop_and_terminal_usage(tmp_path, monkeypatch, ollama_http):
+def test_transcript_contains_complete_tool_loop_and_terminal_usage(tmp_path, monkeypatch, ollama_http, workspace_request):
     monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "events.db"))
     app = create_app()
     with TestClient(app) as client:
-        session = client.post("/sessions", json=workspace_request(tmp_path)).json()
+        session = client.post("/sessions", json=workspace_request).json()
         response = client.post(f"/sessions/{session['id']}/messages", json={"content": "files?"})
         assert _parse_sse(response.text)[-1][1]["status"] == "ok"
         records = transcript_records(app, session)
@@ -432,7 +430,7 @@ def test_recording_finishes_when_response_consumer_disconnects(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("failed_type", ["user_message", "done"])
-def test_recording_failure_at_run_boundaries(tmp_path, monkeypatch, ollama_http, failed_type):
+def test_recording_failure_at_run_boundaries(tmp_path, monkeypatch, ollama_http, failed_type, workspace_request):
     from harness.session_events.transcript import Transcript
 
     monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "boundary.db"))
@@ -444,7 +442,7 @@ def test_recording_failure_at_run_boundaries(tmp_path, monkeypatch, ollama_http,
     monkeypatch.setattr(Transcript, "append", fail)
     app = create_app()
     with TestClient(app) as client:
-        session = client.post("/sessions", json=workspace_request(tmp_path)).json()
+        session = client.post("/sessions", json=workspace_request).json()
         response = client.post(f"/sessions/{session['id']}/messages", json={"content": "files?"})
         if failed_type == "user_message":
             assert response.status_code == 500

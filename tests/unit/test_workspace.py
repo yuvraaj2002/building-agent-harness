@@ -6,33 +6,31 @@ import pytest
 
 from harness.tools.registry import ToolRegistry
 
-FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "calculator"
+
+def test_resolve_relative_file_under_root(sample_workspace: Path) -> None:
+    got = ToolRegistry.resolve_in_workspace(sample_workspace, "main.py")
+    assert got == (sample_workspace / "main.py").resolve()
 
 
-def test_resolve_relative_file_under_root() -> None:
-    got = ToolRegistry.resolve_in_workspace(FIXTURE, "calculator.py")
-    assert got == (FIXTURE / "calculator.py").resolve()
+def test_resolve_dot_is_root(sample_workspace: Path) -> None:
+    got = ToolRegistry.resolve_in_workspace(sample_workspace, ".")
+    assert got == sample_workspace.resolve()
 
 
-def test_resolve_dot_is_root() -> None:
-    got = ToolRegistry.resolve_in_workspace(FIXTURE, ".")
-    assert got == FIXTURE.resolve()
-
-
-def test_reject_parent_escape() -> None:
+def test_reject_parent_escape(sample_workspace: Path) -> None:
     with pytest.raises(ValueError, match="escapes workspace"):
-        ToolRegistry.resolve_in_workspace(FIXTURE, "../README.md")
+        ToolRegistry.resolve_in_workspace(sample_workspace, "../README.md")
 
 
-def test_reject_absolute_escape_via_resolve() -> None:
+def test_reject_absolute_escape_via_resolve(sample_workspace: Path) -> None:
     # Absolute paths join oddly; resolve + relative_to still must stay in root.
     with pytest.raises(ValueError, match="escapes workspace"):
-        ToolRegistry.resolve_in_workspace(FIXTURE, "/etc/passwd")
+        ToolRegistry.resolve_in_workspace(sample_workspace, "/etc/passwd")
 
 
 if __name__ == "__main__":
-    root = FIXTURE.resolve()
-    cases = [".", "calculator.py", "README.md", "../README.md", "/etc/passwd"]
+    root = Path(__file__).resolve().parents[2]
+    cases = [".", "pyproject.toml", "README.md", "../README.md", "/etc/passwd"]
 
     print()
     print(f"  workspace root: {root}")
