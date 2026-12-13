@@ -112,6 +112,11 @@ class ContextCompactor:
             elif message.role == RoleEnum.TOOL:
                 break
 
+        else:
+            # An on-demand request can end directly after a completed reply.
+            if turn_complete and messages[-1].role == RoleEnum.ASSISTANT and messages[-1].stop_reason is None:
+                boundaries.append(len(messages))
+
         for cut in reversed(boundaries):
             body = self.engine.request_body(
                 self._prompt_messages(messages[:cut]),

@@ -109,6 +109,60 @@ class AgentRuntime:
         for worker in self._workers:
             worker.join()
 
+    def _model_input(self, messages: list[Message]) -> tuple[int, Message | None, list[Message], list[Message]]:
+        # Isolate the transcript from late model completions/mutations.
+        start, prior_summary = _compaction_context(messages)
+        tail = _model_history(messages[start:])
+        history = [message for message in tail if message.stop_reason != "compaction_required"]
+        system_context = [prior_summary.content] if prior_summary is not None else []
+        if self.selected_skill is not None:
+            name, instructions = self.selected_skill
+            system_context.append(f"User-selected skill ({name}) for this turn:\n{instructions}")
+        if system_context:
+            history.insert(0, Message(role=RoleEnum.SYSTEM, content="\n\n".join(system_context)))
+        return start, prior_summary, tail, history
+
+    def compact_session(
+        self, session: Session, *, on_event: EventSink,
+    ) -> tuple[ContextCompaction, ContextSnapshot, ContextSnapshot] | None:
+        """Compact completed session history on demand without running the agent."""
+        if self.preflight is None or self.preview_compaction is None:
+            raise ContextCountingUnavailable("Session compaction is unavailable.")
+        start, prior_summary, tail, history = self._model_input(session.messages)
+        if not any(message.role == RoleEnum.USER for message in tail):
+            return None
+
+        snapshots: list[ContextSnapshot] = []
+        self.preflight(history, snapshots.append)
+        summary = self.preview_compaction([prior_summary, *tail] if prior_summary is not None else tail, snapshots[0])
+        if summary is None:
+            return None
+        summary = self._transcript_summary(summary, start, prior_summary)
+        notice = Message(
+            role=RoleEnum.ASSISTANT, stop_reason="compaction_required",
+            compaction_preview=summary.to_text(), compaction_preview_status="completed",
+        )
+        _, _, _, rebuilt = self._model_input([*session.messages, notice])
+        self.preflight(rebuilt, snapshots.append)
+        on_event(RuntimeEvent(type=SessionEventType.ASSISTANT_MESSAGE, data={
+            "message_index": len(session.messages), "message": notice.model_dump(mode="json"),
+        }))
+        session.append_message(notice)
+        after = snapshots[1]
+        on_event(RuntimeEvent(type=SessionEventType.CONTEXT_UPDATED, data=after.model_dump(mode="json")))
+        session.context = after
+        return summary, snapshots[0], after
+
+    @staticmethod
+    def _transcript_summary(
+        summary: ContextCompaction, start: int, prior_summary: Message | None,
+    ) -> ContextCompaction:
+        return summary.model_copy(update={
+            "summarized_through_message_index": (
+                summary.summarized_through_message_index + start - int(prior_summary is not None)
+            ),
+        })
+
     def advance(
         self, session: Session, *, on_event: EventSink | None = None,
     ) -> list[Message]:
@@ -184,19 +238,6 @@ class AgentRuntime:
             session.context = snapshot
             session.touch()
 
-        def model_input() -> tuple[int, Message | None, list[Message], list[Message]]:
-            # Isolate the transcript from late model completions/mutations.
-            start, prior_summary = _compaction_context(session.messages)
-            tail = _model_history(session.messages[start:])
-            history = [message for message in tail if message.stop_reason != "compaction_required"]
-            system_context = [prior_summary.content] if prior_summary is not None else []
-            if self.selected_skill is not None:
-                name, instructions = self.selected_skill
-                system_context.append(f"User-selected skill ({name}) for this turn:\n{instructions}")
-            if system_context:
-                history.insert(0, Message(role=RoleEnum.SYSTEM, content="\n\n".join(system_context)))
-            return start, prior_summary, tail, history
-
         def measure(history: list[Message]) -> tuple[bool, ContextSnapshot]:
             preflight = self.preflight
             assert preflight is not None
@@ -223,7 +264,7 @@ class AgentRuntime:
             # See learning.md at the repository root for the full turn pseudocode.
             for step in range(1, self.max_steps + 1):
                 response = None
-                start, prior_summary, tail, history = model_input()
+                start, prior_summary, tail, history = self._model_input(session.messages)
                 measured_context = None
                 if self.preflight is not None:
                     should_compact, measured_context = measure(history)
@@ -260,11 +301,7 @@ class AgentRuntime:
 
                         # The compactor reports an index relative to its input. Save a
                         # transcript index so the next turn can reconstruct the same tail.
-                        summary = summary.model_copy(update={
-                            "summarized_through_message_index": (
-                                summary.summarized_through_message_index + start - int(prior_summary is not None)
-                            ),
-                        })
+                        summary = self._transcript_summary(summary, start, prior_summary)
                         text = summary.to_text()
                         notice.compaction_preview = text
                         notice.compaction_preview_status = "completed"
@@ -275,7 +312,7 @@ class AgentRuntime:
                             "summary": summary.model_dump(mode="json"),
                             "message": text,
                         })
-                        _, _, _, history = model_input()
+                        _, _, _, history = self._model_input(session.messages)
                         still_requires_compaction, measured_context = measure(history)
                         if still_requires_compaction:
                             compaction_notice(

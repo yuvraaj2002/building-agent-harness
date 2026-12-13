@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createSession,
   clearSessionHistory,
+  compactSession,
   deleteSession,
   getSession,
   postMessageStream,
@@ -48,7 +49,23 @@ function readHistory(): { id: string; title: string }[] {
   }
 }
 
+function compactionSuccess(sessionId: string, before: number, after: number) {
+  return {
+    id: uid(),
+    sessionId,
+    failed: false as const,
+    before,
+    after,
+  };
+}
+
 export function useHarness() {
+  const [compactionResult, setCompactionResult] = useState<
+    | ReturnType<typeof compactionSuccess>
+    | { id: string; sessionId: string; message: string; failed: true }
+    | null
+  >(null);
+
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeId, setActiveId] = useState("");
   const [runs, setRuns] = useState<Record<string, RunState | undefined>>({});
@@ -372,6 +389,36 @@ export function useHarness() {
     }
   }, []);
 
+  const compactHistory = useCallback(async (sid: string) => {
+    if (controllers.current.has(sid)) return;
+    setError(null);
+    setCompactionResult(null);
+    setRuns((previous) => ({
+      ...previous,
+      [sid]: { startedAt: performance.now(), phase: "compacting", step: 1 },
+    }));
+    try {
+      const result = await compactSession(sid);
+      setSessions((previous) => previous.map((session) =>
+        session.id === sid ? mapApiSession(result.session, session.title) : session,
+      ));
+      setCompactionResult(compactionSuccess(sid, result.before.input_tokens, result.after.input_tokens));
+    } catch (err) {
+      setCompactionResult({
+        id: uid(),
+        sessionId: sid,
+        message: err instanceof Error ? err.message : String(err),
+        failed: true,
+      });
+    } finally {
+      setRuns((previous) => {
+        const next = { ...previous };
+        delete next[sid];
+        return next;
+      });
+    }
+  }, []);
+
   const send = useCallback(
     async (raw: string, skillName?: string) => {
       const text = raw.trim();
@@ -395,12 +442,24 @@ export function useHarness() {
         [sid]: { startedAt, phase: "thinking", step: 1 },
       }));
       const streamed: SseEvent[] = [];
+      let beforeCompaction: number | undefined;
+      let summaryReady = false;
       try {
         await postMessageStream(sid, text, {
           signal: controller.signal,
           skillName,
           onEvent: (event) => {
             streamed.push(event);
+            if (event.event === "compaction_required") {
+              beforeCompaction = Number(event.data.input_tokens);
+              summaryReady = false;
+            } else if (event.event === "compaction_completed") {
+              summaryReady = true;
+            } else if (event.event === "context_updated" && summaryReady && beforeCompaction !== undefined) {
+              // The first post-summary preflight measures the rebuilt prompt.
+              setCompactionResult(compactionSuccess(sid, beforeCompaction, Number(event.data.input_tokens)));
+              summaryReady = false;
+            }
             applyEvent(sid, event, startedAt);
           },
         });
@@ -505,6 +564,7 @@ export function useHarness() {
     activeSession: sessions.find((s) => s.id === activeId),
     runs,
     activeRun: runs[activeId],
+    canDisconnect: controllers.current.has(activeId),
     booting,
     error,
     dismissError: () => setError(null),
@@ -512,6 +572,9 @@ export function useHarness() {
     newSession,
     changeSessionModel,
     clearHistory,
+    compactHistory,
+    compactionResult,
+    dismissCompaction: () => setCompactionResult(null),
     removeSession,
     send,
     disconnect,

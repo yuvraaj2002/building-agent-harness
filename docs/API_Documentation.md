@@ -629,6 +629,13 @@ the reason. If the rebuilt prompt still exceeds the threshold, the runtime emits
 a terminal `compaction_required` event. These stops use
 `done.status: "compaction_required"`.
 
+`POST /sessions/{session_id}/compact` runs compaction on demand, including below
+the automatic trigger. The request has no body. It returns `success: true`,
+`before` and `after` context snapshots from rendered prompts, the structured
+`summary`, and the updated `session`. An active run returns 409. A session with
+no eligible completed prefix returns 422. The desktop `/compact` command shows
+the before and after input counts without submitting a user message.
+
 Tokenizer support is deliberately limited to the currently validated local
 LiquidAI/LFM2.5-1.2B-Instruct GGUF digest. Other models or changed artifacts fail
 explicitly until their tokenizer/template compatibility is validated. The pinned

@@ -715,3 +715,64 @@ def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(monkeyp
             resumed = client.get(f"/sessions/{session['id']}").json()
             assert resumed["messages"][:len(restored["messages"])] == restored["messages"]
             assert resumed["messages"][-1]["content"] == "Resumed"
+
+
+def test_manual_compaction_returns_both_measurements_and_persists_summary(monkeypatch):
+    from harness.enums import RoleEnum
+    from harness.memory.context_compaction import ContextCompaction
+    from harness.memory.context_management import ContextWindow
+    from harness.providers import OllamaModel
+    from harness.types import Message, TokenUsage
+    from harness.types.context import ContextSnapshot
+
+    def preflight(self, messages, on_context):
+        count = 80 if messages and messages[0].role == RoleEnum.SYSTEM else 300
+        on_context(ContextSnapshot(
+            model=self.model, input_tokens=count, context_window=32768, threshold_tokens=26215,
+        ))
+        return False
+
+    def generate(self, messages, *, response_schema=None, **kwargs):
+        if response_schema is ContextCompaction:
+            assert "Earlier answer" in messages[0].content
+            return ContextCompaction(summarized_through_message_index=1, current_objective="Earlier request")
+        if messages[0].role == RoleEnum.SYSTEM:
+            assert "Earlier request" in messages[0].content
+            assert [message.content for message in messages[1:]] == ["Follow up"]
+            count = 80
+        else:
+            assert [message.content for message in messages] == ["Earlier request"]
+            count = 300
+        return Message(
+            role=RoleEnum.ASSISTANT, content="Earlier answer", usage=TokenUsage(input_tokens=count, output_tokens=1),
+        )
+
+    monkeypatch.setattr(OllamaModel, "preflight", preflight)
+    monkeypatch.setattr(OllamaModel, "generate", generate)
+    monkeypatch.setattr(OllamaModel, "render_prompt", lambda self, body: body["messages"][1]["content"])
+    monkeypatch.setattr(ContextWindow, "count_liquid_prompt", staticmethod(len))
+    app = create_app()
+    with TestClient(app) as client:
+        session = client.post("/sessions", json={}).json()
+        path = f"/sessions/{session['id']}"
+        assert client.post("/sessions/missing/compact").status_code == 404
+        assert client.post(f"{path}/compact").status_code == 422
+        assert app.state.sessions.begin_run(session["id"])
+        try:
+            assert client.post(f"{path}/compact").status_code == 409
+        finally:
+            app.state.sessions.end_run(session["id"])
+        assert _parse_sse(client.post(f"{path}/messages", json={"content": "Earlier request"}).text)[-1][1]["status"] == "ok"
+        response = client.post(f"{path}/compact")
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["success"] is True
+        assert result["before"]["input_tokens"] == 300
+        assert result["after"]["input_tokens"] == 80
+        assert result["summary"]["summarized_through_message_index"] == 1
+        saved = client.get(path).json()
+        assert saved["messages"] == result["session"]["messages"]
+        assert saved["context"] == result["after"]
+        assert [message["role"] for message in saved["messages"]] == ["user", "assistant", "assistant"]
+        assert client.post(f"{path}/compact").status_code == 422
+        assert _parse_sse(client.post(f"{path}/messages", json={"content": "Follow up"}).text)[-1][1]["status"] == "ok"

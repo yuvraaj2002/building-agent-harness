@@ -1,7 +1,12 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from harness.memory.context_compaction import ContextCompaction
 from harness.providers import DEFAULT_MODEL
 from harness.runtime import DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
+from harness.types import Session
+from harness.types.context import ContextSnapshot
 
 
 def _supported_model(value: str | None) -> str | None:
@@ -71,3 +76,33 @@ class UpdateSessionModelRequest(BaseModel):
     def validate_model(cls, value: str) -> str:
         return _supported_model(value) or DEFAULT_MODEL
 
+
+class CompactSessionResponse(BaseModel):
+    success: Literal[True] = True
+    before: ContextSnapshot
+    after: ContextSnapshot
+    summary: ContextCompaction
+    session: Session
+
+
+class SessionContextResponse(BaseModel):
+    context_window: int | None = Field(description="Last verified effective context window in tokens.")
+    cumulative_input_tokens: int = Field(description="Reported input tokens across all calls in the session.")
+    cumulative_output_tokens: int = Field(description="Reported output tokens across all calls in the session.")
+    model: str
+    compaction_suggested: bool | None = Field(description="Compaction decision from the last saved check.")
+
+
+class ModelContext(BaseModel):
+    model: str
+    active_context_length: int | None = None
+    model_context_length: int | None = None
+    status: Literal["loaded", "not_loaded", "unavailable"]
+
+
+class HealthResponse(BaseModel):
+    status: str = Field(description="Liveness marker for the API process.")
+
+
+class InspectWorkspaceRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)

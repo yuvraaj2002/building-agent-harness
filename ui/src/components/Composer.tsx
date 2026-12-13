@@ -10,7 +10,7 @@ interface Props {
   setDraft: (value: string) => void;
   onSend: (skillName?: string) => void;
   onCommand: (name: SlashCommandName) => void;
-  onDisconnect: () => void;
+  onDisconnect?: () => void;
   busy: boolean;
   disabled: boolean;
   model: string;
@@ -205,7 +205,7 @@ export function Composer({
                 <Sparkles size={14} /> Skills
               </button>
             )}
-            {busy ? (
+            {busy ? onDisconnect && (
               <button
                 type="button"
                 className="send-button stop-button"

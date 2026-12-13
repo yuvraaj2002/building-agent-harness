@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  CircleCheck,
   Gauge,
   FileSearch,
   Folder,
@@ -259,6 +260,7 @@ export default function App() {
     changeSessionModel,
     send,
   } = harness;
+  const { compactionResult, dismissCompaction } = harness;
   const busy = Boolean(activeRun);
   const texture = useRef<HTMLDivElement>(null);
   const empty = !session?.messages.length;
@@ -319,6 +321,7 @@ export default function App() {
     if (!session || busy) return;
     const commands: Record<SlashCommandName, () => void | Promise<void>> = {
       "/context": () => setContextSessionId(session.id),
+      "/compact": () => harness.compactHistory(session.id),
       "/clear": async () => {
         if (await harness.clearHistory(session.id)) {
           setDraft("");
@@ -610,6 +613,51 @@ export default function App() {
             </button>
           </div>
         )}
+        {compactionResult && compactionResult.sessionId === session?.id && (
+          <div
+            key={compactionResult.id}
+            className="compaction-toast"
+            role={compactionResult.failed ? "alert" : "status"}
+            onAnimationEnd={(event) => {
+              if (event.animationName === "compaction-fade") dismissCompaction();
+            }}
+          >
+            {compactionResult.failed ? (
+              <>
+                <CircleAlert size={22} />
+                <strong>Couldn’t compact this session</strong>
+                <span>{compactionResult.message}</span>
+              </>
+            ) : (
+              <>
+                <CircleCheck size={24} />
+                <strong>Context compacted</strong>
+                <div className="compaction-counts">
+                  <div>Before<b>{compactionResult.before.toLocaleString()}</b></div>
+                  <ArrowRight size={18} aria-hidden="true" />
+                  <div>After<b>{compactionResult.after.toLocaleString()}</b></div>
+                </div>
+                <div className="compaction-track" aria-hidden="true">
+                  <div style={{
+                    width: `${100 * compactionResult.after / Math.max(compactionResult.before, compactionResult.after, 1)}%`,
+                  }} />
+                </div>
+                <span>
+                  {compactionResult.before > compactionResult.after
+                    ? `${(compactionResult.before - compactionResult.after).toLocaleString()} input tokens freed`
+                    : "Input tokens before and after summarization"}
+                </span>
+              </>
+            )}
+            <button
+              className="icon-button"
+              onClick={dismissCompaction}
+              aria-label="Dismiss compaction result"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
         <div className="session-content">
           <div
             className={`main-stage ${empty ? "is-empty" : ""}`}
@@ -641,7 +689,7 @@ export default function App() {
                 setDraft={setDraft}
                 onSend={submit}
                 onCommand={executeCommand}
-                onDisconnect={harness.disconnect}
+                onDisconnect={harness.canDisconnect ? harness.disconnect : undefined}
                 busy={busy}
                 disabled={booting || !session?.workspace || pickingWorkspace}
                 model={currentModel}

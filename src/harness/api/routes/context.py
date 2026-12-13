@@ -1,21 +1,13 @@
 """Read session context measurements without starting inference."""
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
 
 from harness.api.deps import get_session_store
+from harness.api.schemas import SessionContextResponse
 from harness.api.store import SessionStore
 from harness.providers.ollama_model import DEFAULT_MODEL
 
 router = APIRouter(prefix="/sessions", tags=["context"])
-
-
-class SessionContextResponse(BaseModel):
-    context_window: int | None = Field(description="Last verified effective context window in tokens.")
-    cumulative_input_tokens: int = Field(description="Reported input tokens across all calls in the session.")
-    cumulative_output_tokens: int = Field(description="Reported output tokens across all calls in the session.")
-    model: str
-    compaction_suggested: bool | None = Field(description="Compaction decision from the last saved check.")
 
 
 @router.get("/{session_id}/context", response_model=SessionContextResponse)

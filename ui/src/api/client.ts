@@ -1,5 +1,5 @@
 import { readSseStream } from "./sse";
-import type { ApiSession, ModelContext, SessionContextResponse, SseEvent } from "./types";
+import type { ApiSession, CompactSessionResponse, ModelContext, SessionContextResponse, SseEvent } from "./types";
 
 /** Vite proxies `/api` → FastAPI; override with VITE_API_BASE for direct hits. */
 const API_BASE =
@@ -55,6 +55,15 @@ export async function updateSessionModel(sessionId: string, model: string): Prom
   );
   if (!response.ok) throw new Error(await parseError(response));
   return response.json() as Promise<ApiSession>;
+}
+
+export async function compactSession(sessionId: string): Promise<CompactSessionResponse> {
+  const response = await fetch(
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/compact`,
+    { method: "POST" },
+  );
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<CompactSessionResponse>;
 }
 
 export async function clearSessionHistory(sessionId: string): Promise<ApiSession> {

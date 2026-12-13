@@ -7,14 +7,18 @@ from pathlib import Path
 from queue import Queue
 from uuid import uuid4
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 
 from harness.api.deps import get_session_store
 from harness.api.runtime_factory import build_runtime_for_session
-from harness.api.schemas import CreateMessageRequest, CreateSessionRequest, UpdateSessionModelRequest
+from harness.api.schemas import (
+    CompactSessionResponse, CreateMessageRequest, CreateSessionRequest, UpdateSessionModelRequest,
+)
 from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
+from harness.memory.context_management import ContextCountingUnavailable
 from harness.providers import OllamaModel
 from harness.session_events.events import (
     RuntimeEvent,
@@ -128,6 +132,42 @@ def clear_session_history(
             detail=f"session not found: {session_id}",
         )
     return session
+
+
+@router.post("/{session_id}/compact", response_model=CompactSessionResponse)
+def compact_session(
+    session_id: str, store: SessionStore = Depends(get_session_store),
+) -> CompactSessionResponse:
+    """Summarize completed turns and return prompt measurements for both versions."""
+    try:
+        started = store.begin_run(session_id)
+    except LookupError:
+        raise HTTPException(404, f"session not found: {session_id}") from None
+    if not started:
+        raise HTTPException(409, "Wait for the current run to finish before compacting.")
+    model = None
+    try:
+        session = store.get(session_id)
+        assert session is not None
+        runtime, model, _ = build_runtime_for_session(session)
+        handler = SessionEventHandler(store.open_transcript(session_id), session_id=session_id, run_id=str(uuid4()))
+        result = runtime.compact_session(session, on_event=handler.emit)
+        if result is None:
+            raise HTTPException(422, "No completed conversation prefix fits the compaction budget.")
+        summary, before, after = result
+        return CompactSessionResponse(before=before, after=after, summary=summary, session=session)
+    except (ContextCountingUnavailable, httpx.HTTPError) as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except TranscriptRecordingError as exc:
+        raise HTTPException(500, str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(502, str(exc)) from exc
+    finally:
+        try:
+            if isinstance(model, OllamaModel):
+                model.close()
+        finally:
+            store.end_run(session_id)
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)

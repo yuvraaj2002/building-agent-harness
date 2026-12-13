@@ -2,22 +2,14 @@
 
 import asyncio
 import os
-from typing import Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
 
+from harness.api.schemas import ModelContext
 from harness.providers import DEFAULT_HOST
 
 router = APIRouter(prefix="/models", tags=["models"])
-
-
-class ModelContext(BaseModel):
-    model: str
-    active_context_length: int | None = None
-    model_context_length: int | None = None
-    status: Literal["loaded", "not_loaded", "unavailable"]
 
 
 def positive_int(value: object) -> int | None:

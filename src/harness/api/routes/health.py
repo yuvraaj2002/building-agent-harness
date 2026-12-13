@@ -1,11 +1,8 @@
 from fastapi import APIRouter
-from pydantic import BaseModel, Field
+
+from harness.api.schemas import HealthResponse
 
 router = APIRouter(tags=["health"])
-
-
-class HealthResponse(BaseModel):
-    status: str = Field(description="Liveness marker for the API process.")
 
 
 @router.get("/health", response_model=HealthResponse)

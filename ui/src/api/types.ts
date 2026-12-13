@@ -40,6 +40,24 @@ export interface ApiSession {
   total_tokens: number;
 }
 
+export interface CompactSessionResponse {
+  success: true;
+  before: ContextSnapshot;
+  after: ContextSnapshot;
+  summary: {
+    summarized_through_message_index: number;
+    current_objective: string | null;
+    success_criteria: string[];
+    constraints: string[];
+    decisions: string[];
+    relevant_facts: string[];
+    unresolved_questions: string[];
+    pending_actions: string[];
+    workspace_or_tool_state: string[];
+  };
+  session: ApiSession;
+}
+
 export type SseEventName =
   | "context_updated"
   | "compaction_required"
