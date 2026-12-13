@@ -1,6 +1,11 @@
-import { useEffect, useState } from "react";
-import { ArrowLeft, ChevronRight, FileCode2, FileText, Folder, RefreshCw, X } from "lucide-react";
-import { inspectSessionFiles } from "../api/client";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft, ChevronRight, FileCode2, FileText, Folder, Maximize2, Minimize2, RefreshCw, Search, X,
+} from "lucide-react";
+import { inspectSessionFiles, searchWorkspacePaths } from "../api/client";
+import { sourceLines } from "./sourceHighlight";
+
+const WorkspaceMarkdown = lazy(() => import("./WorkspaceMarkdown"));
 
 interface Location {
   path: string;
@@ -12,74 +17,214 @@ interface Props {
   onClose: () => void;
 }
 
+function fileName(path: string) {
+  return path.split("/").filter(Boolean).at(-1) ?? path;
+}
+
 export function WorkspaceFiles({ sessionId, onClose }: Props) {
   const [folders, setFolders] = useState<Location[]>([{ path: ".", offset: 0 }]);
   const [file, setFile] = useState<string>();
+  const [tabs, setTabs] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState(false);
   const [revision, setRevision] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const modeButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const folder = folders[folders.length - 1];
-  const path = file ?? folder.path;
-  const offset = file ? 0 : folder.offset;
-  const back = () => {
-    if (file) setFile(undefined);
-    else setFolders((stack) => stack.slice(0, -1));
-  };
-  const changePage = (next: number) => {
-    setFolders((stack) => [...stack.slice(0, -1), { path, offset: next }]);
-  };
-  const open = (entry: string) => {
+
+  useLayoutEffect(() => {
+    const panel = dialog.current;
+    if (!panel) return;
+    panel.close();
+    if (expanded) panel.showModal();
+    else panel.show();
+    modeButton.current?.focus();
+  }, [expanded]);
+
+  function openFile(path: string) {
+    setTabs((current) => current.includes(path) ? current : [...current, path]);
+    setFile(path);
+  }
+
+  function closeTab(path: string, index: number) {
+    const remaining = tabs.filter((tab) => tab !== path);
+    setTabs(remaining);
+    if (file === path) setFile(remaining[index] ?? remaining[index - 1]);
+  }
+
+  function openEntry(entry: string) {
     if (entry.endsWith("/")) {
       setFolders((stack) => [...stack, { path: entry.slice(0, -1), offset: 0 }]);
     } else {
-      setFile(entry);
+      openFile(entry);
     }
-  };
+  }
+
+  const preview = file && (
+    <FilePreview key={JSON.stringify([sessionId, file, revision])}
+      sessionId={sessionId} path={file} onOpen={openFile}
+      onBack={expanded ? undefined : () => setFile(undefined)} />
+  );
 
   return (
-    <aside id="workspace-files-panel" className="workspace-files" aria-labelledby="workspace-files-title">
+    <dialog
+      ref={dialog}
+      id="workspace-files-panel"
+      className={`workspace-files${expanded ? " workspace-files-expanded" : ""}`}
+      aria-labelledby="workspace-files-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (expanded) setExpanded(false);
+      }}
+      onKeyDown={(event) => {
+        if (!expanded) return;
+        event.stopPropagation();
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
+          event.preventDefault();
+          searchInput.current?.focus();
+          searchInput.current?.select();
+        }
+      }}
+    >
       <div className="workspace-files-heading">
         <h2 id="workspace-files-title">Workspace files</h2>
-        <button className="icon-button" onClick={() => setRevision((value) => value + 1)} aria-label="Refresh files" title="Refresh">
+        {expanded && <span className="workspace-read-only">Read only</span>}
+        <button className="icon-button" onClick={() => setRevision((value) => value + 1)} aria-label="Refresh files" title="Refresh files">
           <RefreshCw size={15} />
         </button>
-        <button className="icon-button" onClick={onClose} aria-label="Close workspace files" title="Close">
+        <button ref={modeButton} className="icon-button" onClick={() => setExpanded((value) => !value)}
+          aria-label={expanded ? "Restore side panel" : "Expand file viewer"}
+          title={expanded ? "Restore side panel (Esc)" : "Expand file viewer"}>
+          {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+        </button>
+        <button className="icon-button" onClick={() => {
+          dialog.current?.close();
+          onClose();
+        }} aria-label="Close workspace files" title="Close workspace files">
           <X size={16} />
         </button>
       </div>
-      <div className="workspace-files-toolbar">
-        <button className="icon-button" onClick={back} disabled={path === "."} aria-label="Parent folder" title="Back">
-          <ArrowLeft size={15} />
-        </button>
-        <code title={path}>{path === "." ? "Workspace root" : path}</code>
+      <div className="workspace-files-body">
+        <div className="workspace-file-browser" hidden={!expanded && Boolean(file)}>
+          {expanded && (
+            <QuickOpen key={revision} sessionId={sessionId} input={searchInput} onOpen={openFile} />
+          )}
+          <div className="workspace-files-toolbar">
+            <button className="icon-button" onClick={() => setFolders((stack) => stack.slice(0, -1))}
+              disabled={folder.path === "."} aria-label="Parent folder" title="Parent folder">
+              <ArrowLeft size={15} />
+            </button>
+            <code title={folder.path}>{folder.path === "." ? "Workspace root" : folder.path}</code>
+          </div>
+          <FolderListing key={JSON.stringify([sessionId, folder.path, folder.offset, revision])}
+            sessionId={sessionId} {...folder} selected={file} onOpen={openEntry}
+            onPage={(offset) => setFolders((stack) => [...stack.slice(0, -1), { ...folder, offset }])} />
+        </div>
+        <div className="workspace-editor" hidden={!expanded && !file}>
+          {expanded && tabs.length > 0 && (
+            <nav className="workspace-editor-tabs" aria-label="Open files">
+              {tabs.map((path, index) => (
+                <div key={path} className="workspace-editor-tab" data-active={file === path}>
+                  <button type="button" title={path} aria-pressed={file === path} onClick={() => setFile(path)}>
+                    <FileCode2 size={14} /> {fileName(path)}
+                  </button>
+                  <button type="button" className="icon-button" aria-label={`Close ${path}`} onClick={() => closeTab(path, index)}>
+                    <X size={13} />
+                  </button>
+                </div>
+              ))}
+            </nav>
+          )}
+          {preview ?? <p className="workspace-editor-empty">Open a file to preview it.</p>}
+        </div>
       </div>
-      <FileView key={JSON.stringify([sessionId, path, offset, revision])}
-        sessionId={sessionId} path={path} offset={offset} preview={Boolean(file)}
-        onOpen={open} onPage={changePage} />
-    </aside>
+    </dialog>
   );
 }
 
-function FileView({ sessionId, path, offset, preview, onOpen, onPage }: Location & {
+function QuickOpen({ input, sessionId, onOpen }: {
+  input: React.RefObject<HTMLInputElement | null>;
   sessionId: string;
-  preview: boolean;
-  onOpen: (entry: string) => void;
-  onPage: (offset: number) => void;
+  onOpen: (path: string) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState<{ query: string; paths: string[]; error?: string }>();
+  const needle = query.trim();
+  useEffect(() => {
+    if (!needle) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void searchWorkspacePaths(sessionId, needle, controller.signal).then(
+        (paths) => { if (!controller.signal.aborted) setResult({ query: needle, paths }); },
+        (failure) => {
+          if (!controller.signal.aborted) setResult({ query: needle, paths: [], error: failure.message ?? String(failure) });
+        },
+      );
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [sessionId, needle]);
+
+  const current = result?.query === needle ? result : undefined;
+  function select(path: string) {
+    onOpen(path);
+    setQuery("");
+    setResult(undefined);
+    input.current?.focus();
+  }
+
+  return (
+    <div className="workspace-quick-open">
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        if (current?.paths[0]) select(current.paths[0]);
+      }}>
+        <Search size={15} aria-hidden="true" />
+        <input ref={input} type="search" aria-label="Find files by name or path"
+          placeholder="Find a file…" value={query} maxLength={4096}
+          onChange={(event) => setQuery(event.target.value)} />
+      </form>
+      {needle && (
+        <div className="workspace-file-list workspace-search-results" aria-label="Matching files">
+          {current?.paths.map((path) => (
+            <button type="button" key={path} title={path} onClick={() => select(path)}>
+              <FileCode2 size={15} /><span>{path}</span>
+            </button>
+          ))}
+          {!current && <p role="status">Searching…</p>}
+          {current?.error && <p role="alert">{current.error}</p>}
+          {current && !current.error && !current.paths.length && <p role="status">No matching files.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function useFileData(sessionId: string, path: string, preview: boolean, offset: number) {
   const [data, setData] = useState<Awaited<ReturnType<typeof inspectSessionFiles>>>();
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
-    inspectSessionFiles(sessionId, path, preview, offset, controller.signal).then(
+    void inspectSessionFiles(sessionId, path, preview, offset, controller.signal).then(
       (result) => { if (!controller.signal.aborted) setData(result); },
       (failure) => { if (!controller.signal.aborted) setError(failure.message ?? String(failure)); },
     );
     return () => controller.abort();
   }, [sessionId, path, preview, offset]);
+  return { data, error };
+}
 
-  if (error) return <p role="alert">{error}</p>;
-  if (!data) return <p role="status">Loading…</p>;
-  if (preview) return data.content
-    ? <pre className="workspace-file-preview">{data.content}</pre>
-    : <p>Empty file</p>;
+function FolderListing({ sessionId, path, offset, selected, onOpen, onPage }: Location & {
+  sessionId: string;
+  selected?: string;
+  onOpen: (entry: string) => void;
+  onPage: (offset: number) => void;
+}) {
+  const { data, error } = useFileData(sessionId, path, false, offset);
+  if (error) return <p className="workspace-file-status" role="alert">{error}</p>;
+  if (!data) return <p className="workspace-file-status" role="status">Loading…</p>;
 
   const next = data.next_offset;
   const entries = data.entries ?? [];
@@ -88,9 +233,10 @@ function FileView({ sessionId, path, offset, preview, onOpen, onPage }: Location
       {entries.map((entry) => {
         const directory = entry.endsWith("/");
         const Icon = directory ? Folder : /\.(py|ts|tsx|js|jsx|rs|css|html|json|go|sh)$/i.test(entry) ? FileCode2 : FileText;
-        const name = entry.split("/").filter(Boolean).at(-1);
+        const name = fileName(entry);
         return (
-          <button key={entry} className={directory ? "folder-entry" : undefined} title={name} onClick={() => onOpen(entry)}>
+          <button key={entry} className={directory ? "folder-entry" : undefined}
+            aria-current={entry === selected ? "true" : undefined} title={name} onClick={() => onOpen(entry)}>
             <Icon size={15} /><span>{name}</span>
             {directory && <ChevronRight size={13} />}
           </button>
@@ -104,5 +250,60 @@ function FileView({ sessionId, path, offset, preview, onOpen, onPage }: Location
         </div>
       )}
     </div>
+  );
+}
+
+function FilePreview({ sessionId, path, onBack, onOpen }: {
+  sessionId: string;
+  path: string;
+  onBack?: () => void;
+  onOpen: (path: string) => void;
+}) {
+  const { data, error } = useFileData(sessionId, path, true, 0);
+  const [raw, setRaw] = useState(false);
+  const markdown = /\.(?:md|markdown|mdown|mkd)$/i.test(path);
+  const preview = markdown && !raw;
+  const content = data?.content ?? "";
+
+  return (
+    <>
+      <div className="workspace-files-toolbar">
+        {onBack && (
+          <button className="icon-button" aria-label="Back to folder" title="Back to folder" onClick={onBack}>
+            <ArrowLeft size={15} />
+          </button>
+        )}
+        <code title={path}>{path}</code>
+        {markdown && (
+          <div className="workspace-preview-mode" role="group" aria-label="Markdown view">
+            <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>Preview</button>
+            <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>Raw</button>
+          </div>
+        )}
+      </div>
+      {error ? <p className="workspace-file-status" role="alert">{error}</p>
+        : !data ? <p className="workspace-file-status" role="status">Loading…</p>
+        : !content ? <p className="workspace-file-status">Empty file</p>
+        : preview ? (
+          <Suspense fallback={<p className="workspace-file-status" role="status">Loading preview…</p>}>
+            <WorkspaceMarkdown content={content} path={path} onOpen={onOpen} />
+          </Suspense>
+        ) : <SourcePreview path={path} content={content} />}
+    </>
+  );
+}
+
+function SourcePreview({ path, content }: { path: string; content: string }) {
+  const lines = useMemo(() => sourceLines(path, content), [path, content]);
+  return (
+    <pre className="workspace-file-preview" tabIndex={0} aria-label={path}>
+      {lines.map((tokens, index) => (
+        <span key={index} className="workspace-code-line" data-line={index + 1}>
+          {tokens.map((token, tokenIndex) => token.className
+            ? <span key={tokenIndex} className={token.className}>{token.text}</span>
+            : token.text)}
+        </span>
+      ))}
+    </pre>
   );
 }

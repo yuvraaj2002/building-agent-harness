@@ -82,6 +82,28 @@ def test_exact_sha_used_after_head_advances_and_sessions_do_not_share_directorie
     assert client.get(f"/sessions/{first['id']}").json()["baseline_sha"] == sha
 
 
+def test_quick_open_searches_only_files_in_the_session_worktree(setup):
+    repo, sha, _, client = setup
+    (repo / "code-source-only.py").write_text("source")
+    created = client.post("/sessions", json={
+        "repo": str(repo), "baseline_sha": sha, "exclude_local_changes": True,
+    })
+    assert created.status_code == 201
+    workspace = Path(created.json()["workspace"])
+    (workspace / "nested").mkdir()
+    (workspace / "nested" / "code-helper.py").write_text("helper")
+    (workspace / ".gitignore").write_text("code-ignored.py\n")
+    (workspace / "code-ignored.py").write_text("ignored")
+    (workspace / "code-link.py").symlink_to(repo / "code-source-only.py")
+    url = f"/sessions/{created.json()['id']}/files"
+
+    result = client.get(f"{url}/search", params={"query": "CODE"})
+    assert result.status_code == 200
+    assert result.json() == ["code.py", "nested/code-helper.py"]
+    assert client.get(f"{url}/search", params={"query": "nested/code"}).json() == ["nested/code-helper.py"]
+    assert client.get(url, params={"path": "nested/code-helper.py", "preview": "true"}).json() == {"content": "helper"}
+
+
 def test_edit_and_check_tools_are_scoped_to_managed_sessions(setup, monkeypatch):
     from harness.api.runtime_factory import build_runtime_for_session
 

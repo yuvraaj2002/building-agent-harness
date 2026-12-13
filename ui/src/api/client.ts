@@ -188,3 +188,12 @@ export async function inspectSessionFiles(
   if (!response.ok) throw new Error(await parseError(response));
   return response.json();
 }
+
+export async function searchWorkspacePaths(
+  sessionId: string, query: string, signal: AbortSignal,
+): Promise<string[]> {
+  const params = new URLSearchParams({ query });
+  const response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/search?${params}`, { signal });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json();
+}
