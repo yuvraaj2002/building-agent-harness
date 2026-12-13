@@ -1,5 +1,4 @@
 import json
-import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -8,7 +7,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
-from harness.api.store import SessionStore
 from harness.types import ToolCall
 
 
@@ -23,13 +21,12 @@ def commit(repo):
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
+def setup(tmp_path):
     repo = tmp_path / "source"
     repo.mkdir()
     git(repo, "init")
     (repo / "code.py").write_text("committed\n")
     sha = commit(repo)
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "state" / "sessions.db"))
     app = create_app()
     with TestClient(app, raise_server_exceptions=False) as client:
         yield repo, sha, app, client
@@ -48,7 +45,7 @@ def test_dirty_requires_approval_and_tools_read_committed_copy(setup):
     denied = client.post("/sessions", json=body)
     assert denied.status_code == 409
     assert denied.json()["detail"]["error"] == "local_changes_require_confirmation"
-    assert not (app.state.sessions.db_path.parent / "workspaces").exists()
+    assert not (app.state.transcripts.data_root / "worktrees").exists()
     approved = client.post("/sessions", json={**body, "exclude_local_changes": True})
     assert approved.status_code == 201
     session = app.state.sessions.get(approved.json()["id"])
@@ -153,11 +150,11 @@ def test_save_failure_removes_worktree_and_registration(setup, monkeypatch):
     repo, sha, app, client = setup
     before = git(repo, "worktree", "list", "--porcelain")
     def fail(*args, **kwargs):
-        raise RuntimeError("database failure")
+        raise RuntimeError("session creation failure")
     monkeypatch.setattr(app.state.sessions, "create", fail)
     assert client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha}).status_code == 500
     assert git(repo, "worktree", "list", "--porcelain") == before
-    assert not list((app.state.sessions.db_path.parent / "workspaces").iterdir())
+    assert not list((app.state.transcripts.data_root / "worktrees").iterdir())
     assert not list(app.state.transcripts.data_root.rglob("transcript.jsonl"))
 
 
@@ -192,18 +189,21 @@ def test_hooks_and_smudge_filters_do_not_execute(setup):
     assert not marker.exists()
 
 
-def test_migrates_existing_database_without_inventing_baseline(tmp_path):
-    db = tmp_path / "legacy.db"
-    with sqlite3.connect(db) as connection:
-        connection.execute("""CREATE TABLE sessions (
-            id TEXT PRIMARY KEY, created_at TEXT, updated_at TEXT, model TEXT,
-            workspace TEXT, input_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0,
-            messages_json TEXT DEFAULT '[]')""")
-        connection.execute("INSERT INTO sessions (id, created_at, updated_at, workspace) VALUES ('old', '2026-12-08T00:00:00Z', '2026-12-08T00:00:00Z', '/original')")
+def test_replays_legacy_session_start_without_inventing_baseline(tmp_path):
+    from harness.api.store import SessionStore
+    from harness.session_events.events import SessionEvent, SessionEventType
+    from harness.session_events.transcript import TranscriptStore
+
+    legacy_workspace = tmp_path / "original"
+    legacy_workspace.mkdir()
+    transcripts = TranscriptStore(tmp_path / "data")
+    transcript = transcripts.open_session(workspace_root=legacy_workspace, session_id="old")
+    transcript.append(SessionEvent(
+        type=SessionEventType.SESSION_STARTED,
+        payload={"session_id": "old", "workspace": str(legacy_workspace)},
+    ))
+
     for _ in range(2):
-        store = SessionStore(db)
-        old = store.get("old")
-        assert old.workspace == "/original"
+        old = SessionStore(transcripts).get("old")
+        assert old.workspace == str(legacy_workspace)
         assert old.source_repo is None and old.baseline_sha is None
-        store.save(old)
-        store.close()

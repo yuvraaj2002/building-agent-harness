@@ -8,8 +8,8 @@ from fastapi import HTTPException
 from harness.workspaces.repository import git, inspect_workspace
 
 
-def workspace_root(db_path: Path) -> Path:
-    return Path(os.environ.get("HARNESS_WORKSPACE_ROOT", str(db_path.parent / "workspaces"))).expanduser().resolve()
+def workspace_root(data_root: Path) -> Path:
+    return Path(os.environ.get("HARNESS_WORKSPACE_ROOT", str(data_root / "worktrees"))).expanduser().resolve()
 
 
 def remove_worktree(source: Path, workspace: Path) -> None:

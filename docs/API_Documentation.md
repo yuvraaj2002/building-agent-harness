@@ -8,7 +8,7 @@ Keep this file updated as endpoints land. Design context: [ui-sse-bridge-plan.md
 **UI proxy:** Vite rewrites `/api/*` → `http://127.0.0.1:8000/*`  
 **Interactive docs:** Scalar at `http://127.0.0.1:8000/scalar` and Swagger UI at `http://127.0.0.1:8000/docs`. Both use `/openapi.json`. Scalar loads its JavaScript from a CDN.
 
-**SQLite default:** `.harness/sessions.db` (override with `HARNESS_DB_PATH`)
+**Session storage:** One `transcript.jsonl` per session under `HARNESS_DATA_DIR` or the OS application data directory.
 
 ---
 
@@ -116,7 +116,7 @@ cleared because it was measured for the old model. The request is rejected with
 
 ### `POST /sessions`
 
-Create a session and persist it in SQLite. With `repo`, create a detached, session-specific Git worktree from the exact inspected commit; tools operate in that directory, not the original working folder. Without `repo`, create a model-only session with no workspace tools.
+Create a session and persist it in a JSONL transcript. With `repo`, create a detached, session-specific Git worktree from the exact inspected commit; tools operate in that directory, not the original working folder. Without `repo`, create a model-only session with no workspace tools.
 
 **Request body**
 
@@ -177,7 +177,7 @@ Dirty-state conflict:
 }
 ```
 
-**Storage and lifecycle:** SQLite adds nullable `source_repo` and `baseline_sha` columns automatically on startup. Legacy sessions keep their existing workspace and null provenance; they are not silently converted. New worktrees live under `HARNESS_WORKSPACE_ROOT`, defaulting to a `workspaces/` directory next to the session database, named by session UUID. Use a writable location outside source repositories when configuring deployments. Creation/checkout or session-save failure attempts to remove the newly created worktree and its Git registration; cleanup failures are surfaced. Deleting chat history retains its working copy, matching existing file-preservation behavior; automatic workspace disposal is not implemented yet.
+**Storage and lifecycle:** Session metadata and conversation history are replayed from the transcript. New worktrees live under `HARNESS_WORKSPACE_ROOT`, defaulting to `worktrees/` in the application data directory, named by session UUID. Use a writable location outside source repositories when configuring deployments. Creation/checkout or session-save failure attempts to remove the newly created worktree and its Git registration; cleanup failures are surfaced. Deleting chat history retains its working copy, matching existing file-preservation behavior; automatic workspace disposal is not implemented yet.
 
 Repository hooks, filesystem monitors and configured clean/smudge/process filters are disabled for inspection and workspace creation. Repositories that rely on content-transforming filters (such as Git LFS) may need separate setup; this step does not fetch external objects. Worktrees share Git metadata with the original repository; this is working-copy separation, not an OS sandbox. No agent write or shell execution tools are enabled by this endpoint.
 
@@ -540,19 +540,16 @@ as locally complete. Running chats cannot be deleted from the UI.
 ### `POST /sessions/{session_id}/clear`
 
 Clears the session's conversation history while retaining the session record,
-model selection, and workspace. The endpoint empties `messages` in SQLite,
-clears the saved context snapshot, and truncates that session's
-`transcript.jsonl` to zero bytes under its exclusive file lock. Cumulative token
-usage is reset to zero so the existing session starts fresh. The browser's
+model selection, and workspace. The endpoint atomically replaces that session's
+`transcript.jsonl` with a fresh session record. The saved context and cumulative
+token usage reset along with conversation history. The browser's
 `/clear` slash command asks for confirmation before calling this endpoint; it
 is not sent to the model.
 
 Returns the updated session (**200**), **404** if the session does not exist,
 and **409** with `detail: {"error": "run_in_progress"}` while a run or
-in-flight operation is finishing. SQLite and the transcript file cannot share
-an atomic transaction, so a process or storage failure between the two writes
-can leave them out of sync. The endpoint serializes the operation against
-in-process run claims and transcript appends.
+in-flight operation is finishing. The endpoint serializes the operation against
+in-process run claims.
 
 ### Token usage
 
@@ -592,7 +589,7 @@ by `context_updated` SSE events. Preflight snapshots count the fully rendered ne
 request using the model tokenizer. `last_call` snapshots use the latest model
 call's input plus output. Neither uses cumulative session usage. Sessions without
 a snapshot retain the previous last-call estimate. Hover/focus also shows the
-5% UI-test input threshold and cumulative session usage.
+80% input threshold and cumulative session usage.
 
 ### Context preflight and compaction-needed events
 
@@ -608,13 +605,13 @@ there is no character-based fallback.
 
 `context_updated` carries a `ContextSnapshot`: model, requested/effective window,
 input/output/used counts, occupancy percentage, threshold, maximum input, measurement stage, and compaction state/reason. The snapshot
-is persisted in SQLite and the event is recorded in JSONL before UI delivery.
+is recorded in JSONL before UI delivery.
 Every real response's reported prompt count is compared to preflight; a mismatch
 or missing count stops processing before tool execution.
 
 Before generation, the runtime emits `compaction_required` when
-the rendered input exceeds 5% of the effective window. At a 32768-token
-allocation, 1639 input tokens trigger compaction and 1638 is the largest
+the rendered input exceeds 80% of the effective window. At a 32768-token
+allocation, 26215 input tokens trigger compaction and 26214 is the largest
 permitted input. The generation cap is independent of this decision.
 After generation, actual output is recorded in the last-call measurement.
 The event uses
@@ -650,7 +647,7 @@ documents 32768, and Ollama describes active allocation in its
 ### `GET /sessions/{session_id}/context`
 
 Returns saved session usage and the latest preflight decision. The endpoint
-reads SQLite and works with Ollama stopped.
+replays the saved transcript and works with Ollama stopped.
 
 ```json
 {

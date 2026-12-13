@@ -3,7 +3,6 @@ import subprocess
 
 import httpx
 import pytest
-from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -86,8 +85,7 @@ def _parse_sse(body: str) -> list[tuple[str, dict]]:
     return events
 
 
-def test_post_message_streams_tool_loop(tmp_path: Path, monkeypatch, ollama_http, workspace_request) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
+def test_post_message_streams_tool_loop(ollama_http, workspace_request) -> None:
     app = create_app()
 
     with TestClient(app) as client:
@@ -135,12 +133,11 @@ def test_post_message_streams_tool_loop(tmp_path: Path, monkeypatch, ollama_http
         assert "tool" in roles
 
 
-def test_post_message_409_when_busy(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
+def test_post_message_409_when_busy() -> None:
     app = create_app()
 
     with TestClient(app) as client:
-        created = client.post("/sessions", json={"model": "qwen3:4b"})
+        created = client.post("/sessions", json={"model": DEFAULT_MODEL})
         session_id = created.json()["id"]
         store = app.state.sessions
         assert store.begin_run(session_id)
@@ -154,8 +151,7 @@ def test_post_message_409_when_busy(tmp_path: Path, monkeypatch) -> None:
         store.end_run(session_id)
 
 
-def test_post_message_404(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
+def test_post_message_404() -> None:
     app = create_app()
 
     with TestClient(app) as client:
@@ -166,8 +162,7 @@ def test_post_message_404(tmp_path: Path, monkeypatch) -> None:
         assert response.status_code == 404
 
 
-def test_budget_event_and_skipped_proposals_persist(tmp_path: Path, monkeypatch, ollama_http, workspace_request) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "budget.db"))
+def test_budget_event_and_skipped_proposals_persist(ollama_http, workspace_request) -> None:
     with TestClient(create_app()) as client:
         sid = client.post("/sessions", json=workspace_request).json()["id"]
         response = client.post(f"/sessions/{sid}/messages", json={"content": "files?", "max_steps": 1})
@@ -190,16 +185,15 @@ def test_budget_event_and_skipped_proposals_persist(tmp_path: Path, monkeypatch,
         assert _parse_sse(followup.text)[-1][1]["status"] == "ok"
 
 
-def test_invalid_step_limits_are_rejected(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "invalid.db"))
+def test_invalid_step_limits_are_rejected() -> None:
     with TestClient(create_app()) as client:
-        sid = client.post("/sessions", json={"model": "qwen3:4b"}).json()["id"]
+        sid = client.post("/sessions", json={"model": DEFAULT_MODEL}).json()["id"]
         for value in (0, -1, True, 1.5, "2"):
             response = client.post(f"/sessions/{sid}/messages", json={"content": "hello", "max_steps": value})
             assert response.status_code == 422
 
 
-def test_run_timeout_stream_persistence_and_busy_until_operation_finishes(tmp_path: Path, monkeypatch) -> None:
+def test_run_timeout_stream_persistence_and_busy_until_operation_finishes(monkeypatch) -> None:
     import threading
     import time
     from harness.runtime import AgentRuntime
@@ -209,7 +203,6 @@ def test_run_timeout_stream_persistence_and_busy_until_operation_finishes(tmp_pa
 
     release = threading.Event()
     unlocked = threading.Event()
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "deadline.db"))
 
     class SlowModel:
         def generate(self, messages, *, on_token=None):
@@ -232,7 +225,7 @@ def test_run_timeout_stream_persistence_and_busy_until_operation_finishes(tmp_pa
             unlocked.set()
 
         monkeypatch.setattr(store, "end_run", end_run)
-        sid = client.post("/sessions", json={"model": "qwen3:4b"}).json()["id"]
+        sid = client.post("/sessions", json={"model": DEFAULT_MODEL}).json()["id"]
         try:
             started = time.monotonic()
             response = client.post(f"/sessions/{sid}/messages", json={"content": "go", "max_run_seconds": 0.03})
@@ -257,21 +250,19 @@ def test_run_timeout_stream_persistence_and_busy_until_operation_finishes(tmp_pa
         original_end_run(sid)
 
 
-def test_invalid_run_deadlines_rejected(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "bad-deadline.db"))
+def test_invalid_run_deadlines_rejected() -> None:
     with TestClient(create_app()) as client:
-        sid = client.post("/sessions", json={"model": "qwen3:4b"}).json()["id"]
+        sid = client.post("/sessions", json={"model": DEFAULT_MODEL}).json()["id"]
         for value in (0, -1, True, "2"):
             response = client.post(f"/sessions/{sid}/messages", json={"content": "go", "max_run_seconds": value})
             assert response.status_code == 422
 
 
-def test_usage_persists_when_a_later_model_call_fails(tmp_path: Path, monkeypatch, workspace_request) -> None:
+def test_usage_persists_when_a_later_model_call_fails(monkeypatch, workspace_request) -> None:
     from harness.enums import RoleEnum
     from harness.providers import OllamaModel
     from harness.types import Message, TokenUsage, ToolCall
 
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "error-usage.db"))
     calls = 0
 
     def generate(self, messages, *, on_token=None):
@@ -309,8 +300,7 @@ def transcript_records(app, session):
     return Transcript(path).read_events()
 
 
-def test_transcript_contains_complete_tool_loop_and_terminal_usage(tmp_path, monkeypatch, ollama_http, workspace_request):
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "events.db"))
+def test_transcript_contains_complete_tool_loop_and_terminal_usage(ollama_http, workspace_request):
     app = create_app()
     with TestClient(app) as client:
         session = client.post("/sessions", json=workspace_request).json()
@@ -321,7 +311,7 @@ def test_transcript_contains_complete_tool_loop_and_terminal_usage(tmp_path, mon
         records = [e for e in records if e.type != "context_updated"]
         assert [e.type for e in records] == [
             "session_started", "user_message", "run_started", "assistant_message",
-            "tool_call", "tool_result", "assistant_message", "message_updated", "done",
+            "tool_call", "tool_result", "assistant_message", "message_updated", "session_updated", "done",
         ]
         run_id = records[-1].run_id
         assert all(e.run_id == run_id and e.session_id == session["id"] for e in records[1:])
@@ -329,17 +319,107 @@ def test_transcript_contains_complete_tool_loop_and_terminal_usage(tmp_path, mon
         assert proposal["tool_calls"][0]["arguments"] == {"path": "."}
         assert records[4].tool_call_id == records[5].tool_call_id == "call_1"
         assert records[5].payload["message"]["role"] == "tool"
-        assert records[-2].payload["message"]["run_usage"]["total_tokens"] == 32
+        assert records[-3].payload["message"]["run_usage"]["total_tokens"] == 32
+        assert records[-2].payload["input_tokens"] == 24
+        assert records[-2].payload["output_tokens"] == 8
         assert records[-1].payload["usage"]["total_tokens"] == 32
         # Reconstruct message snapshots by index, including finalization updates.
         restored = {}
         for record in records:
             if "message_index" in record.payload:
                 restored[record.payload["message_index"]] = record.payload["message"]
-        assert list(restored.values()) == client.get(f"/sessions/{session['id']}").json()["messages"]
+        persisted = client.get(f"/sessions/{session['id']}").json()
+        assert list(restored.values()) == persisted["messages"]
+
+    with TestClient(create_app()) as client:
+        reopened = client.get(f"/sessions/{session['id']}")
+        assert reopened.status_code == 200
+        assert reopened.json() == persisted
+        assert len(ollama_http) == 2
 
 
-def test_failed_tool_call_recording_prevents_tool_execution(tmp_path, monkeypatch):
+def test_interrupted_tool_call_reopens_without_redispatch(monkeypatch, workspace_request):
+    from harness.enums import RoleEnum
+    from harness.providers import OllamaModel
+    from harness.session_events.events import SessionEvent, SessionEventType
+    from harness.tools import ToolRegistry
+    from harness.types import Message, TokenUsage, ToolCall
+
+    calls = []
+
+    def generate(self, messages, *, on_token=None):
+        calls.append(messages)
+        return Message(
+            role=RoleEnum.ASSISTANT, content="Resumed without repeating the tool.",
+            usage=TokenUsage(input_tokens=10, output_tokens=4),
+        )
+
+    def unexpected_execution(*args, **kwargs):
+        pytest.fail("Reopening or continuing a session dispatched an interrupted tool")
+
+    mock_preflight(monkeypatch, 10)
+    monkeypatch.setattr(OllamaModel, "generate", generate)
+    monkeypatch.setattr(ToolRegistry, "execute", unexpected_execution)
+
+    with TestClient(create_app()) as client:
+        session = client.post("/sessions", json=workspace_request).json()
+        session_id = session["id"]
+        transcript = client.app.state.transcripts.open_session(
+            workspace_root=session["source_repo"], session_id=session_id,
+        )
+        completed = ToolCall(id="recorded", name="list_files", arguments={"path": "."})
+        interrupted = ToolCall(id="interrupted", name="list_files", arguments={"path": "missing"})
+        user = Message(role=RoleEnum.USER, content="List files")
+        assistant = Message(role=RoleEnum.ASSISTANT, tool_calls=[completed, interrupted])
+        result = Message(role=RoleEnum.TOOL, name="list_files", content='{"entries":["main.py"]}')
+        for kind, payload in (
+            (SessionEventType.USER_MESSAGE, {"message_index": 0, "message": user.model_dump(mode="json")}),
+            (SessionEventType.RUN_STARTED, {}),
+            (SessionEventType.ASSISTANT_MESSAGE, {"message_index": 1, "message": assistant.model_dump(mode="json")}),
+            (SessionEventType.TOOL_CALL, completed.model_dump(mode="json")),
+            (SessionEventType.TOOL_RESULT, {"message_index": 2, "message": result.model_dump(mode="json")}),
+            (SessionEventType.TOOL_CALL, interrupted.model_dump(mode="json")),
+        ):
+            transcript.append(SessionEvent(
+                type=kind, session_id=session_id, run_id="interrupted-run", payload=payload,
+            ))
+
+    with TestClient(create_app()) as client:
+        reopened = client.get(f"/sessions/{session_id}")
+        assert reopened.status_code == 200
+        assert reopened.json()["messages"] == [
+            message.model_dump(mode="json") for message in (user, assistant, result)
+        ]
+        assert calls == []
+        response = client.post(f"/sessions/{session_id}/messages", json={"content": "Continue"})
+        assert _parse_sse(response.text)[-1][1]["status"] == "ok"
+        assert len(calls) == 1
+        assert calls[0][1].tool_calls == [completed]
+        assert calls[0][2] == result
+        assert "No result was recorded" in calls[0][1].content
+
+
+def test_clear_session_discards_conversation_on_reopen(ollama_http, workspace_request):
+    with TestClient(create_app()) as client:
+        session = client.post("/sessions", json=workspace_request).json()
+        session_id = session["id"]
+        response = client.post(f"/sessions/{session_id}/messages", json={"content": "List files"})
+        assert _parse_sse(response.text)[-1][1]["status"] == "ok"
+        assert client.get(f"/sessions/{session_id}").json()["messages"]
+        cleared = client.post(f"/sessions/{session_id}/clear")
+        assert cleared.status_code == 200
+        assert cleared.json()["messages"] == []
+        assert cleared.json()["context"] is None
+        assert cleared.json()["total_tokens"] == 0
+        assert [e.type for e in transcript_records(client.app, session)] == ["session_started"]
+
+    with TestClient(create_app()) as client:
+        reopened = client.get(f"/sessions/{session_id}").json()
+        assert reopened == cleared.json()
+        assert reopened["workspace"] == session["workspace"]
+
+
+def test_failed_tool_call_recording_prevents_tool_execution(monkeypatch):
     from harness.enums import RoleEnum
     from harness.session_events.transcript import Transcript
     from harness.runtime import AgentRuntime
@@ -363,7 +443,6 @@ def test_failed_tool_call_recording_prevents_tool_execution(tmp_path, monkeypatc
             raise OSError("disk full")
         original(self, event)
 
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "failure.db"))
     monkeypatch.setattr("harness.api.routes.sessions.build_runtime_for_session", factory)
     monkeypatch.setattr(Transcript, "append", fail)
     app = create_app()
@@ -380,7 +459,7 @@ def test_failed_tool_call_recording_prevents_tool_execution(tmp_path, monkeypatc
         app.state.sessions.end_run(session["id"])
 
 
-def test_recording_finishes_when_response_consumer_disconnects(tmp_path, monkeypatch):
+def test_recording_finishes_when_response_consumer_disconnects(monkeypatch):
     import asyncio
     import threading
     from harness.api.routes.sessions import post_message
@@ -402,7 +481,6 @@ def test_recording_finishes_when_response_consumer_disconnects(tmp_path, monkeyp
         registry = build_default_registry()
         return AgentRuntime(model, registry, **kwargs), model, registry
 
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "disconnect.db"))
     monkeypatch.setattr("harness.api.routes.sessions.build_runtime_for_session", factory)
     app = create_app()
     with TestClient(app) as client:
@@ -413,7 +491,7 @@ def test_recording_finishes_when_response_consumer_disconnects(tmp_path, monkeyp
             original_end(sid)
             unlocked.set()
         monkeypatch.setattr(store, "end_run", end_run)
-        response = post_message(session["id"], CreateMessageRequest(content="go"), store, app.state.transcripts)
+        response = post_message(session["id"], CreateMessageRequest(content="go"), store)
         async def disconnect():
             first = await anext(response.body_iterator)
             assert "run_started" in first
@@ -430,10 +508,9 @@ def test_recording_finishes_when_response_consumer_disconnects(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("failed_type", ["user_message", "done"])
-def test_recording_failure_at_run_boundaries(tmp_path, monkeypatch, ollama_http, failed_type, workspace_request):
+def test_recording_failure_at_run_boundaries(monkeypatch, ollama_http, failed_type, workspace_request):
     from harness.session_events.transcript import Transcript
 
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "boundary.db"))
     original = Transcript.append
     def fail(self, event):
         if event.type == failed_type:
@@ -459,7 +536,7 @@ def test_recording_failure_at_run_boundaries(tmp_path, monkeypatch, ollama_http,
         app.state.sessions.end_run(session["id"])
 
 
-def test_thinking_reaches_sse_before_model_finishes(tmp_path, monkeypatch):
+def test_thinking_reaches_sse_before_model_finishes(monkeypatch):
     import asyncio
     import threading
     from harness.api.routes.sessions import post_message
@@ -484,7 +561,6 @@ def test_thinking_reaches_sse_before_model_finishes(tmp_path, monkeypatch):
         registry = build_default_registry()
         return AgentRuntime(model, registry, **kwargs), model, registry
 
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "thinking.db"))
     monkeypatch.setattr("harness.api.routes.sessions.build_runtime_for_session", factory)
     app = create_app()
     with TestClient(app) as client:
@@ -495,7 +571,7 @@ def test_thinking_reaches_sse_before_model_finishes(tmp_path, monkeypatch):
             original_end(sid)
             unlocked.set()
         monkeypatch.setattr(store, "end_run", end_run)
-        response = post_message(session["id"], CreateMessageRequest(content="go"), store, app.state.transcripts)
+        response = post_message(session["id"], CreateMessageRequest(content="go"), store)
         async def consume():
             iterator = response.body_iterator
             assert "event: run_started" in await anext(iterator)
@@ -521,14 +597,13 @@ def test_thinking_reaches_sse_before_model_finishes(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("has_prefix", [False, True])
-def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(tmp_path, monkeypatch, has_prefix):
+def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(monkeypatch, has_prefix):
     from harness.enums import RoleEnum
     from harness.memory.context_compaction import ContextCompaction
     from harness.memory.context_management import ContextWindow
     from harness.providers import OllamaModel
     from harness.types import Message
 
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "compaction.db"))
     mock_preflight(monkeypatch, 26215)
     def summarize(self, messages, *, response_schema=None, **kwargs):
         assert has_prefix and response_schema is ContextCompaction
@@ -548,9 +623,15 @@ def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(tmp_pat
                 Message(role=RoleEnum.USER, content="Earlier request"),
                 Message(role=RoleEnum.ASSISTANT, content="Earlier response"),
             ]
-            saved = app.state.sessions.get(session["id"])
-            saved.messages = prior.copy()
-            app.state.sessions.save(saved)
+            from harness.session_events.events import SessionEvent, SessionEventType
+
+            transcript = app.state.transcripts.open_session(workspace_root=None, session_id=session["id"])
+            for index, message in enumerate(prior):
+                transcript.append(SessionEvent(
+                    type=SessionEventType.USER_MESSAGE if index == 0 else SessionEventType.ASSISTANT_MESSAGE,
+                    session_id=session["id"],
+                    payload={"message_index": index, "message": message.model_dump(mode="json")},
+                ))
         response = client.post(f"/sessions/{session['id']}/messages", json={"content": "long history"})
         events = _parse_sse(response.text)
         result_event = "compaction_completed" if has_prefix else "compaction_failed"

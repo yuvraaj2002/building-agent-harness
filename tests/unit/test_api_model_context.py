@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import httpx
 from fastapi.testclient import TestClient
@@ -25,8 +24,7 @@ def install_transport(monkeypatch, *, loaded=None, metadata=128000, ps_status=20
                         lambda **kwargs: client_type(**kwargs, transport=httpx.MockTransport(handler)))
 
 
-def test_context_uses_active_allocation_not_model_metadata(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "context.db"))
+def test_context_uses_active_allocation_not_model_metadata(monkeypatch) -> None:
     install_transport(monkeypatch, loaded=[{"name": MODEL.removesuffix(":latest"), "context_length": 4096}])
     with TestClient(create_app()) as client:
         response = client.get("/models/context", params={"model": MODEL})
@@ -35,8 +33,7 @@ def test_context_uses_active_allocation_not_model_metadata(tmp_path: Path, monke
                                "model_context_length": 128000, "status": "loaded"}
 
 
-def test_unloaded_model_does_not_substitute_theoretical_capacity(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "unloaded.db"))
+def test_unloaded_model_does_not_substitute_theoretical_capacity(monkeypatch) -> None:
     install_transport(monkeypatch, loaded=[{"name": "qwen3:4b", "context_length": 32768}])
     with TestClient(create_app()) as client:
         result = client.get("/models/context", params={"model": MODEL}).json()
@@ -45,8 +42,7 @@ def test_unloaded_model_does_not_substitute_theoretical_capacity(tmp_path: Path,
     assert result["status"] == "not_loaded"
 
 
-def test_context_handles_missing_active_counts_and_partial_server_failure(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "partial.db"))
+def test_context_handles_missing_active_counts_and_partial_server_failure(monkeypatch) -> None:
     install_transport(monkeypatch, loaded=[{"name": MODEL}], show_status=500)
     with TestClient(create_app()) as client:
         result = client.get("/models/context", params={"model": MODEL}).json()
@@ -55,8 +51,7 @@ def test_context_handles_missing_active_counts_and_partial_server_failure(tmp_pa
     assert result["model_context_length"] is None
 
 
-def test_context_failure_is_explicit_and_does_not_change_sessions(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "offline.db"))
+def test_context_failure_is_explicit_and_does_not_change_sessions(monkeypatch) -> None:
     install_transport(monkeypatch, ps_status=500, show_status=500)
     with TestClient(create_app()) as client:
         sid = client.post("/sessions", json={"model": MODEL}).json()["id"]

@@ -30,6 +30,32 @@ def _tool_call_details(calls: list[ToolCall]) -> str:
     )
 
 
+def _model_history(messages: list[Message]) -> list[Message]:
+    """Keep recorded tool results paired when an earlier run was interrupted."""
+    history = [message.model_copy(deep=True) for message in messages]
+    for index, message in enumerate(history):
+        if message.role != RoleEnum.ASSISTANT or not message.tool_calls:
+            continue
+        completed = 0
+        for result_index, call in enumerate(message.tool_calls, start=index + 1):
+            if result_index >= len(history):
+                break
+            result = history[result_index]
+            if result.role != RoleEnum.TOOL or result.name != call.name:
+                break
+            completed += 1
+        if completed < len(message.tool_calls):
+            unresolved = message.tool_calls[completed:]
+            message.tool_calls = message.tool_calls[:completed]
+            message.content = (
+                f"{message.content}\n\n"
+                "No result was recorded for these earlier tool calls. Their outcomes are unknown. "
+                "Check the current state before retrying.\n"
+                f"{_tool_call_details(unresolved)}"
+            ).strip()
+    return history
+
+
 class AgentRuntime:
     """Engine that drives one bounded agent turn: model ↔ tools until a reply."""
 
@@ -152,7 +178,7 @@ class AgentRuntime:
             for step in range(1, self.max_steps + 1):
                 response = None
                 # Isolate the transcript from late model completions/mutations.
-                history = [message.model_copy(deep=True) for message in session.messages]
+                history = _model_history(session.messages)
                 if self.selected_skill is not None:
                     name, instructions = self.selected_skill
                     history.insert(0, Message(

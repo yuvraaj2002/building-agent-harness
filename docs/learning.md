@@ -11,8 +11,8 @@
 
 ### The preflight check
 
-- The previous policy counted a 4,096-token output reserve toward an 85% threshold. The current policy measures only the rendered input and triggers when it **exceeds 5%** of the effective context window.
-- At 32,768 tokens, 1,638 input tokens are allowed and 1,639 triggers the pause. At exactly 5% on a window where that lands on a whole token, the call is allowed.
+- The previous policy counted a 4,096-token output reserve toward an 85% threshold. The current policy measures only the rendered input and triggers when it **exceeds 80%** of the effective context window.
+- At 32,768 tokens, 26,214 input tokens are allowed and 26,215 triggers the pause. At exactly 80% on a window where that lands on a whole token, the call is allowed.
 - `ContextWindow.should_compact()` counts the rendered prompt, compares it with the threshold, and returns a boolean. An optional callback supplies the token counts for the UI and event log.
 - The runtime checks before each generation, including calls after tool results. A large response or tool result affects the decision when it appears in the next rendered prompt.
 - The provider still caps generation at 4,096 tokens. The generation cap is independent of the compaction calculation.
@@ -23,7 +23,7 @@ Code references for [configuration](src/harness/memory/context_config.py), [the 
 
 - Preflight publishes `context_updated`. If the check returns true, the runtime emits `compaction_required` and pauses before generation. The original history stays available.
 - After successful generation, the runtime records the actual output usage and checks the provider’s reported input count against preflight. A mismatch or missing count stops the run before tool execution.
-- SQLite holds the active conversation and the latest context measurement. The JSONL transcript records durable session events before UI forwarding. The transcript and event handler live in the [session events package](src/harness/session_events/README.md). Prompt construction currently loads history from SQLite.
+- The JSONL transcript records durable session events before UI forwarding. The session store replays the transcript to restore messages and the latest context measurement. See the [session events package](../src/harness/session_events/README.md).
 
 ### From user message to final reply
 

@@ -14,7 +14,7 @@ React ← SSE events ← StreamingResponse
 
 ## Live behavior
 
-- `POST /sessions` creates a SQLite-backed session with a workspace and model.
+- `POST /sessions` creates a JSONL-backed session with a workspace and model.
 - `GET /sessions/{id}` restores its metadata and conversation.
 - `POST /sessions/{id}/messages` accepts user content and optional `max_steps`
   and `max_run_seconds`, then streams a response using fetch (POST SSE).

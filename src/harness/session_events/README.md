@@ -32,22 +32,33 @@ Use the same tool_call_id for each request and its result. Appends lock the file
 flush and fsync before returning. Partial trailing records require explicit
 recovery; the module never truncates them. Read operations validate stored events.
 
-The API initializes one store at startup. `POST /sessions` creates a transcript
-and durably appends `session_started` before saving the new session in SQLite.
-Repository sessions use `source_repo` for their workspace identity; sessions
-without a repository use `<data-root>/unbound/sessions/<session-id>/transcript.jsonl`.
-Creation errors clean up the new transcript and worktree. Session deletion also
-removes the transcript, while retaining worktree files as before.
+The API uses one transcript per session as its durable store. Repository sessions
+use the source repository for workspace identity. Sessions without a repository
+use `<data-root>/unbound/sessions/<session-id>/transcript.jsonl`.
 
-The explicit `Transcript.clear()` operation truncates a transcript under its
-exclusive file lock and fsyncs the empty file. The `/sessions/{id}/clear`
-endpoint uses it together with clearing SQLite messages and context state. This
-is an intentional exception to ordinary append-only transcript handling.
+On reopen, the session store replays the transcript to restore metadata,
+messages, context, and usage. Replay reads recorded tool outcomes without
+executing tools. If an earlier tool call has no recorded result, the next model
+request identifies its outcome as unknown.
 
-SQLite and the filesystem do not share an atomic transaction: abrupt process
-termination during creation/deletion may leave an orphaned file. Automatic crash
-reconciliation is not implemented. Changing the data root or moving the source
-repository also requires explicit migration of existing transcripts.
+Clearing a session atomically replaces the transcript with a fresh start record
+that retains the session and workspace metadata. Deletion removes the transcript
+and retains the worktree. Creation errors clean up the new transcript and
+worktree.
+
+## Importing legacy sessions
+
+The previous API stored session snapshots in `.harness/sessions.db`. With the
+harness stopped, preview the one-time import and then apply it.
+
+```sh
+uv run python scripts/migrate_sessions_to_jsonl.py .harness/sessions.db
+uv run python scripts/migrate_sessions_to_jsonl.py .harness/sessions.db --apply
+```
+
+Use `--data-dir` if the destination differs from the default or
+`HARNESS_DATA_DIR`. The importer opens SQLite read-only and preserves existing
+transcript events. The API uses JSONL after import.
 
 ## Runtime event flow
 
@@ -66,8 +77,7 @@ errors, step budgets and timeouts are durable. Assistant tool-request messages
 are recorded even when there is no visible assistant text. Records with
 `message_index` contain complete message snapshots; `message_updated` records
 replace that index in a reconstructed view without rewriting earlier JSONL.
-These updates preserve timeout adjustments and final run usage. The API still
-loads conversation history from SQLite; transcript replay is not integrated.
+These updates preserve timeout adjustments and final run usage. The API replays these records to restore conversation history.
 
 Content/thinking token deltas pass through the same handler to the UI but are
 not written or fsynced individually. Complete assistant content is durable once
@@ -84,8 +94,3 @@ explicit unknown-outcome status.
 The worker records errors/completion and releases resources independently of the
 SSE consumer. Disconnecting the client does not stop transcript recording. A
 session stays busy while timed-out operations are still finishing.
-
-SQLite and JSONL remain separate writes, with no crash-atomic dual-store
-transaction. Existing conversations are not backfilled: an old session's new
-transcript starts with the next recorded turn. Summarization, automatic recovery
-and model-context reconstruction remain outside this implementation.

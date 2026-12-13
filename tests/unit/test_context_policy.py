@@ -42,21 +42,21 @@ def check_rendered_count(monkeypatch, count, window, required):
 
 @pytest.mark.parametrize("count,required,reason", [
     (1000, False, None),
-    (1638, False, None),
-    (1639, True, "occupancy_threshold"),
+    (26214, False, None),
+    (26215, True, "occupancy_threshold"),
     (40000, True, "occupancy_threshold"),
 ])
 def test_32k_input_threshold(monkeypatch, count, required, reason):
     snapshot = check_rendered_count(monkeypatch, count, 32768, required)
     assert snapshot.context_window == 32768
-    assert snapshot.threshold_tokens == 1639
-    assert snapshot.max_input_tokens == 1638
+    assert snapshot.threshold_tokens == 26215
+    assert snapshot.max_input_tokens == 26214
     assert snapshot.reserved_output == 0
     assert snapshot.compaction_required == required
     assert snapshot.reason == reason
 
 
-@pytest.mark.parametrize("count,required", [(200, False), (201, True)])
+@pytest.mark.parametrize("count,required", [(3200, False), (3201, True)])
 def test_smaller_active_allocation_wins_over_requested_window(monkeypatch, count, required):
     snapshot = check_rendered_count(monkeypatch, count, 4000, required)
     assert snapshot.context_window == 4000
@@ -136,19 +136,16 @@ def test_count_mismatch_stops_tools_and_preserves_unexecuted_proposal():
     assert session.messages[-1].skipped_tool_calls[0].id == "a"
 
 
-def test_context_snapshot_survives_sqlite_restart(tmp_path):
+def test_context_snapshot_survives_jsonl_restart(tmp_path):
     from harness.api.store import SessionStore
-    path = tmp_path / "sessions.db"
-    store = SessionStore(path)
+    from harness.session_events.transcript import TranscriptStore
+
+    transcripts = TranscriptStore(tmp_path)
+    store = SessionStore(transcripts)
     session = store.create()
     session.context = ContextSnapshot(model="test", input_tokens=30000, context_window=32768, threshold_tokens=26215)
     store.save(session)
-    store.close()
-    reopened = SessionStore(path)
-    try:
-        assert reopened.get(session.id).context == session.context
-    finally:
-        reopened.close()
+    assert SessionStore(transcripts).get(session.id).context == session.context
 
 
 def test_last_call_output_does_not_trigger_compaction():

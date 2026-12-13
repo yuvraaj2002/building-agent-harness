@@ -17,6 +17,8 @@ class SessionEventType(StrEnum):
     """Event names shared by the runtime, transcripts, and SSE."""
 
     SESSION_STARTED = "session_started"
+    SESSION_IMPORTED = "session_imported"
+    SESSION_UPDATED = "session_updated"
     USER_MESSAGE = "user_message"
     ASSISTANT_MESSAGE = "assistant_message"
     MESSAGE_UPDATED = "message_updated"
@@ -104,7 +106,13 @@ class SessionEventHandler:
 
     @staticmethod
     def to_ui_event(event: RuntimeEvent) -> RuntimeEvent | None:
-        if event.type in {SessionEventType.SESSION_STARTED, SessionEventType.USER_MESSAGE, SessionEventType.MESSAGE_UPDATED}:
+        if event.type in {
+            SessionEventType.SESSION_STARTED,
+            SessionEventType.SESSION_IMPORTED,
+            SessionEventType.SESSION_UPDATED,
+            SessionEventType.USER_MESSAGE,
+            SessionEventType.MESSAGE_UPDATED,
+        }:
             return None
         if event.type == SessionEventType.ASSISTANT_MESSAGE:
             if event.data.get("final_response"):

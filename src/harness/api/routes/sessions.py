@@ -10,13 +10,12 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 
-from harness.api.deps import get_session_store, get_transcript_store
+from harness.api.deps import get_session_store
 from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas import CreateMessageRequest, CreateSessionRequest, UpdateSessionModelRequest
 from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
 from harness.providers import OllamaModel
-from harness.session_events import TranscriptStore
 from harness.session_events.events import (
     RuntimeEvent,
     SessionEventHandler,
@@ -41,28 +40,16 @@ def _sse(event: str, data: dict) -> str:
 def create_session(
     body: CreateSessionRequest,
     store: SessionStore = Depends(get_session_store),
-    transcripts: TranscriptStore = Depends(get_transcript_store),
 ) -> Session:
     """Create a session, its worktree (if bound), and a durable start event."""
     session_id = str(uuid4())
     destination = None
     source = None
-    transcript = None
     if body.repo is not None:
         assert body.baseline_sha is not None
-        destination = workspace_root(store.db_path) / session_id
+        destination = workspace_root(store.data_root) / session_id
         source = create_worktree(body.repo, body.baseline_sha, body.exclude_local_changes, destination)
     try:
-        if destination is not None and transcripts.data_root.resolve().is_relative_to(destination.resolve()):
-            raise ValueError("transcript data directory must be outside the session worktree")
-        transcript = transcripts.open_session(workspace_root=source, session_id=session_id)
-        SessionEventHandler(transcript, session_id=session_id).emit(RuntimeEvent(type=SessionEventType.SESSION_STARTED, data={
-            "session_id": session_id,
-            "source_repo": source,
-            "workspace": str(destination) if destination is not None else None,
-            "baseline_sha": body.baseline_sha,
-            "model": body.model,
-        }))
         return store.create(
             session_id=session_id, model=body.model,
             workspace=str(destination) if destination is not None else None,
@@ -70,8 +57,6 @@ def create_session(
         )
     except Exception:
         try:
-            if transcript is not None:
-                transcript.path.unlink(missing_ok=True)
             if source is not None and destination is not None:
                 remove_worktree(Path(source), destination)
         except Exception as cleanup_error:
@@ -123,17 +108,10 @@ def update_session_model(
 def clear_session_history(
     session_id: str,
     store: SessionStore = Depends(get_session_store),
-    transcripts: TranscriptStore = Depends(get_transcript_store),
 ) -> Session:
     """Clear a session's messages and transcript while retaining the session."""
     try:
-        session = store.clear_history(
-            session_id,
-            before_commit=lambda current: transcripts.open_session(
-                workspace_root=current.source_repo or current.workspace,
-                session_id=current.id,
-            ).clear(),
-        )
+        session = store.clear_history(session_id)
     except SessionInUseError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -156,14 +134,8 @@ def clear_session_history(
 def delete_session(
     session_id: str,
     store: SessionStore = Depends(get_session_store),
-    transcripts: TranscriptStore = Depends(get_transcript_store),
 ) -> Response:
     """Delete a session and its transcript; reject active or finishing runs."""
-    session = store.get(session_id)
-    transcript_path = (
-        transcripts.session_path(workspace_root=session.source_repo or session.workspace, session_id=session_id)
-        if session is not None else None
-    )
     try:
         deleted = store.delete(session_id)
     except SessionInUseError:
@@ -176,8 +148,6 @@ def delete_session(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"session not found: {session_id}",
         )
-    if transcript_path is not None:
-        transcript_path.unlink(missing_ok=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -186,7 +156,6 @@ def post_message(
     session_id: str,
     body: CreateMessageRequest,
     store: SessionStore = Depends(get_session_store),
-    transcripts: TranscriptStore = Depends(get_transcript_store),
 ) -> StreamingResponse:
     """Append a user message, run AgentRuntime, stream harness events as SSE."""
     text = body.content.strip()
@@ -196,17 +165,9 @@ def post_message(
             detail="content must not be empty",
         )
 
-    session = store.get(session_id)
-    if session is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"session not found: {session_id}",
-        )
-
     try:
         started = store.begin_run(session_id)
     except LookupError:
-        # Deletion may win after get(), but before acquiring the run guard.
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"session not found: {session_id}",
@@ -232,24 +193,23 @@ def post_message(
         if not disconnected.is_set():
             events.put(event)
 
-    turn_start = len(session.messages)
     handler = None
     model = None
     try:
+        session = store.get(session_id)
+        assert session is not None  # The run guard prevents deletion.
+        turn_start = len(session.messages)
         skill_options = {"skill_name": body.skill_name} if body.skill_name is not None else {}
         runtime, model, _registry = build_runtime_for_session(
             session, max_steps=body.max_steps, max_run_seconds=body.max_run_seconds, **skill_options,
         )
-        transcript = transcripts.open_session(
-            workspace_root=session.source_repo or session.workspace, session_id=session_id,
-        )
+        transcript = store.open_transcript(session_id)
         handler = SessionEventHandler(transcript, session_id=session_id, run_id=run_id, forward=forward)
         message = Message(role=RoleEnum.USER, content=text)
         handler.emit(RuntimeEvent(type=SessionEventType.USER_MESSAGE, data={
             "message": message.model_dump(mode="json"), "message_index": len(session.messages),
         }))
         session.append_message(message)
-        store.save(session)
     except Exception as exc:
         try:
             if handler is not None:
@@ -296,10 +256,6 @@ def post_message(
             errors.append(exc)
         finally:
             try:
-                store.save(session)
-            except Exception as exc:
-                errors.append(exc)
-            try:
                 # Runtime finalization adds run_usage to the last assistant message.
                 if not handler.failed:
                     for index in range(len(session.messages) - 1, turn_start - 1, -1):
@@ -309,6 +265,7 @@ def post_message(
                                 "message_index": index, "message": message.model_dump(mode="json"),
                             }))
                             break
+                    store.save(session, handler=handler)
                 if errors:
                     handler.finish_error(errors[0], done_payload("error"))
                 else:

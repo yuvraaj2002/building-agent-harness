@@ -10,7 +10,7 @@ Each JSONL line is one complete JSON event followed by a newline. Callers choose
 which events to record, such as user/assistant messages, tool calls/results and
 errors; this module only stores them. Reads and appends use file locks, appends
 are flushed to disk, and incomplete final lines are rejected rather than silently
-repaired or discarded. Existing transcript content is never rewritten here.
+repaired or discarded. Explicit resets atomically replace the transcript.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import sys
 from contextlib import contextmanager
 from collections.abc import Iterator
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 
 from harness.session_events.events import SessionEvent
@@ -100,6 +101,21 @@ class Transcript:
             stream.flush()
             os.fsync(stream.fileno())
 
+    def reset(self, header: TranscriptEvent) -> None:
+        """Replace history atomically with a fresh session header."""
+        with NamedTemporaryFile(
+            dir=self.path.parent, prefix=".transcript-", delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            try:
+                stream.write((header.model_dump_json() + "\n").encode("utf-8"))
+                stream.flush()
+                os.fsync(stream.fileno())
+                stream.close()
+                temporary.replace(self.path)
+            finally:
+                temporary.unlink(missing_ok=True)
+
     def read_events(self) -> list[TranscriptEvent]:
         """Read complete events under a shared lock; never repair partial data."""
         with self._locked_stream(writing=False) as stream:
@@ -134,3 +150,15 @@ class TranscriptStore:
         descriptor = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
         os.close(descriptor)
         return Transcript(path)
+
+    def find_session(self, session_id: str) -> Transcript | None:
+        """Find one session regardless of its workspace namespace."""
+        try:
+            unbound = self.session_path(workspace_root=None, session_id=session_id)
+        except ValueError:
+            return None
+        bound = self.data_root.glob(f"workspaces/*/sessions/{session_id}/transcript.jsonl")
+        paths = [path for path in (unbound, *bound) if path.is_file()]
+        if len(paths) > 1:
+            raise ValueError(f"Multiple transcripts for session {session_id}")
+        return Transcript(paths[0]) if paths else None

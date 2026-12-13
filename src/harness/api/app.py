@@ -1,6 +1,4 @@
-import os
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,8 +14,6 @@ from harness.api.routes.workspaces import router as workspaces_router
 from harness.api.store import SessionStore
 from harness.session_events import TranscriptStore
 
-DEFAULT_DB_PATH = Path(".harness/sessions.db")
-
 # Vite dev server (direct) + same-origin via /api proxy.
 CORS_ORIGINS = [
     "http://127.0.0.1:5173",
@@ -27,14 +23,10 @@ CORS_ORIGINS = [
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    db_path = Path(os.environ.get("HARNESS_DB_PATH", str(DEFAULT_DB_PATH))).expanduser()
-    store = SessionStore(db_path)
-    application.state.sessions = store
-    application.state.transcripts = TranscriptStore()
-    try:
-        yield
-    finally:
-        store.close()
+    transcripts = TranscriptStore()
+    application.state.transcripts = transcripts
+    application.state.sessions = SessionStore(transcripts)
+    yield
 
 
 def create_app() -> FastAPI:

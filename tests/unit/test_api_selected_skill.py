@@ -41,11 +41,8 @@ def test_turn_loads_selected_skill_before_preflight_and_generation(tmp_path, mon
             lambda registry, **kwargs: OllamaModel(registry, client=ollama_client, **kwargs),
         )
         with TestClient(create_app()) as client:
-            sid = client.post("/sessions", json={}).json()["id"]
             store = client.app.state.sessions
-            session = store.get(sid)
-            session.source_repo = str(tmp_path / "project")
-            store.save(session)
+            sid = store.create(source_repo=str(tmp_path / "project")).id
             assert client.get("/skills", params={"session_id": sid}).json() == [
                 {"name": "sample", "description": "A sample skill."},
             ]

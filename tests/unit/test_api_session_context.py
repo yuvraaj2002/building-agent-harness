@@ -7,8 +7,7 @@ from harness.types.context import ContextSnapshot
 
 
 @pytest.fixture
-def app(tmp_path, monkeypatch):
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
+def app():
     return create_app()
 
 

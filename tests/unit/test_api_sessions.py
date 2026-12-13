@@ -4,6 +4,7 @@ import subprocess
 from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
+from harness.providers import DEFAULT_MODEL
 
 
 def commit_repo(repo):
@@ -12,41 +13,38 @@ def commit_repo(repo):
     return subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]).decode().strip()
 
 
-def test_create_session_persists_in_sqlite(tmp_path: Path, monkeypatch) -> None:
-    db_path = tmp_path / "sessions.db"
-    monkeypatch.setenv("HARNESS_DB_PATH", str(db_path))
+def test_create_session_reopens_from_only_jsonl() -> None:
     app = create_app()
 
     with TestClient(app) as client:
-        response = client.post("/sessions", json={"model": "qwen3:4b"})
+        response = client.post("/sessions", json={"model": DEFAULT_MODEL})
         assert response.status_code == 201
         body = response.json()
         assert body["id"]
-        assert body["model"] == "qwen3:4b"
+        assert body["model"] == DEFAULT_MODEL
         assert body["messages"] == []
         assert body["input_tokens"] == 0
         assert body["output_tokens"] == 0
         assert body["total_tokens"] == 0
-        assert db_path.is_file()
+        files = [path for path in app.state.transcripts.data_root.rglob("*") if path.is_file()]
+        assert len(files) == 1 and files[0].name == "transcript.jsonl"
 
+    with TestClient(create_app()) as client:
         fetched = client.get(f"/sessions/{body['id']}")
         assert fetched.status_code == 200
-        assert fetched.json()["id"] == body["id"]
-        assert fetched.json()["model"] == "qwen3:4b"
+        assert fetched.json() == body
 
 
-def test_create_session_with_repo(tmp_path: Path, monkeypatch) -> None:
-    db_path = tmp_path / "sessions.db"
+def test_create_session_with_repo(tmp_path: Path) -> None:
     repo = tmp_path / "workspace"
     repo.mkdir()
     sha = commit_repo(repo)
-    monkeypatch.setenv("HARNESS_DB_PATH", str(db_path))
     app = create_app()
 
     with TestClient(app) as client:
         response = client.post(
             "/sessions",
-            json={"repo": str(repo), "baseline_sha": sha, "model": "qwen3:4b"},
+            json={"repo": str(repo), "baseline_sha": sha, "model": DEFAULT_MODEL},
         )
         assert response.status_code == 201
         body = response.json()
@@ -54,12 +52,10 @@ def test_create_session_with_repo(tmp_path: Path, monkeypatch) -> None:
         assert Path(body["workspace"]).is_dir()
         assert body["source_repo"] == str(repo.resolve())
         assert body["baseline_sha"] == sha
-        assert body["model"] == "qwen3:4b"
+        assert body["model"] == DEFAULT_MODEL
 
 
-def test_create_session_rejects_bad_repo(tmp_path: Path, monkeypatch) -> None:
-    db_path = tmp_path / "sessions.db"
-    monkeypatch.setenv("HARNESS_DB_PATH", str(db_path))
+def test_create_session_rejects_bad_repo(tmp_path: Path) -> None:
     app = create_app()
 
     with TestClient(app) as client:
@@ -71,9 +67,7 @@ def test_create_session_rejects_bad_repo(tmp_path: Path, monkeypatch) -> None:
         assert "does not exist" in response.json()["detail"]
 
 
-def test_get_session_not_found(tmp_path: Path, monkeypatch) -> None:
-    db_path = tmp_path / "sessions.db"
-    monkeypatch.setenv("HARNESS_DB_PATH", str(db_path))
+def test_get_session_not_found() -> None:
     app = create_app()
 
     with TestClient(app) as client:
@@ -81,11 +75,11 @@ def test_get_session_not_found(tmp_path: Path, monkeypatch) -> None:
         assert response.status_code == 404
 
 
-def test_delete_session_removes_persisted_history_only(tmp_path: Path, monkeypatch) -> None:
+def test_delete_session_removes_persisted_history_only(tmp_path: Path) -> None:
     from harness.enums import RoleEnum
+    from harness.session_events.events import SessionEvent, SessionEventType
     from harness.types import Message
 
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "delete.db"))
     workspace = tmp_path / "repo"
     workspace.mkdir()
     source = workspace / "main.py"
@@ -93,16 +87,23 @@ def test_delete_session_removes_persisted_history_only(tmp_path: Path, monkeypat
     sha = commit_repo(workspace)
     app = create_app()
     with TestClient(app) as client:
-        sid = client.post("/sessions", json={"repo": str(workspace), "baseline_sha": sha}).json()["id"]
+        session = client.post("/sessions", json={"repo": str(workspace), "baseline_sha": sha}).json()
+        sid = session["id"]
         survivor = client.post("/sessions", json={}).json()["id"]
-        session = app.state.sessions.get(sid)
-        session.append_message(Message(role=RoleEnum.USER, content="Private conversation"))
-        app.state.sessions.save(session)
+        transcript = app.state.transcripts.open_session(workspace_root=session["source_repo"], session_id=sid)
+        message = Message(role=RoleEnum.USER, content="Private conversation")
+        transcript.append(SessionEvent(
+            type=SessionEventType.USER_MESSAGE,
+            session_id=sid,
+            payload={"message_index": 0, "message": message.model_dump(mode="json")},
+        ))
+        assert client.get(f"/sessions/{sid}").json()["messages"][0]["content"] == message.content
         response = client.delete(f"/sessions/{sid}")
         assert response.status_code == 204
         assert response.content == b""
         assert client.get(f"/sessions/{sid}").status_code == 404
         assert client.get(f"/sessions/{survivor}").status_code == 200
+        assert not transcript.path.exists()
         assert source.read_text() == "print('keep me')\n"
     # A process restart must not restore the deleted transcript.
     with TestClient(create_app()) as client:
@@ -110,8 +111,7 @@ def test_delete_session_removes_persisted_history_only(tmp_path: Path, monkeypat
         assert client.get(f"/sessions/{survivor}").status_code == 200
 
 
-def test_delete_missing_session_returns_404(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "missing.db"))
+def test_delete_missing_session_returns_404() -> None:
     with TestClient(create_app()) as client:
         assert client.delete("/sessions/missing").status_code == 404
         sid = client.post("/sessions", json={}).json()["id"]
@@ -119,8 +119,7 @@ def test_delete_missing_session_returns_404(tmp_path: Path, monkeypatch) -> None
         assert client.delete(f"/sessions/{sid}").status_code == 404
 
 
-def test_delete_busy_session_is_rejected_until_run_ends(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "busy-delete.db"))
+def test_delete_busy_session_is_rejected_until_run_ends() -> None:
     app = create_app()
     with TestClient(app) as client:
         sid = client.post("/sessions", json={}).json()["id"]
@@ -133,34 +132,31 @@ def test_delete_busy_session_is_rejected_until_run_ends(tmp_path: Path, monkeypa
         assert client.delete(f"/sessions/{sid}").status_code == 204
 
 
-def test_delete_between_fetch_and_run_claim_cannot_resurrect_session(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "race.db"))
+def test_delete_before_run_claim_cannot_resurrect_session(monkeypatch) -> None:
     app = create_app()
     with TestClient(app) as client:
         sid = client.post("/sessions", json={}).json()["id"]
         store = app.state.sessions
-        original_get = store.get
+        original_begin_run = store.begin_run
 
-        def delete_after_fetch(session_id):
-            session = original_get(session_id)
+        def delete_before_claim(session_id):
             assert store.delete(session_id)
-            return session
+            return original_begin_run(session_id)
 
-        monkeypatch.setattr(store, "get", delete_after_fetch)
+        monkeypatch.setattr(store, "begin_run", delete_before_claim)
         response = client.post(f"/sessions/{sid}/messages", json={"content": "go"})
         assert response.status_code == 404
-        assert original_get(sid) is None
+        assert store.get(sid) is None
         assert sid not in store._busy
 
 
-def test_session_transcripts_use_original_repo_and_delete_with_session(tmp_path, monkeypatch):
+def test_session_transcripts_use_original_repo_and_delete_with_session(tmp_path):
     from harness.session_events import workspace_id
     from harness.session_events.transcript import Transcript
 
     repo = tmp_path / "repo"
     repo.mkdir()
     sha = commit_repo(repo)
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
     app = create_app()
     with TestClient(app) as client:
         body = {"repo": str(repo), "baseline_sha": sha}
@@ -187,10 +183,9 @@ def test_session_transcripts_use_original_repo_and_delete_with_session(tmp_path,
         assert second_path.exists()
 
 
-def test_unbound_session_has_start_event(tmp_path, monkeypatch):
+def test_unbound_session_has_start_event():
     from harness.session_events.transcript import Transcript
 
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
     app = create_app()
     with TestClient(app) as client:
         response = client.post("/sessions", json={})
@@ -206,7 +201,6 @@ def test_transcript_write_failure_does_not_create_session_or_leave_worktree(tmp_
     repo = tmp_path / "repo"
     repo.mkdir()
     sha = commit_repo(repo)
-    monkeypatch.setenv("HARNESS_DB_PATH", str(tmp_path / "sessions.db"))
     def fail(*args, **kwargs):
         raise OSError("disk full")
     monkeypatch.setattr(Transcript, "append", fail)
@@ -214,6 +208,5 @@ def test_transcript_write_failure_does_not_create_session_or_leave_worktree(tmp_
     with TestClient(app, raise_server_exceptions=False) as client:
         response = client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha})
         assert response.status_code == 500
-        assert app.state.sessions._conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
         assert not list(app.state.transcripts.data_root.rglob("transcript.jsonl"))
-        assert not list((tmp_path / "workspaces").iterdir())
+        assert not list((app.state.transcripts.data_root / "worktrees").iterdir())

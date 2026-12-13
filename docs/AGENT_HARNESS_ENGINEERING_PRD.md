@@ -230,7 +230,7 @@ Budget rule: estimated input tokens + reserved output tokens + safety margin ≤
 **Learn:** working state vs transcript vs episodic/semantic memory; event sourcing; snapshots; SQLite transactions; retrieval relevance; provenance, stale memories, deletion and privacy. Memory is not model-weight training.
 
 **Build:**
-- [ ] Append-only SQLite event log with session/action IDs and ordered events.
+- [x] Append-only JSONL event log with session/action IDs and ordered events.
 - [ ] Checkpoint task progress and workspace identity; resume after interruption.
 - [ ] Reconcile in-flight actions before resuming; prevent duplicate patch application.
 - [ ] Explicit memory store with source, timestamp, scope, confidence or verification status and deletion.
