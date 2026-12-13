@@ -679,7 +679,7 @@ export default function App() {
                 <h1>What are we building?</h1>
               </div>
             ) : (
-              session && <Conversation session={session} run={activeRun} />
+              session && <Conversation key={session.id} session={session} run={activeRun} />
             )}
             {(!empty || session?.workspace) && <div className="bottom-zone">
               <Composer

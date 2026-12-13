@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronRight,
@@ -17,6 +17,7 @@ import type {
 } from "../types";
 import { groupTurns } from "../lib/transcript";
 import { Markdown } from "./Markdown";
+import { MessageNavigator } from "./MessageNavigator";
 
 export function Mark({ small = false }: { small?: boolean }) {
   return (
@@ -246,6 +247,13 @@ export function Conversation({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
+  const messagePrefix = useId();
+  const [activeMessageId, setActiveMessageId] = useState<string>();
+  const userMessages = useMemo(
+    () => session.messages.filter((message) => message.role === "user"),
+    [session.messages],
+  );
+  const messageTarget = (id: string) => `${messagePrefix}-${id}`;
   const turns = groupTurns(session.messages);
   // Keep the header mounted when the first streamed message arrives.
   if (run && turns.at(-1)?.kind !== "run") {
@@ -262,36 +270,68 @@ export function Conversation({
     nearBottom.current = true;
     container.current?.scrollTo({ top: container.current.scrollHeight });
   }, [session.id]);
+
+  function handleScroll() {
+    const pane = container.current;
+    if (!pane) return;
+    const remaining = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
+    nearBottom.current = remaining < 140;
+    if (remaining < 2 && pane.scrollTop > 0) {
+      setActiveMessageId(userMessages.at(-1)?.id);
+      return;
+    }
+    const readingTop = pane.getBoundingClientRect().top + 48;
+    let start = 0;
+    let end = userMessages.length;
+    while (start < end) {
+      const middle = Math.floor((start + end) / 2);
+      const marker = document.getElementById(messageTarget(userMessages[middle].id));
+      if (marker && marker.getBoundingClientRect().top <= readingTop) start = middle + 1;
+      else end = middle;
+    }
+    setActiveMessageId(userMessages[Math.max(0, start - 1)]?.id);
+  }
+
+  function jumpToMessage(id: string) {
+    const pane = container.current;
+    const target = document.getElementById(messageTarget(id));
+    if (!pane || !target) return;
+    nearBottom.current = false;
+    setActiveMessageId(id);
+    pane.scrollTo({
+      top: pane.scrollTop + target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 16,
+      behavior: "instant",
+    });
+  }
+
   return (
-    <div
-      className="conversation-scroll"
-      ref={container}
-      onScroll={() => {
-        const el = container.current;
-        if (el)
-          nearBottom.current =
-            el.scrollHeight - el.scrollTop - el.clientHeight < 140;
-      }}
-    >
-      <div className="conversation-content">
-        {turns.map((turn, index) =>
-          turn.kind === "user" ? (
-            <div className="user-turn" key={turn.key}>
-              <div className="user-message">{turn.message.content}</div>
-            </div>
-          ) : turn.kind === "notice" ? (
-            <div role="alert" className="error-notice" key={turn.key}>
-              <CircleAlert size={15} />
-              <span>{turn.message.content}</span>
-            </div>
-          ) : (
-            <AssistantTurn
-              key={`reply-${turns[index - 1]?.key ?? turn.key}`}
-              messages={turn.messages}
-              run={index === turns.length - 1 ? run : undefined}
-            />
-          ),
-        )}
+    <div className="conversation-pane" data-message-navigation={userMessages.length > 0 || undefined}>
+      {userMessages.length > 0 && (
+        <MessageNavigator messages={userMessages} onJump={jumpToMessage}
+          activeId={userMessages.some((message) => message.id === activeMessageId)
+            ? activeMessageId : userMessages.at(-1)?.id} />
+      )}
+      <div className="conversation-scroll" ref={container} onScroll={handleScroll}>
+        <div className="conversation-content">
+          {turns.map((turn, index) =>
+            turn.kind === "user" ? (
+              <div className="user-turn" key={turn.key} id={messageTarget(turn.key)}>
+                <div className="user-message">{turn.message.content}</div>
+              </div>
+            ) : turn.kind === "notice" ? (
+              <div role="alert" className="error-notice" key={turn.key}>
+                <CircleAlert size={15} />
+                <span>{turn.message.content}</span>
+              </div>
+            ) : (
+              <AssistantTurn
+                key={`reply-${turns[index - 1]?.key ?? turn.key}`}
+                messages={turn.messages}
+                run={index === turns.length - 1 ? run : undefined}
+              />
+            ),
+          )}
+        </div>
       </div>
     </div>
   );

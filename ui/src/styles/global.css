@@ -400,6 +400,13 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 .suggestion-card:hover { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
 
 /* Conversation */
+.conversation-pane {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
 .conversation-scroll {
   flex: 1;
   min-height: 0;
@@ -408,6 +415,62 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   scrollbar-color: var(--border) transparent;
   overscroll-behavior: contain;
   padding: 22px 32px 10px;
+}
+.message-navigator {
+  position: absolute;
+  z-index: 1;
+  inset: 12px auto 12px 4px;
+  width: 26px;
+}
+.message-navigator-list {
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.message-navigator-marker {
+  width: 100%;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+.message-navigator-marker span {
+  width: 10px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--muted);
+  opacity: .55;
+}
+.message-navigator-marker[aria-current="location"] span,
+.message-navigator-marker:hover span,
+.message-navigator-marker:focus-visible span {
+  width: 16px;
+  background: var(--accent);
+  opacity: 1;
+}
+.message-navigator-marker:focus-visible { outline-offset: -2px; }
+.message-navigator-preview {
+  position: absolute;
+  left: calc(100% + 6px);
+  width: max-content;
+  max-width: min(300px, calc(100cqw - 48px));
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .message-navigator-marker { height: 24px; }
 }
 .conversation-content {
   max-width: 766px;
@@ -1099,6 +1162,7 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 @container (max-width: 560px) {
   .bottom-zone { padding-inline: 16px; }
   .conversation-scroll { padding: 16px 16px 8px; }
+  .conversation-pane[data-message-navigation] .conversation-scroll { padding-left: 36px; }
   .assistant-body { padding: 0; }
   .composer-footnote span:last-child { display: none; }
   .composer-actions { gap: 4px; }
