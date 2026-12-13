@@ -111,11 +111,6 @@ class ContextCompactor:
                 turn_complete = not pending_tools
             elif message.role == RoleEnum.TOOL:
                 break
-        else:
-            # On the first turn, a finished tool batch is a usable checkpoint
-            # even if the agent paused before writing its final reply.
-            if not boundaries and in_turn and not pending_tools and messages[-1].role == RoleEnum.TOOL:
-                boundaries.append(len(messages))
 
         for cut in reversed(boundaries):
             body = self.engine.request_body(

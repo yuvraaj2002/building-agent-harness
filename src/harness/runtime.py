@@ -184,6 +184,38 @@ class AgentRuntime:
             session.context = snapshot
             session.touch()
 
+        def model_input() -> tuple[int, Message | None, list[Message], list[Message]]:
+            # Isolate the transcript from late model completions/mutations.
+            start, prior_summary = _compaction_context(session.messages)
+            tail = _model_history(session.messages[start:])
+            history = [message for message in tail if message.stop_reason != "compaction_required"]
+            system_context = [prior_summary.content] if prior_summary is not None else []
+            if self.selected_skill is not None:
+                name, instructions = self.selected_skill
+                system_context.append(f"User-selected skill ({name}) for this turn:\n{instructions}")
+            if system_context:
+                history.insert(0, Message(role=RoleEnum.SYSTEM, content="\n\n".join(system_context)))
+            return start, prior_summary, tail, history
+
+        def measure(history: list[Message]) -> tuple[bool, ContextSnapshot]:
+            preflight = self.preflight
+            assert preflight is not None
+            measurements: list[ContextSnapshot] = []
+            required = run_operation(lambda: preflight(history, measurements.append))
+            snapshot = measurements[0]
+            set_context(snapshot)
+            return required, snapshot
+
+        def compaction_notice(
+            snapshot: ContextSnapshot, message: str, *, terminal: bool = True,
+        ) -> Message:
+            notice = Message(role=RoleEnum.ASSISTANT, content=message, stop_reason="compaction_required")
+            append(notice)
+            emit(SessionEventType.COMPACTION_REQUIRED, {
+                **snapshot.model_dump(mode="json"), "message": message, "terminal": terminal,
+            })
+            return notice
+
         try:
             # Check the current history for compaction, then call the model.
             # A reply without tool calls ends the turn. With steps remaining,
@@ -191,35 +223,17 @@ class AgentRuntime:
             # See learning.md at the repository root for the full turn pseudocode.
             for step in range(1, self.max_steps + 1):
                 response = None
-                # Isolate the transcript from late model completions/mutations.
-                start, prior_summary = _compaction_context(session.messages)
-                tail = _model_history(session.messages[start:])
-                history = [message for message in tail if message.stop_reason != "compaction_required"]
-                system_context = [prior_summary.content] if prior_summary is not None else []
-                if self.selected_skill is not None:
-                    name, instructions = self.selected_skill
-                    system_context.append(f"User-selected skill ({name}) for this turn:\n{instructions}")
-                if system_context:
-                    history.insert(0, Message(role=RoleEnum.SYSTEM, content="\n\n".join(system_context)))
+                start, prior_summary, tail, history = model_input()
                 measured_context = None
                 if self.preflight is not None:
-                    # Collect telemetry locally. Only the runtime thread updates the session.
-                    measurements: list[ContextSnapshot] = []
-                    should_compact = run_operation(lambda: self.preflight(history, measurements.append))
-                    measured_context = measurements[0]
-                    set_context(measured_context)
+                    should_compact, measured_context = measure(history)
                     if should_compact:
-                        message = (
-                            f"Paused: context compaction is required ({measured_context.used_tokens:,} / "
-                            f"{measured_context.context_window:,} tokens; {measured_context.occupancy_percent:.1f}%). "
-                            "History has been preserved."
-                        )
-                        notice = Message(role=RoleEnum.ASSISTANT, content=message, stop_reason="compaction_required")
-                        append(notice)
-                        emit(SessionEventType.COMPACTION_REQUIRED, {
-                            **measured_context.model_dump(mode="json"), "message": message,
-                        })
                         preview = self.preview_compaction
+                        notice = compaction_notice(
+                            measured_context,
+                            "Context compaction is required. History has been preserved.",
+                            terminal=preview is None,
+                        )
                         if preview is None:
                             break
 
@@ -252,13 +266,22 @@ class AgentRuntime:
                             ),
                         })
                         text = summary.to_text()
+                        notice.compaction_preview = text
+                        notice.compaction_preview_status = "completed"
+                        emit(SessionEventType.MESSAGE_UPDATED, {
+                            "message_index": len(session.messages) - 1, "message": notice.model_dump(mode="json"),
+                        })
                         emit(SessionEventType.COMPACTION_COMPLETED, {
                             "summary": summary.model_dump(mode="json"),
                             "message": text,
                         })
-                        notice.compaction_preview = text
-                        notice.compaction_preview_status = "completed"
-                        break
+                        _, _, _, history = model_input()
+                        still_requires_compaction, measured_context = measure(history)
+                        if still_requires_compaction:
+                            compaction_notice(
+                                measured_context, "Paused: the compacted prompt still exceeds the context budget.",
+                            )
+                            break
 
                 def generate() -> Message:
                     nonlocal steps_used

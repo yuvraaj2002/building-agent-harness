@@ -105,8 +105,7 @@ function AssistantTurn({
 }) {
   const results = messages.filter((m) => m.role === "tool");
   const timedOut = messages.some((m) => m.stop_reason === "run_timeout");
-  const compaction = messages.some((m) => m.stop_reason === "compaction_required");
-  const previewDisplayed = messages.some((m) => m.compaction_preview);
+  const compaction = messages.some((m) => m.stop_reason === "compaction_required" && m.compaction_preview_status !== "completed");
   const budget = messages.some((m) => m.stop_reason === "budget_exhausted");
   const failed = results.some((m) => m.tool_result?.error);
   const [copied, setCopied] = useState(false);
@@ -153,7 +152,7 @@ function AssistantTurn({
                   />
                 );
               })}
-              {message.content && message.stop_reason !== "compaction_required" && (
+              {message.content && (message.stop_reason !== "compaction_required" || !message.compaction_preview) && (
                 <div
                   className={
                     message.stop_reason ? "run-notice" : "response-text"
@@ -177,7 +176,7 @@ function AssistantTurn({
                   </summary>
                   <div className="tool-detail">
                     {message.compaction_preview_status === "completed" && (
-                      <p>The next message in this session will use this summary.</p>
+                      <p>The harness uses this summary for subsequent model calls.</p>
                     )}
                     <pre>{message.compaction_preview}</pre>
                   </div>
@@ -185,7 +184,7 @@ function AssistantTurn({
               )}
             </div>
           ))}
-        {run && !(run.phase === "compacting" && previewDisplayed) && (
+        {run && (
           <div className="live-activity" role="status">
             <span className="activity-orb" />
             {run.phase === "compacting"

@@ -57,7 +57,7 @@ def test_select_prefix_checks_rendered_budget_at_complete_turn_boundaries(
 
 
 @pytest.mark.parametrize("has_all_results", [False, True])
-def test_select_prefix_can_use_first_completed_tool_batch(has_all_results):
+def test_select_prefix_keeps_active_turn_even_when_all_tool_results_arrive(has_all_results):
     from unittest.mock import Mock
 
     messages = [
@@ -72,12 +72,9 @@ def test_select_prefix_can_use_first_completed_tool_batch(has_all_results):
         messages.append(Message(role=RoleEnum.TOOL, name="list_files", content="Second result"))
 
     engine = Mock(spec=OllamaModel)
-    engine.render_prompt.return_value = "rendered"
     cut = ContextCompactor(engine, model="test").select_prefix(
         messages, input_budget=100, count_tokens=len,
     )
 
-    assert cut == (len(messages) if has_all_results else 0)
-    assert engine.render_prompt.call_count == int(has_all_results)
-    if has_all_results:
-        assert "Second result" in engine.request_body.call_args.args[0][0].content
+    assert cut == 0
+    engine.render_prompt.assert_not_called()

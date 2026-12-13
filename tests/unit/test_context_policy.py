@@ -5,6 +5,7 @@ import pytest
 from harness.memory import context_config
 from harness.types.context import ContextSnapshot
 
+from harness.memory.context_compaction import ContextCompaction
 from harness.memory.context_management import ContextWindow
 from harness.runtime import AgentRuntime
 from harness.enums import RoleEnum
@@ -108,6 +109,59 @@ def test_rechecks_large_tool_results_before_next_model_call():
     assert len(histories[1][-1].content) == 20000
     assert session.context.used_tokens == 30000
     assert events[-1].type == "compaction_required"
+
+
+def test_compaction_resumes_after_tool_results_without_replaying_tools():
+    older = [
+        Message(role=RoleEnum.USER, content="Earlier task"),
+        Message(role=RoleEnum.ASSISTANT, content="Earlier answer"),
+    ]
+    session = Session(id="s", messages=[*older, Message(role=RoleEnum.USER, content="Read the file")])
+    counts = iter([10, 30000, 100])
+    checked = []
+    calls = []
+    executed = []
+
+    def preflight(messages, on_context):
+        checked.append(messages)
+        return preflight_with_count(next(counts))(messages, on_context)
+
+    def compact(messages, snapshot):
+        assert [message.content for message in messages[:2]] == ["Earlier task", "Earlier answer"]
+        assert snapshot.input_tokens == 30000
+        return ContextCompaction(summarized_through_message_index=1, current_objective="Earlier task")
+
+    class Model:
+        def generate(self, messages, *, on_token=None):
+            assert messages == checked[-1]
+            calls.append(messages)
+            if len(calls) == 1:
+                return Message(
+                    role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="read", name="read", arguments={})],
+                    usage=TokenUsage(input_tokens=10, output_tokens=2),
+                )
+            assert messages[0].role == RoleEnum.SYSTEM
+            assert "Earlier task" in messages[0].content
+            assert [message.role for message in messages[1:]] == [RoleEnum.USER, RoleEnum.ASSISTANT, RoleEnum.TOOL]
+            assert messages[-1].content == "file contents"
+            return Message(
+                role=RoleEnum.ASSISTANT, content="File read", usage=TokenUsage(input_tokens=100, output_tokens=2),
+            )
+
+    def read():
+        executed.append("read")
+        return "file contents"
+
+    registry = ToolRegistry()
+    registry.register(ToolSpec(name="read", description="read", parameters={}, handler=read))
+    runtime = AgentRuntime(Model(), registry, preflight=preflight, preview_compaction=compact, max_steps=2)
+    runtime.advance(session)
+
+    assert executed == ["read"]
+    assert len(calls) == 2
+    assert session.messages[:2] == older
+    assert session.messages[-1].content == "File read"
+    assert runtime.last_run_usage.input_tokens == 110
 
 
 def test_cumulative_usage_is_not_context_occupancy():

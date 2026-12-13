@@ -163,6 +163,10 @@ export function useHarness() {
         return;
       }
       if (event.event === "compaction_completed" || event.event === "compaction_failed") {
+        setRuns((previous) => ({
+          ...previous,
+          [sid]: { startedAt, phase: "thinking", step: previous[sid]?.step ?? 1 },
+        }));
         const status = event.event === "compaction_completed" ? "completed" : "failed";
         updateMessages(sid, (messages) => {
           const index = messages.findLastIndex((message) => message.stop_reason === "compaction_required");

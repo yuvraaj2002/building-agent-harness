@@ -187,9 +187,12 @@ def post_message(
         if event.type in {
             SessionEventType.BUDGET_EXHAUSTED,
             SessionEventType.RUN_TIMEOUT,
-            SessionEventType.COMPACTION_REQUIRED,
         }:
             outcome["status"] = event.type.value
+        if event.type == SessionEventType.COMPACTION_FAILED or (
+            event.type == SessionEventType.COMPACTION_REQUIRED and event.data.get("terminal", True)
+        ):
+            outcome["status"] = SessionEventType.COMPACTION_REQUIRED.value
         if not disconnected.is_set():
             events.put(event)
 

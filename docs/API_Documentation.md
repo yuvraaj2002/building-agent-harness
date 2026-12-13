@@ -614,20 +614,20 @@ the rendered input exceeds 80% of the effective window. At a 32768-token
 allocation, 26215 input tokens trigger compaction and 26214 is the largest
 permitted input. The generation cap is independent of this decision.
 After generation, actual output is recorded in the last-call measurement.
-The event uses
-`reason: "occupancy_threshold"` and includes the snapshot and
-a visible `message`. Completion uses `done.status: "compaction_required"`; a
-persisted assistant notice has the same `stop_reason`. No oversized generation
-request is sent. Checks repeat inside tool loops; a tool batch is kept complete
-before pausing, and new results are counted before another model invocation.
+The event includes the context snapshot, a visible `message`, and a
+`terminal` flag. Checks repeat inside tool loops after each tool batch completes.
 
-After pausing, the runtime emits `compaction_started` and attempts a summary
-of a complete older prefix using the verified Liquid model. A successful
-`compaction_completed` event carries a structured `summary` and a display
-`message`. If no prefix fits or inference fails, `compaction_failed` carries
-the reason. These events are recorded before forwarding, and the preview text
-is saved with the pause notice for display after reload. The original messages
-stay in place, and the next turn rechecks the full request.
+When compaction can be attempted, the runtime emits `compaction_started` and
+summarizes a prefix of completed older turns. The `compaction_completed` event
+carries the persisted summary and its cutoff. The runtime rebuilds the prompt
+from the summary and the remaining messages, then checks it again. If it fits,
+the same run resumes with the remaining model steps and time budget. The full
+transcript remains available.
+
+If no complete prefix fits or summarization fails, `compaction_failed` carries
+the reason. If the rebuilt prompt still exceeds the threshold, the runtime emits
+a terminal `compaction_required` event. These stops use
+`done.status: "compaction_required"`.
 
 Tokenizer support is deliberately limited to the currently validated local
 LiquidAI/LFM2.5-1.2B-Instruct GGUF digest. Other models or changed artifacts fail

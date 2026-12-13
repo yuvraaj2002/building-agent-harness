@@ -596,8 +596,8 @@ def test_thinking_reaches_sse_before_model_finishes(monkeypatch):
         assert any(e.type == "assistant_message" and e.payload["message"]["content"] == "Answer" for e in records)
 
 
-@pytest.mark.parametrize("has_prefix", [False, True])
-def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(monkeypatch, has_prefix):
+@pytest.mark.parametrize(("has_prefix", "fits_after_compaction"), [(False, False), (True, False), (True, True)])
+def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(monkeypatch, has_prefix, fits_after_compaction):
     from harness.enums import RoleEnum
     from harness.memory.context_compaction import ContextCompaction
     from harness.memory.context_management import ContextWindow
@@ -605,7 +605,26 @@ def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(monkeyp
     from harness.types import Message, TokenUsage
 
     mock_preflight(monkeypatch, 26215)
+    large_preflight = OllamaModel.preflight
+    mock_preflight(monkeypatch, 100)
+    small_preflight = OllamaModel.preflight
+
+    def preflight(self, messages, on_context):
+        compacted = messages[0].role == RoleEnum.SYSTEM
+        check = small_preflight if compacted and fits_after_compaction else large_preflight
+        return check(self, messages, on_context)
+
+    monkeypatch.setattr(OllamaModel, "preflight", preflight)
+
     def summarize(self, messages, *, response_schema=None, **kwargs):
+        if response_schema is None:
+            assert fits_after_compaction
+            system, *history = self.request_body(messages)["messages"]
+            assert "Session context summary" in system["content"]
+            assert "Earlier request" in system["content"]
+            assert [message["content"] for message in history] == ["long history"]
+            return Message(role=RoleEnum.ASSISTANT, content="Continued in same run",
+                           usage=TokenUsage(input_tokens=100, output_tokens=1))
         assert has_prefix and response_schema is ContextCompaction
         assert "Earlier request" in messages[0].content
         assert "long history" not in messages[0].content
@@ -635,21 +654,26 @@ def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(monkeyp
         response = client.post(f"/sessions/{session['id']}/messages", json={"content": "long history"})
         events = _parse_sse(response.text)
         result_event = "compaction_completed" if has_prefix else "compaction_failed"
-        assert [name for name, _ in events] == [
-            "run_started", "context_updated", "compaction_required", "compaction_started", result_event, "done",
-        ]
-        assert events[-1][1]["status"] == "compaction_required"
+        expected = ["run_started", "context_updated", "compaction_required", "compaction_started", result_event]
+        if has_prefix:
+            expected.append("context_updated")
+            expected += ["context_updated", "assistant"] if fits_after_compaction else ["compaction_required"]
+        assert [name for name, _ in events] == [*expected, "done"]
+        assert events[-1][1]["status"] == ("ok" if fits_after_compaction else "compaction_required")
         assert events[2][1]["context_window"] == 32768
         assert events[2][1]["threshold_tokens"] == 26215
         assert events[2][1]["reason"] == "occupancy_threshold"
         persisted = client.get(f"/sessions/{session['id']}").json()
-        assert persisted["context"]["input_tokens"] == 26215
-        assert persisted["input_tokens"] == 0
+        assert persisted["context"]["input_tokens"] == (100 if fits_after_compaction else 26215)
+        assert persisted["input_tokens"] == (100 if fits_after_compaction else 0)
         assert persisted["messages"][:len(prior)] == [message.model_dump(mode="json") for message in prior]
-        assert persisted["messages"][-2]["content"] == "long history"
-        assert persisted["messages"][-1]["stop_reason"] == "compaction_required"
-        assert persisted["messages"][-1]["compaction_preview"] == events[4][1]["message"]
-        assert persisted["messages"][-1]["compaction_preview_status"] == ("completed" if has_prefix else "failed")
+        assert persisted["messages"][len(prior)]["content"] == "long history"
+        notice = persisted["messages"][len(prior) + 1]
+        assert notice["stop_reason"] == "compaction_required"
+        assert notice["compaction_preview"] == events[4][1]["message"]
+        assert notice["compaction_preview_status"] == ("completed" if has_prefix else "failed")
+        if fits_after_compaction:
+            assert persisted["messages"][-1]["content"] == "Continued in same run"
         records = transcript_records(app, session)
         result = next(record for record in records if record.type == result_event)
         assert result.payload == events[4][1]
@@ -676,7 +700,10 @@ def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(monkeyp
                 assert "Session context summary" in system["content"]
                 assert "Earlier request" in system["content"]
                 assert "Earlier response" not in system["content"]
-                assert [message["content"] for message in history] == ["long history", "Continue"]
+                expected_history = ["long history"]
+                if fits_after_compaction:
+                    expected_history.append("Continued in same run")
+                assert [message["content"] for message in history] == [*expected_history, "Continue"]
                 return Message(
                     role=RoleEnum.ASSISTANT, content="Resumed", usage=TokenUsage(input_tokens=100, output_tokens=1),
                 )
