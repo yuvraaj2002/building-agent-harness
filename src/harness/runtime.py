@@ -1,5 +1,6 @@
 import json
 import math
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -28,6 +29,19 @@ def _tool_call_details(calls: list[ToolCall]) -> str:
         f"- {call.name} {json.dumps(call.arguments, sort_keys=True)}"
         for call in calls
     )
+
+
+def _compaction_context(messages: list[Message]) -> tuple[int, Message | None]:
+    """Recover the latest usable summary and the first unsummarized index."""
+    for index in range(len(messages) - 1, -1, -1):
+        notice = messages[index]
+        if notice.stop_reason != "compaction_required" or notice.compaction_preview_status != "completed":
+            continue
+        text = notice.compaction_preview or ""
+        match = re.match(r"Session context summary\nPrior conversation through message ([0-9]+)\.", text)
+        if match is not None and (cut := int(match[1])) < index:
+            return cut + 1, Message(role=RoleEnum.SYSTEM, content=text)
+    return 0, None
 
 
 def _model_history(messages: list[Message]) -> list[Message]:
@@ -178,12 +192,15 @@ class AgentRuntime:
             for step in range(1, self.max_steps + 1):
                 response = None
                 # Isolate the transcript from late model completions/mutations.
-                history = _model_history(session.messages)
+                start, prior_summary = _compaction_context(session.messages)
+                tail = _model_history(session.messages[start:])
+                history = [message for message in tail if message.stop_reason != "compaction_required"]
+                system_context = [prior_summary.content] if prior_summary is not None else []
                 if self.selected_skill is not None:
                     name, instructions = self.selected_skill
-                    history.insert(0, Message(
-                        role=RoleEnum.SYSTEM, content=f"User-selected skill ({name}) for this turn:\n{instructions}",
-                    ))
+                    system_context.append(f"User-selected skill ({name}) for this turn:\n{instructions}")
+                if system_context:
+                    history.insert(0, Message(role=RoleEnum.SYSTEM, content="\n\n".join(system_context)))
                 measured_context = None
                 if self.preflight is not None:
                     # Collect telemetry locally. Only the runtime thread updates the session.
@@ -195,7 +212,7 @@ class AgentRuntime:
                         message = (
                             f"Paused: context compaction is required ({measured_context.used_tokens:,} / "
                             f"{measured_context.context_window:,} tokens; {measured_context.occupancy_percent:.1f}%). "
-                            "History has been preserved. Start a new session to continue."
+                            "History has been preserved."
                         )
                         notice = Message(role=RoleEnum.ASSISTANT, content=message, stop_reason="compaction_required")
                         append(notice)
@@ -208,7 +225,7 @@ class AgentRuntime:
 
                         emit(SessionEventType.COMPACTION_STARTED, {"model": measured_context.model})
                         try:
-                            preview_history = history[1:] if self.selected_skill is not None else history
+                            preview_history = [prior_summary, *tail] if prior_summary is not None else tail
                             summary = run_operation(lambda: preview(preview_history, measured_context))
                         except Exception as exc:
                             notice.compaction_preview = (
@@ -227,6 +244,13 @@ class AgentRuntime:
                             emit(SessionEventType.COMPACTION_FAILED, {"message": notice.compaction_preview})
                             break
 
+                        # The compactor reports an index relative to its input. Save a
+                        # transcript index so the next turn can reconstruct the same tail.
+                        summary = summary.model_copy(update={
+                            "summarized_through_message_index": (
+                                summary.summarized_through_message_index + start - int(prior_summary is not None)
+                            ),
+                        })
                         text = summary.to_text()
                         emit(SessionEventType.COMPACTION_COMPLETED, {
                             "summary": summary.model_dump(mode="json"),

@@ -602,7 +602,7 @@ def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(monkeyp
     from harness.memory.context_compaction import ContextCompaction
     from harness.memory.context_management import ContextWindow
     from harness.providers import OllamaModel
-    from harness.types import Message
+    from harness.types import Message, TokenUsage
 
     mock_preflight(monkeypatch, 26215)
     def summarize(self, messages, *, response_schema=None, **kwargs):
@@ -659,3 +659,32 @@ def test_compaction_event_reaches_ui_and_transcript_and_survives_restart(monkeyp
         restored = client.get(f"/sessions/{session['id']}").json()
         assert restored["context"] == persisted["context"]
         assert restored["messages"] == persisted["messages"]
+
+        if has_prefix:
+            mock_preflight(monkeypatch, 100)
+            original_preflight = OllamaModel.preflight
+            checked = []
+
+            def preflight(self, messages, on_context):
+                checked.append(self.request_body(messages))
+                return original_preflight(self, messages, on_context)
+
+            def answer(self, messages, **kwargs):
+                body = self.request_body(messages)
+                assert body == checked[-1]
+                system, *history = body["messages"]
+                assert "Session context summary" in system["content"]
+                assert "Earlier request" in system["content"]
+                assert "Earlier response" not in system["content"]
+                assert [message["content"] for message in history] == ["long history", "Continue"]
+                return Message(
+                    role=RoleEnum.ASSISTANT, content="Resumed", usage=TokenUsage(input_tokens=100, output_tokens=1),
+                )
+
+            monkeypatch.setattr(OllamaModel, "preflight", preflight)
+            monkeypatch.setattr(OllamaModel, "generate", answer)
+            response = client.post(f"/sessions/{session['id']}/messages", json={"content": "Continue"})
+            assert _parse_sse(response.text)[-1][1]["status"] == "ok", response.text
+            resumed = client.get(f"/sessions/{session['id']}").json()
+            assert resumed["messages"][:len(restored["messages"])] == restored["messages"]
+            assert resumed["messages"][-1]["content"] == "Resumed"

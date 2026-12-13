@@ -175,7 +175,12 @@ function AssistantTurn({
                     </span>
                     <ChevronRight size={12} className="detail-chevron" />
                   </summary>
-                  <div className="tool-detail"><pre>{message.compaction_preview}</pre></div>
+                  <div className="tool-detail">
+                    {message.compaction_preview_status === "completed" && (
+                      <p>The next message in this session will use this summary.</p>
+                    )}
+                    <pre>{message.compaction_preview}</pre>
+                  </div>
                 </details>
               )}
             </div>
