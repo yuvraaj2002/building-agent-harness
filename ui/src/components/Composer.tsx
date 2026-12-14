@@ -1,8 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, FileCode2, Folder, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, Sparkles, Square, X } from "lucide-react";
 import { listSkills, searchWorkspacePaths, type SkillSummary } from "../api/client";
 import { MODEL_OPTIONS } from "../config";
 import { SLASH_COMMANDS, type SlashCommandName } from "../lib/commands";
+import { WorkspacePathIcon } from "./WorkspacePathIcon";
 
 const WORKSPACE_SEARCH_DEBOUNCE_MS = 120;
 
@@ -168,7 +169,7 @@ export function Composer({
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setSelected(index)}
                 onClick={() => chooseMatch(index)}>
-                {fileMode && (command.name.endsWith("/") ? <Folder size={15} /> : <FileCode2 size={15} />)}
+                {fileMode && <WorkspacePathIcon path={command.name} />}
                 <strong>{command.name}</strong>{command.description && <span>{command.description}</span>}
               </button>
             ))}

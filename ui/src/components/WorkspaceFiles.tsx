@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ChevronRight, FileCode2, FileText, Folder, Maximize2, Minimize2, RefreshCw, Search, X,
+  ArrowLeft, ChevronRight, Maximize2, Minimize2, RefreshCw, Search, X,
 } from "lucide-react";
 import { inspectSessionFiles, searchWorkspacePaths } from "../api/client";
 import { sourceLines } from "./sourceHighlight";
+import { WorkspacePathIcon } from "./WorkspacePathIcon";
 
 const WorkspaceMarkdown = lazy(() => import("./WorkspaceMarkdown"));
 
@@ -126,7 +127,7 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
               {tabs.map((path, index) => (
                 <div key={path} className="workspace-editor-tab" data-active={file === path}>
                   <button type="button" title={path} aria-pressed={file === path} onClick={() => setFile(path)}>
-                    <FileCode2 size={14} /> {fileName(path)}
+                    <WorkspacePathIcon path={path} size={14} /> {fileName(path)}
                   </button>
                   <button type="button" className="icon-button" aria-label={`Close ${path}`} onClick={() => closeTab(path, index)}>
                     <X size={13} />
@@ -190,7 +191,7 @@ function QuickOpen({ input, sessionId, onOpen }: {
         <div className="workspace-file-list workspace-search-results" aria-label="Matching files">
           {current?.paths.map((path) => (
             <button type="button" key={path} title={path} onClick={() => select(path)}>
-              <FileCode2 size={15} /><span>{path}</span>
+              <WorkspacePathIcon path={path} /><span>{path}</span>
             </button>
           ))}
           {!current && <p role="status">Searching…</p>}
@@ -232,12 +233,11 @@ function FolderListing({ sessionId, path, offset, selected, onOpen, onPage }: Lo
     <div className="workspace-file-list">
       {entries.map((entry) => {
         const directory = entry.endsWith("/");
-        const Icon = directory ? Folder : /\.(py|ts|tsx|js|jsx|rs|css|html|json|go|sh)$/i.test(entry) ? FileCode2 : FileText;
         const name = fileName(entry);
         return (
           <button key={entry} className={directory ? "folder-entry" : undefined}
             aria-current={entry === selected ? "true" : undefined} title={name} onClick={() => onOpen(entry)}>
-            <Icon size={15} /><span>{name}</span>
+            <WorkspacePathIcon path={entry} /><span>{name}</span>
             {directory && <ChevronRight size={13} />}
           </button>
         );
@@ -273,6 +273,7 @@ function FilePreview({ sessionId, path, onBack, onOpen }: {
             <ArrowLeft size={15} />
           </button>
         )}
+        <WorkspacePathIcon path={path} />
         <code title={path}>{path}</code>
         {markdown && (
           <div className="workspace-preview-mode" role="group" aria-label="Markdown view">

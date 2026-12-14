@@ -68,6 +68,10 @@ path into the draft. Escape closes the picker.
 - The selected path is inserted as an inline `@path` in the message text.
   Paths with spaces are quoted, such as `@"docs/my notes.md"`.
 
+[File icons](src/components/WorkspacePathIcon.tsx) use the path's filename or
+extension. The picker, Files panel, and editor share the same icon mappings,
+with a generic icon for unknown file types.
+
 ## Validation
 
 ```bash
