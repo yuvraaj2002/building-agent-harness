@@ -3,13 +3,12 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from harness.api.deps import get_session_store
+from harness.api.deps import get_session_store, get_workspace_path_search
 from harness.api.store import SessionStore
 from harness.tools.list_files import make_list_files
 from harness.tools.read_file import make_read_file
-from harness.tools.registry import ToolRegistry
 from harness.types.tool_result import ToolError
-from harness.workspaces.repository import git
+from harness.workspaces.path_search import WorkspacePathSearch
 
 router = APIRouter(prefix="/sessions", tags=["files"])
 
@@ -46,31 +45,18 @@ def workspace_files(
 def search_workspace_paths(
     session_id: str,
     query: str = Query(min_length=1, max_length=4096),
+    limit: int = Query(50, ge=1, le=50),
+    include_directories: bool = False,
     store: SessionStore = Depends(get_session_store),
+    path_search: WorkspacePathSearch = Depends(get_workspace_path_search),
 ) -> list[str]:
-    """Find tracked and non-ignored untracked files by name or relative path."""
+    """Find paths by name or relative path in the session's watched FFF index."""
     root = _workspace_root(session_id, store)
-    needle = query.strip().casefold()
+    # A partial name like "[slug" is a literal path query, rather than a glob.
+    needle = query.strip().casefold().replace("[", r"\[")
     if not needle:
         return []
-    raw_paths = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
-    matches = {
-        path for path in raw_paths.decode(errors="surrogateescape").split("\0")
-        if needle in path.casefold() and path.isprintable()
-    }
-
-    def rank(path: str) -> tuple[bool, bool, bool, int, str, str]:
-        folded = path.casefold()
-        name = folded.rsplit("/", 1)[-1]
-        return folded != needle, name != needle, not name.startswith(needle), len(path), folded, path
-
-    paths = []
-    for path in sorted(matches, key=rank):
-        try:
-            if ToolRegistry.resolve_in_workspace(root, path).is_file():
-                paths.append(path)
-        except (ToolError, OSError, ValueError, RuntimeError):
-            continue
-        if len(paths) == 50:
-            break
-    return paths
+    try:
+        return path_search.search(root, needle, limit, include_directories)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(503, f"Workspace search unavailable. {exc}") from exc

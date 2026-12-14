@@ -13,6 +13,7 @@ from harness.api.routes.skills import router as skills_router
 from harness.api.routes.workspaces import router as workspaces_router
 from harness.api.store import SessionStore
 from harness.session_events import TranscriptStore
+from harness.workspaces.path_search import WorkspacePathSearch
 
 # Vite dev server (direct) + same-origin via /api proxy.
 CORS_ORIGINS = [
@@ -26,7 +27,11 @@ async def lifespan(application: FastAPI):
     transcripts = TranscriptStore()
     application.state.transcripts = transcripts
     application.state.sessions = SessionStore(transcripts)
-    yield
+    application.state.workspace_path_search = WorkspacePathSearch()
+    try:
+        yield
+    finally:
+        application.state.workspace_path_search.close()
 
 
 def create_app() -> FastAPI:

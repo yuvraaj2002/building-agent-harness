@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { ArrowUp, Sparkles, Square, X } from "lucide-react";
-import { listSkills, type SkillSummary } from "../api/client";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { ArrowUp, FileCode2, Folder, Sparkles, Square, X } from "lucide-react";
+import { listSkills, searchWorkspacePaths, type SkillSummary } from "../api/client";
 import { MODEL_OPTIONS } from "../config";
 import { SLASH_COMMANDS, type SlashCommandName } from "../lib/commands";
+
+const WORKSPACE_SEARCH_DEBOUNCE_MS = 120;
 
 interface Props {
   sessionId?: string;
@@ -36,19 +38,50 @@ export function Composer({
   const [skillName, setSkillName] = useState<string>();
   const [catalog, setCatalog] = useState<SkillSummary[] | null>(null);
   const [catalogError, setCatalogError] = useState(false);
+  const [caret, setCaret] = useState(0);
+  const pendingCaret = useRef<number | null>(null);
+  const [pathResult, setPathResult] = useState<{
+    sessionId: string;
+    query: string;
+    paths: string[];
+    error?: boolean;
+  }>();
   const query = draft.trimStart().toLowerCase();
   const skillMode = /^\$[\w-]*$/.test(query);
+  const mention = draft.slice(0, caret).match(/(?:^|\s)@(?:"([^"\n]*)|([^"\s]*))$/);
+  const pathInput = mention?.[1] ?? mention?.[2] ?? "";
+  const pathQuery = pathInput.trim();
+  const fileMode = Boolean(sessionId && mention);
+  const currentPaths = pathResult?.sessionId === sessionId && pathResult?.query === pathQuery
+    ? pathResult
+    : undefined;
+  const filePaths = currentPaths?.paths ?? [];
   const slashMatches = SLASH_COMMANDS.filter((command) => command.name.startsWith(query));
-  const matches = skillMode
-    ? (catalog ?? []).filter((skill) => skill.name.startsWith(query.slice(1)))
-    : slashMatches;
-  const pickerActive = !dismissed && !busy && !disabled && (skillMode || /^\/\S*$/.test(query));
+  const matches = fileMode
+    ? filePaths.map((path) => ({ name: path, description: "" }))
+    : skillMode
+      ? (catalog ?? []).filter((skill) => skill.name.startsWith(query.slice(1)))
+      : slashMatches;
+  const pickerActive = !dismissed && !busy && !disabled && (fileMode || skillMode || /^\/\S*$/.test(query));
   const showPicker = focused && pickerActive;
   const showSkills = showPicker && skillMode;
+  const showFiles = showPicker && fileMode;
+  const pickerLabel = fileMode ? "Workspace paths" : skillMode ? "Skills" : "Commands";
   const activeIndex = Math.min(selected, Math.max(0, matches.length - 1));
   const chooseMatch = (index: number) => {
     setDismissed(true);
-    if (skillMode) {
+    if (fileMode && mention) {
+      const path = filePaths[index];
+      const start = (mention.index ?? 0) + (mention[0].startsWith("@") ? 0 : 1);
+      const rest = draft.slice(caret);
+      const suffix = mention[1] === undefined ? rest.replace(/^\S*/, "") : rest.replace(/^[^"\n]*"?/, "");
+      const reference = /[\s"\\]/.test(path) ? "@" + JSON.stringify(path) : "@" + path;
+      const separator = /^\s/.test(suffix) ? "" : " ";
+      const prefix = draft.slice(0, start) + reference + separator;
+      pendingCaret.current = prefix.length + (separator ? 0 : 1);
+      setCaret(pendingCaret.current);
+      setDraft(prefix + suffix);
+    } else if (skillMode) {
       setSkillName(matches[index].name);
       setDraft("");
       inputRef.current?.focus();
@@ -60,7 +93,7 @@ export function Composer({
     if (busy || disabled || !draft.trim()) return;
     if (pickerActive && matches.length) {
       chooseMatch(activeIndex);
-    } else if (!pickerActive || !skillMode) {
+    } else if (!pickerActive || (!skillMode && !fileMode)) {
       onSend(skillName);
       setSkillName(undefined);
     }
@@ -83,6 +116,35 @@ export function Composer({
     return () => controller.abort();
   }, [showSkills, sessionId]);
   useEffect(() => {
+    const needle = pathInput.trim();
+    if (!showFiles || !sessionId || !needle) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void searchWorkspacePaths(sessionId, needle, controller.signal, {
+        limit: 10,
+        includeDirectories: true,
+      }).then(
+        (paths) => {
+          if (!controller.signal.aborted) setPathResult({ sessionId, query: needle, paths });
+        },
+        () => {
+          if (!controller.signal.aborted) {
+            setPathResult({ sessionId, query: needle, paths: [], error: true });
+          }
+        },
+      );
+    }, WORKSPACE_SEARCH_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [showFiles, sessionId, pathInput]);
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return;
+    inputRef.current?.setSelectionRange(pendingCaret.current, pendingCaret.current);
+    pendingCaret.current = null;
+  }, [draft, caret, inputRef]);
+  useEffect(() => {
     const input = inputRef.current;
     if (input) {
       input.style.height = "auto";
@@ -94,25 +156,29 @@ export function Composer({
       {showPicker && (
         <div className="slash-command-menu">
           <div className="slash-command-heading">
-            {skillMode ? "Skills" : "Commands"}
-            <span>↑ ↓ to navigate · Enter to {skillMode ? "select" : "run"} · Esc to dismiss</span>
+            {pickerLabel}
+            {matches.length > 0 && <span>↑ ↓ to navigate · Enter to {fileMode || skillMode ? "select" : "run"} · Esc to dismiss</span>}
           </div>
-          <div id={listId} role="listbox" aria-label={skillMode ? "Skills" : "Slash commands"}>
+          <div id={listId} role="listbox" aria-label={pickerLabel}>
             {matches.map((command, index) => (
               <button key={command.name} id={`${listId}-${index}`} type="button" role="option"
                 tabIndex={-1}
                 aria-selected={index === activeIndex}
-                className={`slash-command-option ${index === activeIndex ? "active" : ""}`}
+                className={`slash-command-option${fileMode ? " workspace-path-option" : ""}${index === activeIndex ? " active" : ""}`}
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setSelected(index)}
                 onClick={() => chooseMatch(index)}>
-                <strong>{command.name}</strong><span>{command.description}</span>
+                {fileMode && (command.name.endsWith("/") ? <Folder size={15} /> : <FileCode2 size={15} />)}
+                <strong>{command.name}</strong>{command.description && <span>{command.description}</span>}
               </button>
             ))}
           </div>
           {!matches.length && (
             <p className="slash-command-empty" role="status">
-              {skillMode
+              {fileMode
+                ? !pathQuery ? "Type a file or folder name" : !currentPaths ? "Waiting for matches…" :
+                  currentPaths.error ? "Could not search workspace paths" : "No matching files or folders"
+                : skillMode
                 ? catalogError ? "Could not load skills" : catalog === null ? "Loading skills…" : "No matching skills"
                 : "No matching commands"}
             </p>
@@ -136,9 +202,18 @@ export function Composer({
           aria-autocomplete="list"
           aria-controls={showPicker ? listId : undefined}
           aria-activedescendant={showPicker && matches.length ? `${listId}-${activeIndex}` : undefined}
-          onFocus={() => setFocused(true)}
+          onFocus={(e) => {
+            setFocused(true);
+            setCaret(e.currentTarget.selectionStart);
+          }}
           onBlur={() => setFocused(false)}
-          onChange={(e) => { setDraft(e.target.value); setSelected(0); setDismissed(false); }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setCaret(e.target.selectionStart);
+            setSelected(0);
+            setDismissed(false);
+          }}
           onCompositionStart={() => {
             composing.current = true;
           }}
@@ -156,12 +231,14 @@ export function Composer({
               }
               if (matches.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
                 e.preventDefault();
-                setSelected((activeIndex + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length);
+                const nextIndex = (activeIndex + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length;
+                setSelected(nextIndex);
+                document.getElementById(`${listId}-${nextIndex}`)?.scrollIntoView({ block: "nearest" });
                 return;
               }
               if (matches.length && e.key === "Tab" && !e.shiftKey) {
                 e.preventDefault();
-                if (skillMode) chooseMatch(activeIndex);
+                if (fileMode || skillMode) chooseMatch(activeIndex);
                 else {
                   setDraft(matches[activeIndex].name);
                   setDismissed(true);
@@ -229,7 +306,7 @@ export function Composer({
         </div>
       </form>
       <div className="composer-footnote">
-        <span><kbd>/</kbd> Commands <kbd>$</kbd> Skills</span>
+        <span><kbd>/</kbd> Commands <kbd>$</kbd> Skills <kbd>@</kbd> Files</span>
         <span><kbd>⇧</kbd><kbd>Enter</kbd> New line</span>
       </div>
     </div>

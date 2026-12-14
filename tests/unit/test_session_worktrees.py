@@ -99,8 +99,9 @@ def test_quick_open_searches_only_files_in_the_session_worktree(setup):
 
     result = client.get(f"{url}/search", params={"query": "CODE"})
     assert result.status_code == 200
-    assert result.json() == ["code.py", "nested/code-helper.py"]
-    assert client.get(f"{url}/search", params={"query": "nested/code"}).json() == ["nested/code-helper.py"]
+    assert result.json()[:2] == ["code.py", "nested/code-helper.py"]
+    assert {"code-source-only.py", "code-ignored.py", "code-link.py"}.isdisjoint(result.json())
+    assert client.get(f"{url}/search", params={"query": "nested/code"}).json()[0] == "nested/code-helper.py"
     assert client.get(url, params={"path": "nested/code-helper.py", "preview": "true"}).json() == {"content": "helper"}
 
 

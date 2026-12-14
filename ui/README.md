@@ -50,6 +50,24 @@ The disconnect button stops reading the stream. It does **not** cancel server
 execution; the existing API has no cancel endpoint. A deadline may also leave an
 operation finishing in the background. The UI does not claim otherwise.
 
+## Composer file picker
+
+Type `@` in a chat with a workspace, then type a file or folder name. Use
+the arrow keys and Enter, or click a match, to insert its workspace-relative
+path into the draft. Escape closes the picker.
+
+- [Composer](src/components/Composer.tsx) waits 120 ms after the last edit and
+  cancels pending searches when the query changes. Bare `@` shows a typing hint.
+- The picker calls
+  `GET /sessions/{session_id}/files/search?query=runtime&limit=10&include_directories=true`.
+  The [search route](../src/harness/api/routes/files.py) resolves the session's
+  worktree and returns ranked relative paths. A trailing slash marks a folder.
+- The [backend](../src/harness/workspaces/path_search.py) lazily opens a native
+  FFF index for each worktree. FFF watches for file changes. The backend rechecks
+  that each returned path exists within the worktree.
+- The selected path is inserted as an inline `@path` in the message text.
+  Paths with spaces are quoted, such as `@"docs/my notes.md"`.
+
 ## Validation
 
 ```bash

@@ -1,5 +1,6 @@
 from pathlib import Path
 import subprocess
+from time import monotonic, sleep
 
 from fastapi.testclient import TestClient
 
@@ -65,6 +66,73 @@ def test_create_session_rejects_bad_repo(tmp_path: Path) -> None:
         )
         assert response.status_code == 400
         assert "does not exist" in response.json()["detail"]
+
+
+def test_workspace_path_search_limits_matches_and_can_include_folders(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "src").mkdir()
+    (repo / ".gitignore").write_text("runtime-ignored.py\n")
+    (repo / "src" / "runtime").touch()
+    (repo / "src" / "[slug].py").touch()
+    sha = commit_repo(repo)
+
+    with TestClient(create_app()) as client:
+        response = client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha})
+        assert response.status_code == 201
+        session = response.json()
+        workspace = Path(session["workspace"])
+        (repo / "runtime-source-only.py").touch()
+        (workspace / "runtime-ignored.py").touch()
+        for index in range(12):
+            (workspace / f"runtime-{index:02}.py").touch()
+        outside = repo / "runtime-outside.py"
+        outside.touch()
+        (workspace / "runtime-link.py").symlink_to(outside)
+
+        route = f"/sessions/{session['id']}/files/search"
+        response = client.get(route, params={"query": "runtime", "limit": 10})
+        assert response.status_code == 200
+        paths = response.json()
+        assert len(paths) == len(set(paths)) == 10
+        visible = {"src/runtime", *(f"runtime-{index:02}.py" for index in range(12))}
+        assert set(paths) <= visible
+        assert set(client.get(route, params={"query": "RUNTIME"}).json()) == visible
+        assert "src/runtime" in client.get(route, params={"query": "src"}).json()
+        assert "src/" not in client.get(route, params={"query": "src"}).json()
+        assert "src/" in client.get(route, params={"query": "src", "include_directories": True}).json()
+        assert client.get(route, params={"query": "[slug"}).json()[0] == "src/[slug].py"
+
+
+def test_workspace_path_search_tracks_live_changes_in_each_worktree(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "existing.py").touch()
+    sha = commit_repo(repo)
+    with TestClient(create_app()) as client:
+        first = client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha}).json()
+        second = client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha}).json()
+        first_workspace = Path(first["workspace"])
+        first_route = f"/sessions/{first['id']}/files/search"
+        second_route = f"/sessions/{second['id']}/files/search"
+        (first_workspace / "local.py").touch()
+
+        assert client.get(first_route, params={"query": "existing"}).json() == ["existing.py"]
+        assert client.get(first_route, params={"query": "local"}).json() == ["local.py"]
+        assert client.get(second_route, params={"query": "local"}).json() == []
+        (first_workspace / "new-folder").mkdir()
+        (first_workspace / "local.py").rename(first_workspace / "new-folder" / "renamed.py")
+        assert client.get(first_route, params={"query": "local"}).json() == []
+
+        deadline = monotonic() + 5
+        while True:
+            result = client.get(first_route, params={"query": "new-folder/renamed"})
+            assert result.status_code == 200
+            if result.json() == ["new-folder/renamed.py"] or monotonic() >= deadline:
+                break
+            sleep(0.05)
+        assert result.json() == ["new-folder/renamed.py"]
+        assert "new-folder/renamed.py" not in client.get(second_route, params={"query": "renamed"}).json()
 
 
 def test_get_session_not_found() -> None:

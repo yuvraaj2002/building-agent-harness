@@ -191,8 +191,13 @@ export async function inspectSessionFiles(
 
 export async function searchWorkspacePaths(
   sessionId: string, query: string, signal: AbortSignal,
+  options?: { limit: number; includeDirectories: boolean },
 ): Promise<string[]> {
   const params = new URLSearchParams({ query });
+  if (options) {
+    params.set("limit", String(options.limit));
+    params.set("include_directories", String(options.includeDirectories));
+  }
   const response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/search?${params}`, { signal });
   if (!response.ok) throw new Error(await parseError(response));
   return response.json();

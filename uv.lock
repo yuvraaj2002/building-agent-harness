@@ -48,6 +48,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "fff-search" },
     { name = "httpx" },
     { name = "jsonschema" },
     { name = "pydantic" },
@@ -68,6 +69,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.165.2" },
+    { name = "fff-search", specifier = ">=0.12,<0.13" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "jsonschema", specifier = ">=4.23,<5" },
     { name = "pydantic", specifier = ">=2.14.4" },
@@ -128,6 +130,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a4/c9/de721ad29209ed50c8a364d119462c02ff49e53c9116f31586f2b8443766/fastapi-0.165.2.tar.gz", hash = "sha256:ffafd88c235d7b710f37f4192ad1cb66ec893ca58dc4af7df7d40914ea703f16", size = 558982, upload-time = "2026-12-05T12:53:15.935Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/47/8b/384714796410f3b953ecd5487ba70d0df8ee5dd9021dd9165e598f962e16/fastapi-0.165.2-py3-none-any.whl", hash = "sha256:152bb705f68001b485d84082cd542b33629515ec6c17038e4bc868581de8a8c1", size = 160295, upload-time = "2026-12-05T12:53:14.663Z" },
+]
+
+[[package]]
+name = "fff-search"
+version = "0.12.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/8e/80/fc6faefc4195fa5f720eb8ded53c337d1d03f2a97b571b07d09437ad6493/fff_search-0.12.0.tar.gz", hash = "sha256:caa9f19d32ff6aec116224b68e2e3f1cdc007e2b6a5116f3ad436cf6aa2630d6", size = 2270179, upload-time = "2026-12-14T07:05:12.826Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fb/87/8a216212ef73242d9871e9b038b543c495678da67dfafa177759c277c79c/fff_search-0.12.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:c88462f24c40999645f6fac6dd7898af04a0fd288aea294fdfd98b7a76b59ba5", size = 4224709, upload-time = "2026-12-14T07:05:02.399Z" },
+    { url = "https://files.pythonhosted.org/packages/00/b8/2a62cd35d40406618ce1171046682f231b8af19732cc01ee0f6dda88d15f/fff_search-0.12.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:8d33483175be1ce7ec36118b204ecb97a8f6f060e6fcb837278e21947dc0873d", size = 2705142, upload-time = "2026-12-14T07:05:04.57Z" },
+    { url = "https://files.pythonhosted.org/packages/88/c0/f3c5e8b14c060696f5c2bdf5c67ac999593d8f61e05bef6efc9caa90a5f2/fff_search-0.12.0-cp310-abi3-manylinux_2_38_aarch64.whl", hash = "sha256:798acbe7c8e4ba6820d683181c8192a456bffd440cea84ba61201f21a14bae29", size = 3188396, upload-time = "2026-12-14T07:05:06.464Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/6b/17f1a3f68e609872290d143fe2dd9a832387b6b004919c647edf53f0d693/fff_search-0.12.0-cp310-abi3-manylinux_2_38_x86_64.whl", hash = "sha256:76d0fc933cdd40b1abdffbd9095d00cd2814c11153064898208ac50f437ee5bc", size = 4771269, upload-time = "2026-12-14T07:05:09.009Z" },
+    { url = "https://files.pythonhosted.org/packages/73/e0/b490023989a176db80a748893537ab868dc2119d634fae39d3c4df734189/fff_search-0.12.0-cp310-abi3-win_amd64.whl", hash = "sha256:9feee04a5bfefbf42edeebe2cc6f7180e782dd2259751d3da39efbb54c7e15bf", size = 4937195, upload-time = "2026-12-14T07:05:10.851Z" },
 ]
 
 [[package]]
