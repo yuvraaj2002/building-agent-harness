@@ -133,6 +133,9 @@ function AssistantTurn({
           .filter((m) => m.role === "assistant")
           .map((message) => (
             <div key={message.id}>
+              {message.provider && message.model && (
+                <small>{message.provider} · {message.model}</small>
+              )}
               {message.thinking && (
                 <details className="thinking-trace" open>
                   <summary>

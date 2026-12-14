@@ -40,6 +40,8 @@ export function mapApiMessages(apiMessages: ApiMessage[]): Message[] {
       out.push({
         id,
         role: "assistant",
+        provider: m.provider,
+        model: m.model,
         content: stripLeakedThinking(m.content ?? ""),
         tool_calls: tool_calls.length ? tool_calls : undefined,
         skipped_tool_calls: m.skipped_tool_calls,

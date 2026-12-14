@@ -26,9 +26,13 @@ class Session(BaseModel):
         default_factory=_utc_now,
         description="UTC time of the last message append or metadata change.",
     )
+    provider: str = Field(
+        default="ollama",
+        description="Provider integration selected for subsequent model calls.",
+    )
     model: str | None = Field(
         default=None,
-        description="Model / provider label for this session (currently LiquidAI LFM 2.5).",
+        description="Model ID selected for subsequent model calls.",
     )
     workspace: str | None = Field(
         default=None,

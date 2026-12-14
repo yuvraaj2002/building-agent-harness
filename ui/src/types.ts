@@ -25,6 +25,8 @@ export interface TokenUsage {
 }
 
 export interface Message {
+  provider?: string | null;
+  model?: string | null;
   id: string;
   role: Role;
   content: string;

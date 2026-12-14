@@ -284,6 +284,8 @@ class OllamaModel:
 
         return Message(
             role=RoleEnum.ASSISTANT,
+            provider="ollama",
+            model=body["model"],
             content=strip_leaked_thinking(content),
             tool_calls=tool_calls,
             usage=usage_from_response(final_chunk),

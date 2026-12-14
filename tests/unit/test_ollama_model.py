@@ -84,6 +84,8 @@ def test_ollama_generate_parses_tool_calls_with_synthetic_ids() -> None:
         message = model.generate([Message(role=RoleEnum.USER, content="Read calculator.py")])
 
     assert message.role == RoleEnum.ASSISTANT
+    assert message.provider == "ollama"
+    assert message.model == model.model
     assert message.content == ""
     assert len(message.tool_calls) == 1
     assert message.tool_calls[0].id == "call_0"

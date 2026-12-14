@@ -11,6 +11,8 @@ export interface ApiToolCall {
 }
 
 export interface ApiMessage {
+  provider?: string | null;
+  model?: string | null;
   role: ApiRole;
   content: string;
   name?: string | null;

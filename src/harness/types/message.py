@@ -16,6 +16,8 @@ class Message(BaseModel):
     """One turn in the conversation passed through the harness."""
 
     role: RoleEnum
+    provider: str | None = Field(default=None, description="Provider that generated this reply; unknown for legacy messages.")
+    model: str | None = Field(default=None, description="Model ID used to generate this reply; unknown for legacy messages.")
     content: str = Field(default="", description="Text body; may be empty for tool-only assistant turns.")
     name: str | None = Field(
         default=None,
