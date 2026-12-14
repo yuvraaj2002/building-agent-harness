@@ -29,8 +29,8 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
   const [folders, setFolders] = useState<Location[]>([{ path: ".", offset: 0 }]);
   const [file, setFile] = useState<string>();
   const [tabs, setTabs] = useState<string[]>([]);
-  const [expanded, setExpanded] = useState(false);
-  const [autoOpenFirstFile, setAutoOpenFirstFile] = useState(false);
+  const [expanded, setExpanded] = useState(true);
+  const [autoOpenFirstFile, setAutoOpenFirstFile] = useState(true);
   const [revision, setRevision] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const modeButton = useRef<HTMLButtonElement>(null);
@@ -118,13 +118,15 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
           {expanded && (
             <QuickOpen key={revision} sessionId={sessionId} input={searchInput} onOpen={openFile} />
           )}
-          <div className="workspace-files-toolbar">
-            <button className="icon-button" onClick={() => setFolders((stack) => stack.slice(0, -1))}
-              disabled={folder.path === "."} aria-label="Parent folder" title="Parent folder">
-              <ArrowLeft size={15} />
-            </button>
-            <code title={folder.path}>{folder.path === "." ? "Workspace root" : folder.path}</code>
-          </div>
+          {folder.path !== "." && (
+            <div className="workspace-files-toolbar">
+              <button className="icon-button" onClick={() => setFolders((stack) => stack.slice(0, -1))}
+                aria-label="Parent folder" title="Parent folder">
+                <ArrowLeft size={15} />
+              </button>
+              <code title={folder.path}>{folder.path}</code>
+            </div>
+          )}
           <FolderListing key={JSON.stringify([sessionId, folder.path, folder.offset, revision])}
             sessionId={sessionId} {...folder} selected={file} onOpen={openEntry}
             onAutoOpen={expanded && autoOpenFirstFile && !file ? openFile : undefined}

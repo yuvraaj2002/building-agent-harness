@@ -3,9 +3,48 @@ import { ArrowUp, Sparkles, Square, X } from "lucide-react";
 import { listSkills, searchWorkspacePaths, type SkillSummary } from "../api/client";
 import { MODEL_OPTIONS } from "../config";
 import { SLASH_COMMANDS, type SlashCommandName } from "../lib/commands";
+import { pathIconSource } from "./pathIconSource";
 import { WorkspacePathIcon } from "./WorkspacePathIcon";
 
 const WORKSPACE_SEARCH_DEBOUNCE_MS = 120;
+
+function caretOffset(editor: HTMLElement) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || !editor.contains(selection.anchorNode)) return 0;
+  const range = selection.getRangeAt(0).cloneRange();
+  range.collapse(true);
+  range.setStart(editor, 0);
+  return range.toString().length;
+}
+
+// Keep the serialized @path as the text so editing offsets and copied text match the draft.
+function insertReference(editor: HTMLElement, start: number, end: number, path: string, reference: string) {
+  editor.normalize();
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  let offset = 0;
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    if (offset <= start && offset + node.length >= end) {
+      const range = document.createRange();
+      range.setStart(node, start - offset);
+      range.setEnd(node, end - offset);
+      range.deleteContents();
+      const token = document.createElement("span");
+      token.contentEditable = "false";
+      token.className = "composer-reference";
+      token.title = path;
+      token.dataset.label = path.split("/").filter(Boolean).at(-1) ?? path;
+      token.style.backgroundImage = 'url("' + pathIconSource(path) + '")';
+      token.textContent = reference;
+      range.insertNode(token);
+      const tail = token.nextSibling as Text;
+      if (!/^\s/.test(tail.data)) tail.insertData(0, " ");
+      window.getSelection()?.collapse(tail, 1);
+      return;
+    }
+    offset += node.length;
+  }
+}
 
 interface Props {
   sessionId?: string;
@@ -17,7 +56,7 @@ interface Props {
   busy: boolean;
   disabled: boolean;
   model: string;
-  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  inputRef: React.RefObject<HTMLDivElement | null>;
 }
 export function Composer({
   sessionId,
@@ -40,7 +79,6 @@ export function Composer({
   const [catalog, setCatalog] = useState<SkillSummary[] | null>(null);
   const [catalogError, setCatalogError] = useState(false);
   const [caret, setCaret] = useState(0);
-  const pendingCaret = useRef<number | null>(null);
   const [pathResult, setPathResult] = useState<{
     sessionId: string;
     query: string;
@@ -77,11 +115,11 @@ export function Composer({
       const rest = draft.slice(caret);
       const suffix = mention[1] === undefined ? rest.replace(/^\S*/, "") : rest.replace(/^[^"\n]*"?/, "");
       const reference = /[\s"\\]/.test(path) ? "@" + JSON.stringify(path) : "@" + path;
-      const separator = /^\s/.test(suffix) ? "" : " ";
-      const prefix = draft.slice(0, start) + reference + separator;
-      pendingCaret.current = prefix.length + (separator ? 0 : 1);
-      setCaret(pendingCaret.current);
-      setDraft(prefix + suffix);
+      const editor = inputRef.current;
+      if (!editor) return;
+      insertReference(editor, start, draft.length - suffix.length, path, reference);
+      setCaret(caretOffset(editor));
+      setDraft(editor.textContent ?? "");
     } else if (skillMode) {
       setSkillName(matches[index].name);
       setDraft("");
@@ -141,17 +179,22 @@ export function Composer({
     };
   }, [showFiles, sessionId, pathInput]);
   useLayoutEffect(() => {
-    if (pendingCaret.current === null) return;
-    inputRef.current?.setSelectionRange(pendingCaret.current, pendingCaret.current);
-    pendingCaret.current = null;
-  }, [draft, caret, inputRef]);
-  useEffect(() => {
-    const input = inputRef.current;
-    if (input) {
-      input.style.height = "auto";
-      input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
+    const editor = inputRef.current;
+    if (!editor || editor.textContent === draft) return;
+    editor.textContent = draft;
+    if (document.activeElement === editor) {
+      window.getSelection()?.collapse(editor, editor.childNodes.length);
     }
   }, [draft, inputRef]);
+
+  useEffect(() => {
+    const editor = inputRef.current;
+    const syncCaret = () => {
+      if (editor && document.activeElement === editor) setCaret(caretOffset(editor));
+    };
+    document.addEventListener("selectionchange", syncCaret);
+    return () => document.removeEventListener("selectionchange", syncCaret);
+  }, [inputRef]);
   return (
     <div className="composer-wrap">
       {showPicker && (
@@ -193,25 +236,29 @@ export function Composer({
           submit();
         }}
       >
-        <textarea
+        <div
+          className="composer-input"
+          role="textbox"
+          aria-multiline="true"
           ref={inputRef}
           aria-label="Message Harness"
-          placeholder="Ask Harness about your code…"
-          rows={2}
-          value={draft}
-          disabled={disabled}
+          data-placeholder="Ask Harness about your code…"
+          contentEditable={disabled ? false : "plaintext-only"}
+          aria-disabled={disabled}
           aria-autocomplete="list"
           aria-controls={showPicker ? listId : undefined}
           aria-activedescendant={showPicker && matches.length ? `${listId}-${activeIndex}` : undefined}
           onFocus={(e) => {
             setFocused(true);
-            setCaret(e.currentTarget.selectionStart);
+            setCaret(caretOffset(e.currentTarget));
           }}
           onBlur={() => setFocused(false)}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            setCaret(e.target.selectionStart);
+          onInput={(e) => {
+            const editor = e.currentTarget;
+            const text = editor.textContent ?? "";
+            if (!text) editor.replaceChildren();
+            setDraft(text);
+            setCaret(caretOffset(editor));
             setSelected(0);
             setDismissed(false);
           }}

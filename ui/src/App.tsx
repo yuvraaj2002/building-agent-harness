@@ -250,7 +250,7 @@ export default function App() {
   const [theme, setTheme] = useState(
     () => document.documentElement.dataset.theme || "light",
   );
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const harness = useHarness();
   const {

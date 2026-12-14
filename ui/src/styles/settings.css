@@ -18,17 +18,17 @@
   padding: 10px 13px;
   border-radius: 9px;
   color: var(--secondary);
-  font-size: 14px;
+  font-size: var(--text-body);
   white-space: nowrap;
 }
 .preferences-layout nav button:hover { background: var(--hover); }
-.preferences-layout nav h1 { font-size: 21px; letter-spacing: -.04em; margin: 34px 13px 18px; }
+.preferences-layout nav h1 { font-size: 20px; letter-spacing: -.025em; margin: 34px 13px 18px; }
 .preferences-links { display: grid; gap: 5px; }
 .preferences-links button[aria-current] { background: var(--panel); color: var(--text); font-weight: 550; box-shadow: var(--shadow); }
 .preferences-links button[aria-current] svg { color: var(--accent); }
 .preferences-scroll { overflow: auto; min-width: 0; }
 .preferences-pane { max-width: 760px; padding: clamp(36px, 8vh, 90px) 38px 60px; margin: auto; }
-.preferences-pane h2 { font-size: 29px; font-weight: 600; letter-spacing: -.045em; margin: 0; }
+.preferences-pane h2 { font-size: 25px; font-weight: 600; letter-spacing: -.025em; margin: 0; }
 .preferences-pane > p { color: var(--secondary); margin: 7px 0 32px; line-height: 1.55; }
 .preferences-pane h3 { display: flex; align-items: center; gap: 9px; margin: 30px 0 12px; font-size: 15px; font-weight: 580; }
 .preferences-pane h3 small, .provider-default {
@@ -36,14 +36,14 @@
   border-radius: 6px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 500;
 }
 .preferences-pane h3 small { background: var(--hover); color: var(--secondary); }
-.preference-group { border-radius: 14px; border: 1px solid var(--border); background: var(--panel); box-shadow: var(--shadow); overflow: hidden; }
-.preference-row { display: flex; width: 100%; padding: 18px 20px; align-items: center; gap: 14px; text-align: left; }
-.preference-row strong { display: block; font-size: 14px; font-weight: 560; }
-.preference-row small { display: block; font-size: 13px; line-height: 1.45; margin-top: 3px; color: var(--secondary); }
+.preference-group { border-radius: 10px; border: 1px solid var(--border); background: var(--panel); box-shadow: var(--shadow); overflow: hidden; }
+.preference-row { display: flex; width: 100%; padding: 15px 20px; align-items: center; gap: 14px; text-align: left; }
+.preference-row strong { display: block; font-size: var(--text-body); font-weight: 560; }
+.preference-row small { display: block; font-size: var(--text-control); line-height: 1.45; margin-top: 3px; color: var(--secondary); }
 .preference-row > :last-child { margin-left: auto; flex-shrink: 0; }
 .cloud-entry + .cloud-entry, .preferences-pane > .preference-row { border-top: 1px solid var(--line); }
 .preferences-pane > .preference-row { padding-inline: 0; }
@@ -52,7 +52,7 @@
   background: var(--panel);
   padding: 6px 10px;
   border-radius: 7px;
-  font-size: 13px;
+  font-size: var(--text-control);
 }
 .provider-action { display: flex; gap: 5px; align-items: center; font-weight: 500; }
 button.preference-row:hover .provider-action { background: var(--hover); }
@@ -96,7 +96,7 @@ button.preference-row:focus-visible { outline-offset: -3px; }
   justify-content: space-between;
   align-items: center;
   gap: 16px;
-  font-size: 13px;
+  font-size: var(--text-control);
   color: var(--text);
 }
 .preference-picker > button { min-width: 148px; padding: 9px 12px; box-shadow: var(--shadow); }
