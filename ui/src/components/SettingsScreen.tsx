@@ -150,7 +150,14 @@ export function SettingsScreen({ theme, setTheme, onClose }: {
             </>}
             {page === "Shortcuts" && <>
               <p>Use these keyboard shortcuts in Harness.</p>
-              {[["Search chats", "⌘ / Ctrl + K"], ["New chat", "⌘ / Ctrl + Shift + O"], ["Close settings", "Esc"]].map(([name, keys]) =>
+              {[
+                ["Search chats", "⌘ / Ctrl + K"],
+                ["New chat", "⌘ / Ctrl + Shift + O"],
+                ["Zoom in", "⌘ / Ctrl + Plus"],
+                ["Zoom out", "⌘ / Ctrl + Minus"],
+                ["Reset zoom", "⌘ / Ctrl + 0"],
+                ["Close settings", "Esc"],
+              ].map(([name, keys]) =>
                 <div key={name} className="preference-row"><strong>{name}</strong><kbd>{keys}</kbd></div>)}
             </>}
           </div>

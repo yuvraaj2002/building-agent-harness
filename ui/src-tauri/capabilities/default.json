@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Local window permissions for the harness UI.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:default"]
+  "permissions": ["core:default", "core:webview:allow-set-webview-zoom", "dialog:default"]
 }
