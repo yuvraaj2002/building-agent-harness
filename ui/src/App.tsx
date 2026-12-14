@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   GitCommitHorizontal,
   ArrowRight,
-  ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -29,6 +28,7 @@ import type { Session } from "./types";
 import { SLASH_COMMANDS, type SlashCommandName } from "./lib/commands";
 import { ContextDialog } from "./components/ContextDialog";
 import { ModelDialog } from "./components/ModelDialog";
+import { SettingsScreen } from "./components/SettingsScreen";
 import { WorkspaceFiles } from "./components/WorkspaceFiles";
 import { Composer } from "./components/Composer";
 import { Conversation, Mark } from "./components/Conversation";
@@ -59,17 +59,20 @@ const suggestions = [
   },
 ];
 
-function SettingsDialog({
+function WorkspaceDialog({
+  newChat,
   preferences,
   onSave,
   onClose,
 }: {
+  newChat: boolean;
   preferences: Preferences;
   onSave: (prefs: Preferences, baseline: string, excludeChanges: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [values, setValues] = useState(preferences);
+
   const [saving, setSaving] = useState(false);
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState("");
@@ -111,7 +114,7 @@ function SettingsDialog({
   return (
     <dialog
       className="settings-dialog"
-      aria-label="Set up a workspace"
+      aria-label={newChat ? "New chat" : "Set up a workspace"}
       ref={dialog}
       onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}
       onClick={(e) => {
@@ -120,13 +123,13 @@ function SettingsDialog({
     >
       <div className="dialog-heading">
         <div>
-          <h2>Set up a workspace</h2>
+          <h2>{newChat ? "New chat" : "Set up a workspace"}</h2>
         </div>
         <button
           className="icon-button"
           onClick={onClose}
           disabled={saving}
-          aria-label="Close settings"
+          aria-label="Close workspace setup"
         >
           <X size={18} />
         </button>
@@ -144,7 +147,7 @@ function SettingsDialog({
             .finally(() => setSaving(false));
         }}
       >
-        <div className="settings-field">
+        {!newChat && <><div className="settings-field">
           <label htmlFor="workspace-path">Workspace path</label>
           <div className="workspace-path-row">
             <input
@@ -190,7 +193,7 @@ function SettingsDialog({
           <label htmlFor="setup-model">Ollama model</label>
           <input id="setup-model" required disabled={saving} value={values.model} readOnly />
           <small>Harness currently uses LiquidAI LFM 2.5 through your local Ollama.</small>
-        </div>
+        </div></>}
         <div className="inspection" aria-live="polite">
           {inspecting && <p>Inspecting repository…</p>}
           {inspectionError && <p className="field-error" role="alert">{inspectionError}</p>}
@@ -238,6 +241,7 @@ export default function App() {
   const [filesOpen, setFilesOpen] = useState(false);
   const filesToggle = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState<"setup" | "chat" | null>(null);
   const [selectedWorkspace, setSelectedWorkspace] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [pickingWorkspace, setPickingWorkspace] = useState(false);
@@ -287,12 +291,12 @@ export default function App() {
   }, [searchOpen]);
   const startNew = () => {
     setSelectedWorkspace(currentRepo);
-    setSettingsOpen(true);
+    setWorkspaceOpen(currentRepo ? "chat" : "setup");
     setNavOpen(false);
   };
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
-      if (settingsOpen || deleteTarget || modelDialogOpen || contextSessionId) return;
+      if (settingsOpen || workspaceOpen || deleteTarget || modelDialogOpen || contextSessionId) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen(true);
@@ -306,7 +310,7 @@ export default function App() {
       ) {
         e.preventDefault();
         setSelectedWorkspace(currentRepo);
-        setSettingsOpen(true);
+        setWorkspaceOpen(currentRepo ? "chat" : "setup");
       }
       if (e.key === "Escape") {
         setNavOpen(false);
@@ -316,7 +320,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [currentRepo, settingsOpen, deleteTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
+  }, [currentRepo, settingsOpen, workspaceOpen, deleteTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
   const executeCommand = (name: SlashCommandName) => {
     if (!session || busy) return;
     const commands: Record<SlashCommandName, () => void | Promise<void>> = {
@@ -348,7 +352,7 @@ export default function App() {
   const chooseWorkspace = async () => {
     if (pickingWorkspace) return;
     if (!isTauri()) {
-      setSettingsOpen(true);
+      setWorkspaceOpen("setup");
       return;
     }
     setPickingWorkspace(true);
@@ -356,12 +360,12 @@ export default function App() {
       const folder = await pickWorkspaceDirectory();
       if (!folder) return;
       setSelectedWorkspace(folder);
-      setSettingsOpen(true);
+      setWorkspaceOpen("setup");
     } finally {
       setPickingWorkspace(false);
     }
   };
-  const saveSettings = async (values: Preferences, baseline: string, excludeChanges: boolean) => {
+  const createWorkspace = async (values: Preferences, baseline: string, excludeChanges: boolean) => {
     if (!(await newSession({
       repo: values.repo, model: values.model.trim(),
       baseline_sha: baseline, exclude_local_changes: excludeChanges,
@@ -374,7 +378,7 @@ export default function App() {
       /* optional */
     }
     setSelectedWorkspace(null);
-    setSettingsOpen(false);
+    setWorkspaceOpen(null);
   };
 
   return (
@@ -459,11 +463,16 @@ export default function App() {
             <Plus size={13} />
           </button>
         </div>
-        <button className="workspace-nav" onClick={() => setSettingsOpen(true)}>
+        <div className="workspace-nav" title={currentRepo}>
           <Folder size={16} />
-          <span>{session?.workspace ? repoName(currentRepo) : "Choose repository"}</span>
-          <ChevronDown size={13} />
-        </button>
+          <span>{session?.workspace ? repoName(currentRepo) : "No workspace"}</span>
+        </div>
+        {session?.baseline_sha && (
+          <span className="working-copy">
+            <GitCommitHorizontal size={13} /> Base commit
+            <code>{session.baseline_sha.slice(0, 8)}</code>
+          </span>
+        )}
         <div className="chat-section">
           <div className="sidebar-section-heading">
             <span>Chats</span>
@@ -516,20 +525,10 @@ export default function App() {
         <div className="sidebar-bottom">
           <button
             className="nav-item settings-link"
-            aria-label="Workspace settings"
-            title={session?.workspace}
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => { setNavOpen(false); setSettingsOpen(true); }}
           >
             <Settings2 size={18} />
-            <span>
-              Workspace settings
-              {session?.baseline_sha && (
-                <span className="working-copy">
-                  <GitCommitHorizontal size={13} /> Base commit
-                  <code>{session.baseline_sha.slice(0, 8)}</code>
-                </span>
-              )}
-            </span>
+            <span>Settings</span>
             <ChevronRight size={14} />
           </button>
         </div>
@@ -600,9 +599,9 @@ export default function App() {
             </div>
             <button
               className="secondary-button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => setWorkspaceOpen("setup")}
             >
-              Check settings
+              Choose workspace
             </button>
             <button
               className="icon-button"
@@ -749,14 +748,18 @@ export default function App() {
         />
       )}
       {settingsOpen && (
-        <SettingsDialog
+        <SettingsScreen theme={theme} setTheme={setTheme} onClose={() => setSettingsOpen(false)} />
+      )}
+      {workspaceOpen && (
+        <WorkspaceDialog
+          newChat={workspaceOpen === "chat"}
           preferences={{
             ...preferences,
             repo: selectedWorkspace ?? currentRepo,
             model: currentModel,
           }}
-          onSave={saveSettings}
-          onClose={() => { setSettingsOpen(false); setSelectedWorkspace(null); }}
+          onSave={createWorkspace}
+          onClose={() => { setWorkspaceOpen(null); setSelectedWorkspace(null); }}
         />
       )}
     </div>

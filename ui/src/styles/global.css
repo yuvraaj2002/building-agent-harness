@@ -98,7 +98,7 @@ a { color: var(--accent); }
 .danger-button:hover:enabled { background: #9d2b37; }
 .icon-button:hover:enabled, .secondary-button:hover:enabled,
 .context-button:hover, .workspace-files-toggle:hover,
-.workspace-nav:hover, .chat-item:hover, .nav-item:not(.new-chat):hover,
+.chat-item:hover, .nav-item:not(.new-chat):hover,
 .pick-skill:hover {
   background: var(--hover);
   color: var(--text);
@@ -174,7 +174,7 @@ a { color: var(--accent); }
 .sidebar-section-heading { justify-content: space-between; padding: 0 6px 0 10px; min-height: 24px; }
 .sidebar-section-heading .icon-button { width: 24px; height: 24px; }
 .workspace-nav { margin-top: -14px; font-weight: 550; }
-.workspace-nav > :last-child { margin-left: auto; color: var(--muted); }
+.sidebar .workspace-nav { cursor: default; }
 .workspace-nav span, .chat-item span:last-child, .breadcrumb-chat,
 .breadcrumb-workspace, .model-current, .composer-skill span, .run-timer {
   white-space: nowrap;
@@ -1123,6 +1123,10 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   overflow-wrap: anywhere;
 }
 .settings-dialog::backdrop { background: var(--scrim); backdrop-filter: blur(4px); }
+.provider-key { position: relative; display: flex; align-items: center; }
+.provider-key > svg { position: absolute; left: 12px; color: var(--muted); }
+.provider-key .icon-button { position: absolute; right: 5px; }
+.settings-field .provider-key input:not([type="checkbox"]) { padding-inline: 36px 44px; }
 .dialog-heading, .dialog-footer, .workspace-path-row { display: flex; align-items: center; gap: 10px; }
 .dialog-heading { justify-content: space-between; margin-bottom: 18px; }
 .dialog-heading h2 { font-size: 21px; font-weight: 610; letter-spacing: -.035em; }
