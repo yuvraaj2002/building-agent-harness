@@ -12,6 +12,7 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "pyyaml>=6,<7",
     "scalar-fastapi>=1.14.0",
+    "skills-ref",
     "tokenizers>=0.22,<1",
     "uvicorn>=0.55.0",
 ]
@@ -35,3 +36,6 @@ packages = ["src/harness"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.uv.sources]
+skills-ref = { git = "https://github.com/agentskills/agentskills.git", subdirectory = "skills-ref", rev = "83021e2be457a9b6679148719c1f6074f0ad975e" }

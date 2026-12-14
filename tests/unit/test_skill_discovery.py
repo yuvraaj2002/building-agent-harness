@@ -38,6 +38,25 @@ def test_reports_invalid_skill_path(tmp_path: Path, contents: str) -> None:
         discover_skills(tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("field", "error"),
+    [
+        ("unknown-field: example", "Unexpected fields in frontmatter"),
+        ("compatibility: " + "a" * 501, "Compatibility exceeds 500 character limit"),
+    ],
+)
+def test_discovery_applies_reference_validation(tmp_path: Path, field: str, error: str) -> None:
+    directory = tmp_path / "review-changes"
+    directory.mkdir()
+    (directory / "SKILL.md").write_text(
+        f"---\nname: review-changes\ndescription: Review changes.\n{field}\n---\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match=error):
+        discover_skills(tmp_path)
+
+
 def test_rejects_skill_file_outside_root(tmp_path: Path) -> None:
     root = tmp_path / "skills"
     directory = root / "review-changes"
