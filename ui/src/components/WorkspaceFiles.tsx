@@ -1,4 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  type ReactNode,
+} from "react";
 import {
   ArrowLeft, ChevronRight, Maximize2, Minimize2, RefreshCw, Search, X,
 } from "lucide-react";
@@ -321,12 +324,36 @@ function FilePreview({ sessionId, path, onBack, onOpen }: {
         : !data ? <p className="workspace-file-status" role="status">Loading…</p>
         : !content ? <p className="workspace-file-status">Empty file</p>
         : preview ? (
-          <Suspense fallback={<p className="workspace-file-status" role="status">Loading preview…</p>}>
-            <WorkspaceMarkdown content={content} path={path} onOpen={onOpen} />
-          </Suspense>
+          <MarkdownPreviewBoundary path={path} content={content}>
+            <Suspense fallback={<p className="workspace-file-status" role="status">Loading preview…</p>}>
+              <WorkspaceMarkdown content={content} path={path} onOpen={onOpen} />
+            </Suspense>
+          </MarkdownPreviewBoundary>
         ) : <SourcePreview path={path} content={content} />}
     </>
   );
+}
+
+class MarkdownPreviewBoundary extends Component<{
+  path: string;
+  content: string;
+  children: ReactNode;
+}> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <>
+        <p className="workspace-file-status" role="alert">Markdown preview unavailable. Showing source.</p>
+        <SourcePreview path={this.props.path} content={this.props.content} />
+      </>
+    );
+  }
 }
 
 function SourcePreview({ path, content }: { path: string; content: string }) {
