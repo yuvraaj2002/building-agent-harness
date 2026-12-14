@@ -55,7 +55,7 @@ def create_session(
         source = create_worktree(body.repo, body.baseline_sha, body.exclude_local_changes, destination)
     try:
         return store.create(
-            session_id=session_id, model=body.model,
+            session_id=session_id, model=body.model, provider=body.provider,
             workspace=str(destination) if destination is not None else None,
             source_repo=source, baseline_sha=body.baseline_sha,
         )

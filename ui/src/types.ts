@@ -63,6 +63,7 @@ export interface ContextSnapshot {
 }
 
 export interface Session {
+  provider: string;
   id: string;
   title: string;
   model: string;

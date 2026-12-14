@@ -44,6 +44,7 @@ class SessionStore:
         self,
         *,
         model: str | None = None,
+        provider: str = "ollama",
         workspace: str | None = None,
         source_repo: str | None = None,
         baseline_sha: str | None = None,
@@ -52,6 +53,7 @@ class SessionStore:
         session = Session(
             id=session_id or str(uuid4()),
             model=model,
+            provider=provider,
             workspace=workspace,
             source_repo=source_repo,
             baseline_sha=baseline_sha,
@@ -135,7 +137,7 @@ class SessionStore:
         event = RuntimeEvent(
             type=SessionEventType.SESSION_UPDATED,
             data=session.model_dump(
-                mode="json", include={"model", "context", "input_tokens", "output_tokens", "updated_at"},
+                mode="json", include={"provider", "model", "context", "input_tokens", "output_tokens", "updated_at"},
             ),
         )
         if handler is not None:
@@ -155,7 +157,7 @@ class SessionStore:
     def _header(session: Session) -> dict:
         return {
             **session.model_dump(
-                mode="json", include={"model", "workspace", "source_repo", "baseline_sha", "created_at", "updated_at"},
+                mode="json", include={"provider", "model", "workspace", "source_repo", "baseline_sha", "created_at", "updated_at"},
             ),
             "session_id": session.id,
         }

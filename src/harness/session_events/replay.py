@@ -46,7 +46,7 @@ def replay_session(transcript: Transcript, session_id: str) -> Session | None:
             raise ValueError(f"Missing session header in {transcript.path}")
 
     # Session replay can include data recorded before the current model policy.
-    if session is not None and session.model is not None:
+    if session is not None and session.provider == "ollama" and session.model is not None:
         name = session.model.strip().removesuffix(":latest").casefold()
         if name != DEFAULT_MODEL.removesuffix(":latest").casefold():
             session.model = DEFAULT_MODEL
@@ -67,6 +67,7 @@ def _apply_event(session: Session, event: SessionEvent) -> None:
             "id": session.id,
         }
         metadata = Session.model_validate(updated)
+        session.provider = metadata.provider
         session.model = metadata.model
         session.context = metadata.context
         session.input_tokens = metadata.input_tokens

@@ -20,6 +20,9 @@ def _supported_model(value: str | None) -> str | None:
 class CreateSessionRequest(BaseModel):
     """Body for POST /sessions."""
 
+    provider: Literal["ollama"] = Field(
+        default="ollama", description="Provider integration used for this session.",
+    )
     repo: str | None = Field(
         default=None, min_length=1, max_length=4096,
         description="Optional source repository path. A detached worktree is created from baseline_sha.",

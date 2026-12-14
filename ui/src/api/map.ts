@@ -97,6 +97,7 @@ export function mapApiSession(api: ApiSession, titleHint?: string): Session {
   return {
     id: api.id,
     title: titleHint ?? deriveTitle(messages),
+    provider: api.provider,
     model: api.model?.trim() || "LiquidAI/lfm2.5-1.2b-instruct:latest",
     messages,
     workspace: api.workspace ?? undefined,

@@ -23,6 +23,7 @@ def test_create_session_reopens_from_only_jsonl() -> None:
         body = response.json()
         assert body["id"]
         assert body["model"] == DEFAULT_MODEL
+        assert body["provider"] == "ollama"
         assert body["messages"] == []
         assert body["input_tokens"] == 0
         assert body["output_tokens"] == 0
