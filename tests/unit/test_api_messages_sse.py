@@ -54,7 +54,7 @@ def ollama_http(monkeypatch):
         return httpx.Response(200, content=(json.dumps({"message": message, "done": True, "prompt_eval_count": 12, "eval_count": 4}) + "\n").encode())
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr("harness.api.runtime_factory.OllamaModel",
+        monkeypatch.setattr("harness.providers.registry.OllamaModel",
                             lambda registry, **kwargs: OllamaModel(registry, client=client, **kwargs))
         yield requests
 

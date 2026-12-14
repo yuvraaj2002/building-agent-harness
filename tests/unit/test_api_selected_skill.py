@@ -37,7 +37,7 @@ def test_turn_loads_selected_skill_before_preflight_and_generation(tmp_path, mon
 
     with httpx.Client(transport=httpx.MockTransport(ollama)) as ollama_client:
         monkeypatch.setattr(
-            "harness.api.runtime_factory.OllamaModel",
+            "harness.providers.registry.OllamaModel",
             lambda registry, **kwargs: OllamaModel(registry, client=ollama_client, **kwargs),
         )
         with TestClient(create_app()) as client:

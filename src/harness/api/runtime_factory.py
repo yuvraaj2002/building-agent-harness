@@ -7,8 +7,9 @@ from pathlib import Path
 from harness.memory import context_config
 from harness.memory.context_compaction import ContextCompaction, ContextCompactor
 from harness.memory.context_management import ContextWindow
-from harness.providers import DEFAULT_HOST, DEFAULT_MODEL, OllamaModel
+from harness.providers import DEFAULT_HOST, DEFAULT_MODEL
 from harness.providers.model import Model
+from harness.providers.registry import create_model
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
 from harness.skills import SkillRegistry
 from harness.tools import ToolRegistry, build_default_registry
@@ -54,7 +55,9 @@ def build_runtime_for_session(
         except (OSError, UnicodeError) as exc:
             raise ToolError("io_error", f"could not read skill: {skill_name}") from exc
         selected_skill = (skill_name, instructions)
-    model = OllamaModel(registry, model=label, host=host)
+    model = create_model(session.provider, model=session.model, registry=registry, ollama_host=host)
+    if session.provider != "ollama":
+        raise RuntimeError(f"{session.provider} inference is not implemented yet.")
     compactor = ContextCompactor(model, model=label)
 
     def preview_compaction(messages: list[Message], context: ContextSnapshot) -> ContextCompaction | None:
