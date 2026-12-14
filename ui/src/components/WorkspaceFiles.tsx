@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, ChevronRight, Maximize2, Minimize2, RefreshCw, Search, X,
 } from "lucide-react";
@@ -27,6 +27,7 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
   const [file, setFile] = useState<string>();
   const [tabs, setTabs] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(false);
+  const [autoOpenFirstFile, setAutoOpenFirstFile] = useState(false);
   const [revision, setRevision] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const modeButton = useRef<HTMLButtonElement>(null);
@@ -42,10 +43,11 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
     modeButton.current?.focus();
   }, [expanded]);
 
-  function openFile(path: string) {
+  const openFile = useCallback((path: string) => {
+    setAutoOpenFirstFile(false);
     setTabs((current) => current.includes(path) ? current : [...current, path]);
     setFile(path);
-  }
+  }, []);
 
   function closeTab(path: string, index: number) {
     const remaining = tabs.filter((tab) => tab !== path);
@@ -93,7 +95,10 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
         <button className="icon-button" onClick={() => setRevision((value) => value + 1)} aria-label="Refresh files" title="Refresh files">
           <RefreshCw size={15} />
         </button>
-        <button ref={modeButton} className="icon-button" onClick={() => setExpanded((value) => !value)}
+        <button ref={modeButton} className="icon-button" onClick={() => {
+          setAutoOpenFirstFile(!expanded && !file);
+          setExpanded(!expanded);
+        }}
           aria-label={expanded ? "Restore side panel" : "Expand file viewer"}
           title={expanded ? "Restore side panel (Esc)" : "Expand file viewer"}>
           {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
@@ -119,6 +124,7 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
           </div>
           <FolderListing key={JSON.stringify([sessionId, folder.path, folder.offset, revision])}
             sessionId={sessionId} {...folder} selected={file} onOpen={openEntry}
+            onAutoOpen={expanded && autoOpenFirstFile && !file ? openFile : undefined}
             onPage={(offset) => setFolders((stack) => [...stack.slice(0, -1), { ...folder, offset }])} />
         </div>
         <div className="workspace-editor" hidden={!expanded && !file}>
@@ -217,13 +223,42 @@ function useFileData(sessionId: string, path: string, preview: boolean, offset: 
   return { data, error };
 }
 
-function FolderListing({ sessionId, path, offset, selected, onOpen, onPage }: Location & {
+function FolderListing({ sessionId, path, offset, selected, onOpen, onAutoOpen, onPage }: Location & {
   sessionId: string;
   selected?: string;
   onOpen: (entry: string) => void;
+  onAutoOpen?: (path: string) => void;
   onPage: (offset: number) => void;
 }) {
   const { data, error } = useFileData(sessionId, path, false, offset);
+  useEffect(() => {
+    if (!data || !onAutoOpen) return;
+
+    const controller = new AbortController();
+    const firstFile = (entries: string[] = []) => entries.find((entry) => !entry.endsWith("/"));
+    const first = firstFile(data.entries);
+    if (first) {
+      onAutoOpen(first);
+      return;
+    }
+
+    async function findOnLaterPages(next: number | null | undefined) {
+      while (next != null && !controller.signal.aborted) {
+        const page = await inspectSessionFiles(sessionId, path, false, next, controller.signal);
+        const file = firstFile(page.entries);
+        if (file && !controller.signal.aborted) {
+          onAutoOpen?.(file);
+          return;
+        }
+        next = page.next_offset;
+      }
+    }
+
+    void findOnLaterPages(data.next_offset).catch(() => {
+      // The listing remains usable if automatic selection cannot load a later page.
+    });
+    return () => controller.abort();
+  }, [data, onAutoOpen, path, sessionId]);
   if (error) return <p className="workspace-file-status" role="alert">{error}</p>;
   if (!data) return <p className="workspace-file-status" role="status">Loading…</p>;
 

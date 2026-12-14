@@ -71,6 +71,8 @@ path into the draft. Escape closes the picker.
 [File icons](src/components/WorkspacePathIcon.tsx) use the path's filename or
 extension. The picker, Files panel, and editor share the same icon mappings,
 with a generic icon for unknown file types.
+Expanding the Files panel opens the first file in the current folder listing
+when there is no active preview.
 
 ## Validation
 
