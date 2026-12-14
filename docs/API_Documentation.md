@@ -46,7 +46,7 @@ Liveness check.
 
 ### `GET /skills?session_id=<session-id>`
 
-Returns an array of skill names and descriptions from the original project’s `.agents/skills` directory. If that directory is absent, the harness checks `skills/` in the same project.
+Returns an array of skill names and descriptions from the original project’s `.agents/skills` directory. If that directory is absent, the response is an empty array.
 The session ID selects the original project. A missing skills directory returns
 an empty array.
 

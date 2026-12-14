@@ -95,21 +95,27 @@ def test_load_rechecks_skill_path_after_discovery(tmp_path: Path) -> None:
     assert exc.value.code == "path_outside_workspace"
 
 
-def test_project_skills_fallback_and_precedence(tmp_path: Path) -> None:
-    for parent, expected in [(tmp_path, "fallback"), (tmp_path / ".agents", "preferred")]:
-        directory = parent / "skills" / "demo"
-        directory.mkdir(parents=True)
-        (directory / "SKILL.md").write_text(
-            f"---\nname: demo\ndescription: Demo\n---\n{expected}\n", encoding="utf-8",
-        )
-        registry = SkillRegistry.from_project(tmp_path)
-        assert registry is not None
-        assert registry.load("demo") == expected
+def test_project_skills_are_discovered_from_agents_directory(tmp_path: Path) -> None:
+    top_level_skill = tmp_path / "skills" / "demo"
+    top_level_skill.mkdir(parents=True)
+    (top_level_skill / "SKILL.md").write_text(
+        "---\nname: demo\ndescription: Demo\n---\nInstructions.\n", encoding="utf-8",
+    )
+
+    assert SkillRegistry.from_project(tmp_path) is None
+
+    agents_skills = tmp_path / ".agents" / "skills"
+    agents_skills.parent.mkdir()
+    top_level_skill.parent.rename(agents_skills)
+    registry = SkillRegistry.from_project(tmp_path)
+    assert registry is not None
+    assert registry.load("demo") == "Instructions."
 
 
-def test_fallback_skills_must_stay_in_project(tmp_path: Path) -> None:
+def test_project_skills_must_stay_in_project(tmp_path: Path) -> None:
     project = tmp_path / "project"
-    project.mkdir()
-    (project / "skills").symlink_to(tmp_path, target_is_directory=True)
+    agents = project / ".agents"
+    agents.mkdir(parents=True)
+    (agents / "skills").symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(ValueError, match="escapes the project root"):
         SkillRegistry.from_project(project)
