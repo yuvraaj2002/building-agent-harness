@@ -1,6 +1,7 @@
 """Write-only ingestion of provider API keys."""
 
 from collections.abc import Awaitable, Callable
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -9,7 +10,8 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
 
 from harness.api.local import LOCAL_UI_ORIGINS, is_loopback
-from harness.providers.credentials import CredentialStorageError, save_provider_credentials
+from harness.local_env import read_local_settings
+from harness.providers.credentials import CredentialStorageError, load_provider_credentials, save_provider_credentials
 from harness.providers.registry import CLOUD_PROVIDERS
 
 _CHECK_PATHS = {"deepseek": "user/balance", "openrouter": "key"}
@@ -30,7 +32,7 @@ class CredentialRoute(APIRoute):
             ):
                 raise HTTPException(403, "Provider keys can only be saved from the local harness.")
             media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            if media_type != "application/json":
+            if request.method == "POST" and media_type != "application/json":
                 raise HTTPException(400, "Send provider credentials as application/json.")
             try:
                 return await handle(request)
@@ -62,6 +64,45 @@ class SaveProviderKeyResponse(BaseModel):
     ok: bool = True
     provider: str
     key_ref: str = Field(serialization_alias="keyRef")
+
+
+class ProviderKeyStatus(BaseModel):
+    provider: str
+    status: Literal["configured", "not_configured", "unavailable"]
+    source: Literal["keyring", "environment"] | None = None
+    base_url: str | None = Field(default=None, serialization_alias="baseUrl")
+
+
+@router.get("/keys", response_model=list[ProviderKeyStatus], responses={
+    403: {"description": "Request did not originate from the local harness"},
+})
+def list_provider_key_statuses(response: Response) -> list[ProviderKeyStatus]:
+    """Report whether the harness can read a local credential for each provider.
+
+    The status reflects the keyring and the environment or repository `.env`.
+    This endpoint returns no secret or key reference and makes no provider calls.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    statuses = []
+    for provider, adapter in CLOUD_PROVIDERS.items():
+        try:
+            saved = load_provider_credentials(provider)
+            if saved is not None:
+                _, endpoint = saved
+                statuses.append(ProviderKeyStatus(
+                    provider=provider, status="configured", source="keyring",
+                    base_url=endpoint if endpoint != adapter.base_url else None,
+                ))
+                continue
+            (env_key,) = read_local_settings(adapter.api_key_env)
+        except (CredentialStorageError, OSError):
+            statuses.append(ProviderKeyStatus(provider=provider, status="unavailable"))
+            continue
+        if env_key:
+            statuses.append(ProviderKeyStatus(provider=provider, status="configured", source="environment"))
+        else:
+            statuses.append(ProviderKeyStatus(provider=provider, status="not_configured"))
+    return statuses
 
 
 def _normalize_endpoint(value: str) -> str:

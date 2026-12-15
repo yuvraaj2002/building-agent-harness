@@ -21,6 +21,19 @@ async function parseError(response: Response): Promise<string> {
 
 export type KeyProvider = "deepseek" | "openrouter";
 
+export interface ProviderKeyStatus {
+  provider: KeyProvider;
+  status: "configured" | "not_configured" | "unavailable";
+  source: "keyring" | "environment" | null;
+  baseUrl: string | null;
+}
+
+export async function getProviderKeyStatuses(signal: AbortSignal): Promise<ProviderKeyStatus[]> {
+  const response = await fetch(`${API_BASE}/providers/keys`, { cache: "no-store", signal });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<ProviderKeyStatus[]>;
+}
+
 export async function saveProviderKey(input: {
   provider: KeyProvider;
   apiKey: string;

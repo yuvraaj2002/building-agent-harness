@@ -5,6 +5,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from harness import local_env
 from harness.api.app import create_app
 from harness.providers import credentials
 from harness.providers.registry import create_model
@@ -186,3 +187,35 @@ def test_desktop_ui_can_save_provider_keys(credential_api, origin):
     })
     assert response.status_code == 200
     assert list(vault.keys.values()) == ["desktop-test-key"]
+
+
+def test_provider_status_reports_missing_environment_and_saved_keys(credential_api, monkeypatch, tmp_path):
+    client, vault = credential_api
+    monkeypatch.setattr(local_env, "LOCAL_ENV_FILE", tmp_path / "test.env")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+
+    def statuses():
+        response = client.get("/providers/keys")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert "secret" not in response.text
+        assert "keyRef" not in response.text
+        return {entry["provider"]: entry for entry in response.json()}
+
+    assert all(entry["status"] == "not_configured" for entry in statuses().values())
+    local_env.LOCAL_ENV_FILE.write_text("OPENROUTER_API_KEY=environment-secret\n")
+    assert statuses()["openrouter"]["source"] == "environment"
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fallback-secret")
+    saved = client.post("/providers/keys", json={
+        "provider": "deepseek", "apiKey": "vault-secret",
+        "baseUrl": "https://custom.example/v1/", "validate": False,
+    })
+    assert saved.status_code == 200
+    assert statuses()["deepseek"] == {
+        "provider": "deepseek", "status": "configured", "source": "keyring",
+        "baseUrl": "https://custom.example/v1",
+    }
+    vault.keys.clear()
+    assert statuses()["deepseek"]["status"] == "unavailable"
+    assert client.get("/providers/keys", headers={"Origin": "https://other.example"}).status_code == 403
