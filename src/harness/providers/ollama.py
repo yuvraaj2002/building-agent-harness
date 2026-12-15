@@ -190,19 +190,22 @@ class OllamaModel:
         self,
         messages: list[Message],
         on_context: Callable[[ContextSnapshot], None] | None = None,
+        *,
+        model: str | None = None,
     ) -> bool:
         """Render without inference and check the prompt against the active allocation."""
-        rendered = self.render_prompt(self.request_body(messages))
+        model_id = self.model if model is None else model
+        rendered = self.render_prompt(self.request_body(messages, model=model_id))
         running = self._client.get(f"{self.host}/api/ps")
         running.raise_for_status()
         for loaded in running.json().get("models", []):
             name = loaded.get("name") or loaded.get("model") or ""
-            if name.removesuffix(":latest").casefold() == self.model.removesuffix(":latest").casefold():
+            if name.removesuffix(":latest").casefold() == model_id.removesuffix(":latest").casefold():
                 window = loaded.get("context_length")
                 if not isinstance(window, int) or isinstance(window, bool) or window <= 0:
                     break
                 return ContextWindow.should_compact(
-                    model=self.model, digest=loaded.get("digest", ""), rendered=rendered,
+                    model=model_id, digest=loaded.get("digest", ""), rendered=rendered,
                     context_window=window, on_context=on_context,
                 )
         raise ContextCountingUnavailable("Cannot verify Ollama's active context allocation; generation paused.")

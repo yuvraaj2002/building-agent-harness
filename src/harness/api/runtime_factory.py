@@ -8,7 +8,7 @@ from harness.memory import context_config
 from harness.memory.context_compaction import ContextCompaction, ContextCompactor
 from harness.memory.context_management import ContextWindow
 from harness.providers import DEFAULT_HOST, DEFAULT_MODEL, OllamaModel
-from harness.providers.model_protocol import Model
+from harness.providers.model_protocol import ContextPreflight, Model
 from harness.providers.registry import create_model
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
 from harness.skills import SkillRegistry
@@ -58,7 +58,9 @@ def build_runtime_for_session(
     model = create_model(session.provider, model=session.model, registry=registry, ollama_host=host)
     if not isinstance(model, OllamaModel):
         runtime = AgentRuntime(
-            model=model, registry=registry, preflight=model.preflight, max_steps=max_steps,
+            model=model, registry=registry,
+            preflight=model.preflight if isinstance(model, ContextPreflight) else None,
+            max_steps=max_steps,
             max_run_seconds=max_run_seconds, selected_skill=selected_skill,
         )
         return runtime, model, registry
@@ -80,7 +82,9 @@ def build_runtime_for_session(
         return compactor.compact(messages[:cut])
 
     runtime = AgentRuntime(
-        model=model, registry=registry, preflight=model.preflight, max_steps=max_steps,
+        model=model, registry=registry,
+        preflight=model.preflight if isinstance(model, ContextPreflight) else None,
+        max_steps=max_steps,
         max_run_seconds=max_run_seconds, preview_compaction=preview_compaction,
         selected_skill=selected_skill,
     )
