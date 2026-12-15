@@ -13,7 +13,7 @@ import {
   optimisticUserMessage,
   stripLeakedThinking,
 } from "../api/map";
-import { readPreferences, uid } from "../config";
+import { uid } from "../config";
 import type {
   ContextSnapshot,
   Message,
@@ -26,7 +26,6 @@ import type { SseEvent } from "../api/types";
 
 interface SessionOptions {
   repo?: string;
-  model: string;
   baseline_sha?: string;
   exclude_local_changes?: boolean;
 }
@@ -88,10 +87,9 @@ export function useHarness() {
           result.status === "fulfilled" ? [result.value] : [],
         );
         if (!chats.length) {
-          const prefs = readPreferences();
           chats = [
             mapApiSession(
-              await createSession({ model: prefs.model }),
+              await createSession({}),
             ),
           ];
         }
@@ -545,10 +543,9 @@ export function useHarness() {
           current === sid ? (remaining[0]?.id ?? "") : current,
         );
         if (!remaining.length) {
-          const prefs = readPreferences();
           // Deletion already succeeded; failure to open a replacement must not
           // restore the deleted chat or report that its deletion failed.
-          await newSession({ model: prefs.model });
+          await newSession({});
         }
       }
       return true;

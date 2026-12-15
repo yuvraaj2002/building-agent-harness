@@ -12,7 +12,7 @@ from harness.enums import RoleEnum
 from harness.memory import context_config
 from harness.memory.context_management import ContextCountingUnavailable, ContextWindow
 from harness.prompts import SYSTEM_PROMPT
-from harness.providers.model import TokenSink
+from harness.providers.model_protocol import TokenSink
 from harness.tools import ToolRegistry
 from harness.types import Message, TokenUsage, ToolCall, ToolSpec
 from harness.types.context import ContextSnapshot

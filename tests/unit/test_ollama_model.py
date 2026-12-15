@@ -8,7 +8,7 @@ from harness.enums import RoleEnum
 from harness.memory.context_compaction import ContextCompaction
 from harness.prompts import SYSTEM_PROMPT
 from harness.prompts.context_compaction_prompt import CONTEXT_COMPACTION_SYSTEM_PROMPT
-from harness.providers.ollama_model import (
+from harness.providers.ollama import (
     OllamaModel,
     messages_to_ollama,
     tool_specs_to_ollama,
@@ -187,7 +187,7 @@ def test_ollama_generate_validates_model_specific_structured_output(chunks, erro
 
 
 def test_strip_leaked_thinking() -> None:
-    from harness.providers.ollama_model import strip_leaked_thinking
+    from harness.providers.ollama import strip_leaked_thinking
 
     raw = "hidden plan</think>\n\nVisible answer"
     assert strip_leaked_thinking(raw) == "Visible answer"
@@ -242,7 +242,7 @@ def test_liquid_template_keeps_tool_calls_in_rendered_content() -> None:
     ({"prompt_eval_count": "10", "eval_count": None}, None),
 ])
 def test_usage_preserves_unknown_and_zero_counts(data, expected) -> None:
-    from harness.providers.ollama_model import usage_from_response
+    from harness.providers.ollama import usage_from_response
     usage = usage_from_response(data)
     if expected is None:
         assert usage is None

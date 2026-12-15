@@ -20,6 +20,7 @@ from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
 from harness.memory.context_management import ContextCountingUnavailable
 from harness.providers import OllamaModel
+from harness.providers.chat_completion import ChatCompletionModel
 from harness.session_events.events import (
     RuntimeEvent,
     SessionEventHandler,
@@ -46,6 +47,7 @@ def create_session(
     store: SessionStore = Depends(get_session_store),
 ) -> Session:
     """Create a session, its worktree (if bound), and a durable start event."""
+    assert body.provider is not None
     session_id = str(uuid4())
     destination = None
     source = None
@@ -95,6 +97,8 @@ def update_session_model(
         raise HTTPException(status_code=422, detail="model must not be blank")
     try:
         session = store.update_model(session_id, model)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
     except SessionInUseError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -164,7 +168,7 @@ def compact_session(
         raise HTTPException(502, str(exc)) from exc
     finally:
         try:
-            if isinstance(model, OllamaModel):
+            if isinstance(model, (OllamaModel, ChatCompletionModel)):
                 model.close()
         finally:
             store.end_run(session_id)
@@ -259,7 +263,7 @@ def post_message(
                 handler.finish_error(exc, {"run_id": run_id, "status": "error", "usage": None})
         finally:
             try:
-                if isinstance(model, OllamaModel):
+                if isinstance(model, (OllamaModel, ChatCompletionModel)):
                     model.close()
             finally:
                 store.end_run(session_id)
@@ -285,7 +289,7 @@ def post_message(
             runtime.wait_for_idle()
         finally:
             try:
-                if isinstance(model, OllamaModel):
+                if isinstance(model, (OllamaModel, ChatCompletionModel)):
                     model.close()
             finally:
                 store.end_run(session_id)

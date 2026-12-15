@@ -1,6 +1,10 @@
 # Model-provider implementation plan
 
-**Status** — Proposed for step-by-step review.
+**Status** — OpenRouter and DeepSeek are wired into the backend with fixture coverage.
+The [API documentation](API_Documentation.md#post-sessions) describes the available
+routes and setup. Both request thinking by default, with provider continuation
+stored in local transcripts. Live provider acceptance and desktop setup remain
+pending.
 
 **Goal** — Let a user run a Harness session on local Ollama, through OpenRouter with their own key, or directly through OpenAI, Google Gemini, xAI (Grok), and DeepSeek. Keep the same agent loop, local tool registry, transcript, and desktop experience across those routes.
 
@@ -10,7 +14,7 @@
 
 | Surface | Current behavior | Required change |
 | --- | --- | --- |
-| [Model protocol](../src/harness/providers/model.py) | `generate(messages, on_token=...)` returns a Harness `Message`. | Keep this the first adapter seam. Add an internal mechanism for replay data when a provider requires it. |
+| [Model protocol](../src/harness/providers/model_protocol.py) | `generate(messages, on_token=...)` returns a Harness `Message`. | Keep this the first adapter seam. Add an internal mechanism for replay data when a provider requires it. |
 | [Agent runtime](../src/harness/runtime.py) | Owns the model/tool loop, per-turn step and time budgets, transcript events, and token aggregation. | Preserve one generation per step and keep tools behind the existing registry. Give the runtime normalized failures and optional context services. |
 | [Runtime factory](../src/harness/api/runtime_factory.py) | Constructs Ollama and wires Liquid-specific preflight and compaction. | Resolve the session's provider and construct that provider's components. |
 | [Session requests](../src/harness/api/schemas.py), [store](../src/harness/api/store.py), and [replay](../src/harness/session_events/replay.py) | Accept only the default Liquid model. Storage records a model string, and replay can replace other model strings with the default. | Persist the provider and model together. Scope Liquid-specific fallback to legacy records before enabling new routes. |

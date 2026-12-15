@@ -12,7 +12,7 @@ from harness.prompts.context_compaction_prompt import (
     CONTEXT_COMPACTION_SYSTEM_PROMPT,
     CONTEXT_COMPACTION_USER_PROMPT,
 )
-from harness.providers.ollama_model import OllamaModel
+from harness.providers.ollama import OllamaModel
 from harness.types.message import Message
 
 

@@ -10,7 +10,7 @@ from typing import TypeVar
 from harness.enums import RoleEnum
 from harness.memory.context_compaction import ContextCompaction
 from harness.memory.context_management import ContextCountingUnavailable
-from harness.providers.model import Model
+from harness.providers.model_protocol import Model
 from harness.session_events.events import RuntimeEvent, SessionEventType
 from harness.tools import ToolRegistry
 from harness.types import Message, Session, TokenUsage, ToolCall
@@ -226,10 +226,13 @@ class AgentRuntime:
 
         def append(message: Message, *, final_response: bool = False) -> None:
             if message.role == RoleEnum.ASSISTANT:
-                emit(SessionEventType.ASSISTANT_MESSAGE, {
+                record = {
                     "message": message.model_dump(mode="json"),
                     "message_index": len(session.messages), "final_response": final_response,
-                })
+                }
+                if message.provider_continuation is not None:
+                    record["provider_continuation"] = message.provider_continuation.model_dump(mode="json")
+                emit(SessionEventType.ASSISTANT_MESSAGE, record)
             session.append_message(message)
             produced.append(message)
 
@@ -238,11 +241,13 @@ class AgentRuntime:
             session.context = snapshot
             session.touch()
 
-        def measure(history: list[Message]) -> tuple[bool, ContextSnapshot]:
+        def measure(history: list[Message]) -> tuple[bool, ContextSnapshot | None]:
             preflight = self.preflight
             assert preflight is not None
             measurements: list[ContextSnapshot] = []
             required = run_operation(lambda: preflight(history, measurements.append))
+            if not measurements:
+                return False, None
             snapshot = measurements[0]
             set_context(snapshot)
             return required, snapshot
@@ -268,11 +273,13 @@ class AgentRuntime:
                 measured_context = None
                 if self.preflight is not None:
                     should_compact, measured_context = measure(history)
-                    if should_compact:
+                    if should_compact and measured_context is not None:
                         preview = self.preview_compaction
                         notice = compaction_notice(
                             measured_context,
-                            "Context compaction is required. History has been preserved.",
+                            ("The estimated prompt and output reserve exceed the model context window."
+                             if measured_context.count_source == "request_utf8_estimate"
+                             else "Context compaction is required. History has been preserved."),
                             terminal=preview is None,
                         )
                         if preview is None:
@@ -332,7 +339,15 @@ class AgentRuntime:
                         input_tokens=response.usage.input_tokens or 0,
                         output_tokens=response.usage.output_tokens or 0,
                     )
-                if measured_context is not None:
+                if measured_context is not None and measured_context.count_source == "request_utf8_estimate":
+                    usage = response.usage
+                    if usage is not None and usage.complete:
+                        set_context(measured_context.model_copy(update={
+                            "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
+                            "measurement": "last_call", "count_source": "provider_reported_usage",
+                            "reserved_output": 0,
+                        }))
+                elif measured_context is not None:
                     if (response.usage is None
                             or response.usage.input_tokens != measured_context.input_tokens
                             or response.usage.output_tokens is None):

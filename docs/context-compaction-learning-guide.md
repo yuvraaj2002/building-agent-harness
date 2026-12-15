@@ -37,7 +37,7 @@ from that history.
 - Session history is reconstructed from the JSONL transcript on reopen.
 
 See `src/harness/memory/context_management.py`, `context_config.py`, `runtime.py`,
-`providers/ollama_model.py`, and `docs/session-context-management-design.md` for
+`providers/ollama.py`, and `docs/session-context-management-design.md` for
 the current budgeting and persistence details. That design document contains
 earlier proposed extraction fields; this guide follows the newer v1 decision:
 session continuity only.

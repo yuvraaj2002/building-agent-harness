@@ -12,6 +12,13 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class ProviderContinuation(BaseModel):
+    version: Literal[1] = 1
+    provider: str
+    model: str
+    data: dict[str, object]
+
+
 class Message(BaseModel):
     """One turn in the conversation passed through the harness."""
 
@@ -31,6 +38,7 @@ class Message(BaseModel):
         default_factory=list,
         description="Proposals not executed because the model step budget was exhausted.",
     )
+    provider_continuation: ProviderContinuation | None = Field(default=None, exclude=True, repr=False)
     usage: TokenUsage | None = None
     run_usage: TokenUsage | None = None
     stop_reason: str | None = None

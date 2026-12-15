@@ -134,7 +134,8 @@ Create a session and persist it in a JSONL transcript. With `repo`, create a det
 | `repo` | string \| null | no | Source repository path. Subdirectory selections normalize to the repository root; the entire repository is checked out. |
 | `baseline_sha` | string \| null | with `repo` | Full lowercase 40- or 64-character commit SHA from inspection. Must identify an available commit object; branches, abbreviated SHAs and blob IDs are rejected. |
 | `exclude_local_changes` | boolean | no | Defaults to false, no coercion. Required true if the backend detects staged, unstaged or untracked changes. Approval applies to excluding local changes when starting from this requested commit. |
-| `model` | string \| null | no | Model label stored on the session. |
+| `provider` | string \| null | no | `ollama`, `openrouter`, or `deepseek`. Defaults to `HARNESS_PROVIDER` or Ollama. |
+| `model` | string \| null | for explicit cloud selections | Exact provider model ID, including any namespace or suffix. When the provider is omitted, `HARNESS_MODEL` can supply the model ID. |
 
 `baseline_sha` and exclusion approval cannot be supplied without `repo`. The backend reinspects the source and validates the commit. It uses the supplied SHA even if HEAD has advanced since inspection; it never silently substitutes a newer HEAD. Local changes and ignored files are not copied. Uninitialized submodules and external dependencies need separate setup; submodules are not recursively checked out.
 
@@ -265,14 +266,44 @@ agent loop.
 {"content":"Explain caching.","skill_name":"explain-concept"}
 ```
 
-Uses `session.model`:
+Uses the session's provider and model ID.
 
-| `session.model` | Backend |
-|-----------------|---------|
-| omitted / `""` | `OllamaModel` with default `LiquidAI/lfm2.5-1.2b-instruct:latest` |
-| `LiquidAI/lfm2.5-1.2b-instruct:latest` | `OllamaModel` (`OLLAMA_HOST`, default `http://localhost:11434`) |
+| Provider | Backend environment | Example model ID |
+|---|---|---|
+| Ollama | `OLLAMA_HOST`, default `http://localhost:11434` | `LiquidAI/lfm2.5-1.2b-instruct:latest` (default) |
+| OpenRouter | `OPENROUTER_API_KEY` | The exact ID of a reasoning-enabled model and route that supports the requested capabilities |
+| DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-flash` |
 
-The UI and API accept only `LiquidAI/lfm2.5-1.2b-instruct:latest`.
+For local testing, add `OPENROUTER_API_KEY` or `DEEPSEEK_API_KEY` to the
+repository-root `.env` file. The cloud adapters read it when constructed.
+An exported environment variable takes precedence over the file.
+
+To make a cloud provider the default for new chats, add a provider and model ID
+to the same `.env` file. OpenRouter requires the exact model ID from its catalog.
+
+```dotenv
+HARNESS_PROVIDER=deepseek
+HARNESS_MODEL=deepseek-flash
+```
+
+New chats use these defaults when the request omits the provider and model.
+Existing chats keep their saved selection. API callers can also select a provider
+and model explicitly, for example `{"provider":"deepseek","model":"deepseek-flash"}`.
+
+Cloud generation streams assistant text and proposes complete tool calls. Each
+completed assistant message carries the provider-reported input and output
+token counts when available. Before generation, the adapters estimate the
+serialized prompt, including tool schemas and replay data. When capacity is
+known, a request that exceeds the estimated budget pauses before generation.
+Cloud compaction is unavailable.
+
+Both adapters request thinking by default. Continuation data is stored in
+the local session transcript for replay and excluded from session API responses
+and SSE. For schema-validated extraction from Python, use
+`generate_structured(messages, Schema, model=...)`. The result contains the
+validated value and provider-reported usage. OpenRouter uses JSON Schema mode
+on compatible routes. DeepSeek uses JSON mode with local schema validation.
+`generate` and `estimate_prompt` likewise accept a per-call model override.
 
 Workspace tools use `session.workspace` as their root. New repository sessions
 use a managed worktree. `source_repo` identifies the original repository.

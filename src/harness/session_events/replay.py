@@ -5,6 +5,7 @@ from harness.session_events.events import SessionEvent, SessionEventType
 from harness.session_events.transcript import Transcript
 from harness.types import Message, Session
 from harness.types.context import ContextSnapshot
+from harness.types.message import ProviderContinuation
 
 
 _MESSAGE_EVENTS = {
@@ -85,10 +86,13 @@ def _apply_message(session: Session, event: SessionEvent) -> None:
     if event.type == SessionEventType.MESSAGE_UPDATED:
         if not 0 <= index < len(session.messages):
             raise ValueError(f"Message update targets a missing message at index {index}")
+        message.provider_continuation = session.messages[index].provider_continuation
         session.messages[index] = message
         return
     if index != len(session.messages):
         raise ValueError(f"Unexpected transcript message index {index}; expected {len(session.messages)}")
+    if event.type == SessionEventType.ASSISTANT_MESSAGE and "provider_continuation" in event.payload:
+        message.provider_continuation = ProviderContinuation.model_validate(event.payload["provider_continuation"])
     session.messages.append(message)
     if event.type == SessionEventType.ASSISTANT_MESSAGE and message.usage is not None:
         session.input_tokens += message.usage.input_tokens or 0

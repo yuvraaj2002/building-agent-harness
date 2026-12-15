@@ -17,7 +17,7 @@
 - The runtime checks before each generation, including calls after tool results. A large response or tool result affects the decision when it appears in the next rendered prompt.
 - The provider still caps generation at 4,096 tokens. The generation cap is independent of the compaction calculation.
 
-Code references for [configuration](src/harness/memory/context_config.py), [the boolean check](src/harness/memory/context_management.py), [Ollama preflight](src/harness/providers/ollama_model.py), and [runtime orchestration](src/harness/runtime.py).
+Code references for [configuration](src/harness/memory/context_config.py), [the boolean check](src/harness/memory/context_management.py), [Ollama preflight](src/harness/providers/ollama.py), and [runtime orchestration](src/harness/runtime.py).
 
 ### What happens at the boundary
 

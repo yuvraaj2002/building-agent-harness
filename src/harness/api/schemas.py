@@ -1,41 +1,29 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, model_validator
 
+from harness.local_env import read_local_settings
 from harness.memory.context_compaction import ContextCompaction
-from harness.providers import DEFAULT_MODEL
+from harness.providers.registry import CLOUD_PROVIDERS, normalize_model_id
 from harness.runtime import DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
 from harness.types import Session
 from harness.types.context import ContextSnapshot
 
 
-def _supported_model(value: str | None) -> str | None:
-    if value is None:
-        return None
-    if value.strip().removesuffix(":latest").casefold() != DEFAULT_MODEL.removesuffix(":latest").casefold():
-        raise ValueError(f"Only {DEFAULT_MODEL} is currently supported.")
-    return DEFAULT_MODEL
-
-
 class CreateSessionRequest(BaseModel):
     """Body for POST /sessions."""
 
-    provider: Literal["ollama"] = Field(
-        default="ollama", description="Provider integration used for this session.",
+    provider: Literal["ollama", "openrouter", "deepseek"] | None = Field(
+        default=None, description="Provider for this session. Defaults to HARNESS_PROVIDER or Ollama.",
     )
     repo: str | None = Field(
         default=None, min_length=1, max_length=4096,
         description="Optional source repository path. A detached worktree is created from baseline_sha.",
     )
     model: str | None = Field(
-        default=None,
-        description=f"Optional model label; currently only {DEFAULT_MODEL} is supported.",
+        default=None, max_length=200,
+        description="Provider model ID. HARNESS_MODEL can supply it when the provider is omitted.",
     )
-
-    @field_validator("model")
-    @classmethod
-    def validate_model(cls, value: str | None) -> str | None:
-        return _supported_model(value)
 
     baseline_sha: str | None = Field(
         default=None, pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
@@ -47,7 +35,18 @@ class CreateSessionRequest(BaseModel):
     )
 
     @model_validator(mode="after")
-    def validate_baseline(self):
+    def validate_setup(self):
+        if self.provider is None:
+            provider, model = read_local_settings("HARNESS_PROVIDER", "HARNESS_MODEL")
+            provider = (provider or "").strip().lower() or "ollama"
+            if provider != "ollama" and provider not in CLOUD_PROVIDERS:
+                raise ValueError("HARNESS_PROVIDER must be ollama, openrouter, or deepseek.")
+            self.provider = provider
+            if self.model is None:
+                self.model = (model or "").strip() or None
+                if self.model is None and provider != "ollama":
+                    raise ValueError("Set HARNESS_MODEL to the model ID for the configured cloud provider.")
+        self.model = normalize_model_id(self.provider, self.model)
         if self.repo is not None and self.baseline_sha is None:
             raise ValueError("baseline_sha is required with repo; inspect the workspace first")
         if self.repo is None and (self.baseline_sha is not None or self.exclude_local_changes):
@@ -72,12 +71,7 @@ class CreateMessageRequest(BaseModel):
 class UpdateSessionModelRequest(BaseModel):
     """Body for PATCH /sessions/{session_id}/model."""
 
-    model: str = Field(min_length=1, max_length=200, description="Ollama model ID for subsequent queries.")
-
-    @field_validator("model")
-    @classmethod
-    def validate_model(cls, value: str) -> str:
-        return _supported_model(value) or DEFAULT_MODEL
+    model: str = Field(min_length=1, max_length=200, description="Model ID for the session's current provider.")
 
 
 class CompactSessionResponse(BaseModel):

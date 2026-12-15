@@ -1,0 +1,174 @@
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import BaseModel
+
+from harness.api.app import create_app
+from harness.enums import RoleEnum
+from harness.providers import DeepSeekModel, OpenRouterModel
+from harness.tools import ToolRegistry
+from harness.types import Message, ToolSpec
+
+
+def stream(*chunks, complete=True):
+    events = [": heartbeat\n\n"]
+    events.extend(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+    if complete:
+        events.append("data: [DONE]\n\n")
+    return httpx.Response(200, text="".join(events), headers={"content-type": "text/event-stream"})
+
+
+def choice(delta=None, finish=None):
+    return {"choices": [{"delta": delta or {}, "finish_reason": finish}]}
+
+
+USAGE = {"choices": [], "usage": {"prompt_tokens": 27, "completion_tokens": 5}}
+
+
+@pytest.mark.parametrize("adapter,model", [
+    (OpenRouterModel, "example/reasoning:free"), (DeepSeekModel, "deepseek-flash"),
+])
+def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, tmp_path, adapter, model):
+    monkeypatch.setenv("HARNESS_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv(adapter.api_key_env, raising=False)
+    dotenv_file = tmp_path / ".env"
+    dotenv_file.write_text(
+        f'HARNESS_PROVIDER={adapter.provider}\nHARNESS_MODEL={model}\n{adapter.api_key_env}="test-key"\n'
+    )
+    executed = []
+    requests = []
+    registry = ToolRegistry()
+    registry.register(ToolSpec(
+        "echo", "Echo a test value", {"type": "object", "properties": {"value": {"type": "string"}},
+                                     "required": ["value"]},
+        lambda value: executed.append(value) or value,
+    ))
+    monkeypatch.setattr("harness.api.runtime_factory.build_default_registry", lambda **_: registry)
+    reasoning = ({"reasoning_content": "private replay"}
+                 if adapter is DeepSeekModel else
+                 {"reasoning_details": [{"index": 0, "type": "reasoning.text", "text": "private replay"}]})
+
+    def respond(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": model, "context_length": 64000}]})
+        assert request.headers["authorization"] == "Bearer test-key"
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 1:
+            assert body["model"] == model
+            assert body.get("thinking") == {"type": "enabled"} or body.get("reasoning") == {"enabled": True}
+            return stream(
+                choice(reasoning),
+                choice({"tool_calls": [
+                    {"index": 0, "id": "one", "function": {"name": "echo", "arguments": '{"val'}},
+                    {"index": 1, "id": "two", "function": {"name": "echo", "arguments": '{"val'}},
+                ]}),
+                choice({"tool_calls": [
+                    {"index": 1, "function": {"arguments": 'ue":"second"}'}},
+                    {"index": 0, "function": {"arguments": 'ue":"first"}'}},
+                ]}),
+                choice(finish="tool_calls"), USAGE,
+            )
+        return stream(choice(reasoning), choice({"content": "All "}), choice({"content": "done."}),
+                      choice(finish="stop"), USAGE)
+
+    original_init = adapter.__init__
+    with httpx.Client(transport=httpx.MockTransport(respond)) as upstream:
+        def use_fixture(self, **kwargs):
+            original_init(self, client=upstream, **kwargs)
+        monkeypatch.setattr(adapter, "__init__", use_fixture)
+        with TestClient(create_app()) as client:
+            created = client.post("/sessions", json={})
+            assert created.status_code == 201, created.text
+            path = "/sessions/" + created.json()["id"]
+            response = client.post(f"{path}/messages", json={"content": "Echo both values."})
+            assert '"delta": "All "' in response.text
+            assert "private replay" not in response.text
+            assert executed == ["first", "second"]
+            assert [item["tool_call_id"] for item in requests[1]["messages"] if item["role"] == "tool"] == ["one", "two"]
+        with TestClient(create_app()) as client:
+            public = client.get(path).json()
+            assert public["input_tokens"] == 54
+            assert public["output_tokens"] == 10
+            assert public["messages"][1]["usage"]["input_tokens"] == 27
+            assert public["context"]["count_source"] == "provider_reported_usage"
+            assert "private replay" not in json.dumps(public)
+            response = client.post(f"{path}/messages", json={"content": "Continue."})
+            assert '"status": "ok"' in response.text
+            replayed = [item for item in requests[2]["messages"] if item["role"] == "assistant"]
+            assert len(replayed) == 2
+            assert all(all(item[key] == value for key, value in reasoning.items()) for item in replayed)
+    assert "private replay" in next(tmp_path.rglob("transcript.jsonl")).read_text()
+
+
+def test_cloud_key_precedence(monkeypatch, tmp_path):
+    dotenv_file = tmp_path / ".env"
+    dotenv_file.write_text("OPENROUTER_API_KEY=file-key\n")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
+    with httpx.Client() as client:
+        assert OpenRouterModel(model="example/model", client=client).api_key == "env-key"
+        assert OpenRouterModel(model="example/model", client=client, api_key="explicit-key").api_key == "explicit-key"
+
+
+@pytest.mark.parametrize("adapter", [OpenRouterModel, DeepSeekModel])
+def test_structured_call_uses_model_override_and_reports_usage(adapter):
+    class Extracted(BaseModel):
+        label: str
+
+    messages = [Message(role=RoleEnum.USER, content="Extract a label")]
+    sent = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        return stream(choice({"content": '{"label":'}), choice({"content": '"example"}'}),
+                      choice(finish="stop"), USAGE)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        model = adapter(model="default-model", client=client, api_key="test-key")
+        result = model.generate_structured(messages, Extracted, model="other-model")
+    assert result.value == Extracted(label="example")
+    assert result.usage.output_tokens == 5
+    assert sent[0]["model"] == "other-model"
+    if adapter is DeepSeekModel:
+        assert sent[0]["response_format"]["type"] == "json_object"
+        assert "properties" in sent[0]["messages"][0]["content"]
+    else:
+        assert sent[0]["response_format"]["json_schema"]["schema"] == Extracted.model_json_schema()
+
+
+def test_truncated_tool_stream_never_returns_a_proposal():
+    registry = ToolRegistry()
+    registry.register(ToolSpec("echo", "Echo", {"type": "object"}, lambda: None))
+    response = stream(choice({"tool_calls": [
+        {"index": 0, "id": "one", "function": {"name": "echo", "arguments": "{}"}},
+    ]}), choice(finish="tool_calls"), complete=False)
+    with httpx.Client(transport=httpx.MockTransport(lambda _: response)) as client:
+        model = DeepSeekModel(model="deepseek-flash", registry=registry, client=client, api_key="test-key")
+        with pytest.raises(RuntimeError, match="ended before completion"):
+            model.generate([Message(role=RoleEnum.USER, content="Echo")])
+
+
+def test_preflight_counts_the_serialized_request_and_reserves_output():
+    requests = []
+
+    def catalog(request):
+        requests.append(request.method)
+        return httpx.Response(200, json={"data": [{"id": "example/small", "context_length": 4100}]})
+
+    with httpx.Client(transport=httpx.MockTransport(catalog)) as client:
+        model = OpenRouterModel(model="example/small", api_key="test-key", client=client)
+        messages = [Message(role=RoleEnum.USER, content="Estimate my input.")]
+        initial = model.estimate_prompt(messages)
+        model.registry.register(ToolSpec("echo", "Echo a tool input", {"type": "object"}, lambda: None))
+        estimate = model.estimate_prompt(messages)
+        snapshots = []
+        assert model.preflight(messages, snapshots.append)
+
+    assert requests == ["GET"]
+    assert estimate.input_tokens > initial.input_tokens
+    assert snapshots[0].count_source == "request_utf8_estimate"
+    assert snapshots[0].input_tokens == estimate.input_tokens
+    assert snapshots[0].context_window == 4100

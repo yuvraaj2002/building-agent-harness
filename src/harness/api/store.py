@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from uuid import uuid4
 
+from harness.providers.registry import normalize_model_id
 from harness.session_events.events import RuntimeEvent, SessionEvent, SessionEventHandler, SessionEventType
 from harness.session_events.replay import replay_session
 from harness.session_events.transcript import Transcript, TranscriptStore
@@ -126,7 +127,10 @@ class SessionStore:
             session = replay_session(transcript, session_id)
             if session is None:
                 return None
-            session.model = model
+            selected_model = normalize_model_id(session.provider, model)
+            if session.provider != "ollama" and session.messages and selected_model != session.model:
+                raise ValueError("Start a new session to change the model of an existing cloud conversation.")
+            session.model = selected_model
             session.context = None
             session.touch()
             self.save(session, handler=SessionEventHandler(transcript, session_id=session.id))

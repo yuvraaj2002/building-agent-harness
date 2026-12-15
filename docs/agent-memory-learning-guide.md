@@ -19,7 +19,7 @@ A conversation log can outlive a session without becoming part of every future p
 | Existing component | Where to look | How it fits |
 | --- | --- | --- |
 | JSONL session history | [Session store](../src/harness/api/store.py) · [Transcript](../src/harness/session_events/transcript.py) | JSONL records the events used to restore messages, metadata, and context. |
-| Runtime and model adapter | [Agent runtime](../src/harness/runtime.py) · [Ollama adapter](../src/harness/providers/ollama_model.py) | The runtime assembles history and adds the selected skill for this turn. Ollama renders the request with tool definitions. Preflight counts that rendered prompt before each model call, including after tool results. |
+| Runtime and model adapter | [Agent runtime](../src/harness/runtime.py) · [Ollama adapter](../src/harness/providers/ollama.py) | The runtime assembles history and adds the selected skill for this turn. Ollama renders the request with tool definitions. Preflight counts that rendered prompt before each model call, including after tool results. |
 | Compaction preview | [Context compactor](../src/harness/memory/context_compaction.py) · [Runtime factory](../src/harness/api/runtime_factory.py) | The runtime can pause and generate a structured preview. Applying the summary to future prompts and continuing the same session is the first implementation milestone. |
 
 Use the [current context configuration](../src/harness/memory/context_config.py) and the active Ollama allocation for live settings. The [compaction guide](context-compaction-learning-guide.md) is the deeper companion for session compaction and includes historical settings.

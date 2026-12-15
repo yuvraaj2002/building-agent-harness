@@ -37,6 +37,33 @@ def test_create_session_reopens_from_only_jsonl() -> None:
         assert fetched.json() == body
 
 
+def test_new_session_defaults_allow_override_and_leave_saved_selections_intact(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text("HARNESS_PROVIDER=openrouter\nHARNESS_MODEL=example/model:free\n")
+    with TestClient(create_app()) as client:
+        first = client.post("/sessions", json={})
+        assert first.status_code == 201
+        saved = first.json()
+        assert (saved["provider"], saved["model"]) == ("openrouter", "example/model:free")
+
+        monkeypatch.setenv("HARNESS_PROVIDER", "deepseek")
+        monkeypatch.setenv("HARNESS_MODEL", "deepseek-flash")
+        second = client.post("/sessions", json={}).json()
+        assert (second["provider"], second["model"]) == ("deepseek", "deepseek-flash")
+        assert client.get(f"/sessions/{saved['id']}").json() == saved
+
+        explicit = client.post("/sessions", json={"provider": "ollama", "model": DEFAULT_MODEL}).json()
+        assert (explicit["provider"], explicit["model"]) == ("ollama", DEFAULT_MODEL)
+
+
+def test_cloud_default_requires_model_id(tmp_path):
+    (tmp_path / ".env").write_text("HARNESS_PROVIDER=deepseek\n")
+    with TestClient(create_app()) as client:
+        response = client.post("/sessions", json={})
+        assert response.status_code == 422
+        assert "Set HARNESS_MODEL" in response.text
+
+
 def test_create_session_with_repo(tmp_path: Path) -> None:
     repo = tmp_path / "workspace"
     repo.mkdir()

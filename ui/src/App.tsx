@@ -137,7 +137,7 @@ function WorkspaceDialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (saving || !values.model.trim() || !currentInspection?.head || inspecting || (currentInspection.dirty && !excludeChanges)) return;
+          if (saving || !currentInspection?.head || inspecting || (currentInspection.dirty && !excludeChanges)) return;
           setSaving(true);
           setError("");
           void onSave({ ...values, repo: currentInspection.repository_root }, currentInspection.head, excludeChanges)
@@ -188,11 +188,6 @@ function WorkspaceDialog({
               ? "Choose a folder on this Mac, or paste a path. The harness server must be running locally."
               : "A local directory accessible to the harness server."}
           </small>
-        </div>
-        <div className="settings-field">
-          <label htmlFor="setup-model">Ollama model</label>
-          <input id="setup-model" required disabled={saving} value={values.model} readOnly />
-          <small>Harness currently uses LiquidAI LFM 2.5 through your local Ollama.</small>
         </div></>}
         <div className="inspection" aria-live="polite">
           {inspecting && <p>Inspecting repository…</p>}
@@ -221,7 +216,7 @@ function WorkspaceDialog({
           <button type="button" className="secondary-button" disabled={saving} onClick={onClose}>
             Cancel
           </button>
-          <button className="primary-button" disabled={saving || inspecting || !values.model.trim() || !currentInspection?.head || (currentInspection.dirty && !excludeChanges)}>
+          <button className="primary-button" disabled={saving || inspecting || !currentInspection?.head || (currentInspection.dirty && !excludeChanges)}>
             {saving ? "Creating workspace…" : "Start from this commit"}
             <ArrowRight size={14} />
           </button>
@@ -367,7 +362,7 @@ export default function App() {
   };
   const createWorkspace = async (values: Preferences, baseline: string, excludeChanges: boolean) => {
     if (!(await newSession({
-      repo: values.repo, model: values.model.trim(),
+      repo: values.repo,
       baseline_sha: baseline, exclude_local_changes: excludeChanges,
     }))) throw new Error("Could not create the session. Check the connection and recheck the repository before retrying.");
     setDraft("");
@@ -729,7 +724,7 @@ export default function App() {
         />
       )}
       {modelDialogOpen && session && (
-        <ModelDialog model={currentModel} onClose={() => setModelDialogOpen(false)}
+        <ModelDialog model={currentModel} provider={session.provider} onClose={() => setModelDialogOpen(false)}
           onSelect={(model) => changeSessionModel(session.id, model)} />
       )}
       {deleteTarget && (
@@ -756,7 +751,6 @@ export default function App() {
           preferences={{
             ...preferences,
             repo: selectedWorkspace ?? currentRepo,
-            model: currentModel,
           }}
           onSave={createWorkspace}
           onClose={() => { setWorkspaceOpen(null); setSelectedWorkspace(null); }}

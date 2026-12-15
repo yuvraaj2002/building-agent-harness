@@ -23,7 +23,7 @@ function KeyPreview({ name }: { name: string }) {
           {visible ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>
       </div>
-      <small id="key-note">Preview only. The key stays here until you close this panel. Chats still use Ollama.</small>
+      <small id="key-note">Preview only. Configure OpenRouter or DeepSeek in the backend’s .env for local testing.</small>
     </div>
   );
 }
@@ -38,7 +38,6 @@ export function ProviderPreview() {
         <div className="preference-row">
           <span className="provider-symbol"><img src="/providers/ollama.png" alt="" /></span>
           <span><strong>Ollama</strong><small>LiquidAI LFM 2.5 · Runs on this device</small></span>
-          <span className="provider-default">Default</span>
         </div>
       </div>
       <h3>Cloud providers <small>Preview</small></h3>
