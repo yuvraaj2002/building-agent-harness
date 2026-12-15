@@ -17,7 +17,6 @@ export function ContextMeter({
   const latest = session?.messages.findLast(
     (message) => message.role === "assistant" && message.usage != null,
   );
-  const measurementKey = `${session?.id}:${latest?.id}:${latest?.usage?.input_tokens}:${latest?.usage?.output_tokens}`;
   const snapshot = session?.context?.model === model ? session.context : null;
   const limit = snapshot?.context_window ?? null;
   const usage = latest?.usage;

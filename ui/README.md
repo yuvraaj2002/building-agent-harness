@@ -25,8 +25,9 @@ Open http://127.0.0.1:5173. Vite proxies `/api` to `127.0.0.1:8000`.
 `VITE_API_BASE` overrides that URL. Harness uses configured DeepSeek or OpenRouter models.
 Configure the workspace path in Settings. Model step and
 run-time limits stay on the API.
-Choose the model directly in the composer. Save the selected provider key with
-`POST /providers/keys`, or supply it in the backend `.env`.
+Choose the model directly in the composer. Save or replace an OpenRouter or
+DeepSeek key under **Settings → Providers**. The backend stores keys in the OS
+keyring and still accepts keys from its `.env` for providers without a saved key.
 
 ## Features
 

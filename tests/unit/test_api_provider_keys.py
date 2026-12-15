@@ -168,3 +168,21 @@ def test_rejects_cross_origin_and_non_json_writes(credential_api):
     with TestClient(create_app(), base_url="http://localhost:8000", client=("192.0.2.1", 12345)) as remote:
         assert remote.post("/providers/keys", json=payload).status_code == 403
     assert not vault.keys
+
+
+@pytest.mark.parametrize("origin", ["tauri://localhost", "http://tauri.localhost"])
+def test_desktop_ui_can_save_provider_keys(credential_api, origin):
+    client, vault = credential_api
+    preflight = client.options("/providers/keys", headers={
+        "Origin": origin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+    })
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == origin
+    response = client.post("/providers/keys", headers={"Origin": origin}, json={
+        "provider": "deepseek", "apiKey": "desktop-test-key",
+        "baseUrl": "http://localhost:9090/v1", "validate": False,
+    })
+    assert response.status_code == 200
+    assert list(vault.keys.values()) == ["desktop-test-key"]

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, Boxes, Palette, ShieldCheck, SlidersHorizontal, Keyboard, Check, Moon, Sun } from "lucide-react";
-import { ProviderPreview } from "./ProviderPreview";
+import { ProviderSettings } from "./ProviderSettings";
 import "../styles/settings.css";
 
 const sections = [
@@ -124,7 +124,7 @@ export function SettingsScreen({ theme, setTheme, onClose }: {
         }}>
           <div className="preferences-pane">
             <h2>{page}</h2>
-            {page === "Providers" && <ProviderPreview />}
+            {page === "Providers" && <ProviderSettings />}
             {page === "Appearance" && <>
               <p>Choose how Harness looks on this device.</p>
               <div className="theme-samples">

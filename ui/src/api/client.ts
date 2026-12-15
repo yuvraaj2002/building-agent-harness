@@ -1,10 +1,11 @@
 import { readSseStream } from "./sse";
 import type { ApiSession, CompactSessionResponse, ModelContext, SessionContextResponse, SseEvent } from "./types";
+import { isTauri } from "../desktop";
 
 /** Vite proxies `/api` → FastAPI; override with VITE_API_BASE for direct hits. */
 const API_BASE =
   (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") ||
-  "/api";
+  (import.meta.env.PROD && isTauri() ? "http://127.0.0.1:8000" : "/api");
 
 async function parseError(response: Response): Promise<string> {
   try {
@@ -16,6 +17,33 @@ async function parseError(response: Response): Promise<string> {
     /* ignore */
   }
   return `${response.status} ${response.statusText}`;
+}
+
+export type KeyProvider = "deepseek" | "openrouter";
+
+export async function saveProviderKey(input: {
+  provider: KeyProvider;
+  apiKey: string;
+  baseUrl?: string;
+  validate?: boolean;
+}): Promise<void> {
+  const url = new URL(`${API_BASE}/providers/keys`, window.location.href);
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+    throw new Error("API keys can only be saved through the local Harness backend.");
+  }
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+    redirect: "error",
+  }).catch(() => {
+    throw new Error("Could not reach the Harness backend. Check that it is running and try again.");
+  });
+  if (!response.ok) throw new Error(await parseError(response));
+  const result = await response.json().catch(() => null);
+  if (result?.ok !== true || result.provider !== input.provider || typeof result.keyRef !== "string") {
+    throw new Error("The Harness backend did not confirm that the API key was saved.");
+  }
 }
 
 export async function createSession(opts: {
