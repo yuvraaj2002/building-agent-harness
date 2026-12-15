@@ -38,16 +38,12 @@ export function ModelDialog({ model, provider, onClose, onSelect }: {
       onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}
       onClick={(event) => { if (event.target === dialog.current && !saving) onClose(); }}>
       <div className="dialog-heading">
-        <div><span className="eyebrow">CURRENT SESSION</span><h2 id={titleId}>{provider === "ollama" ? "Choose a model" : "Model"}</h2></div>
+        <div><span className="eyebrow">CURRENT SESSION</span><h2 id={titleId}>Model</h2></div>
         <button className="icon-button" onClick={onClose} aria-label="Close model dialog" disabled={saving}><X size={18} /></button>
       </div>
-      {provider !== "ollama" ? (
-        <>
+      <>
           <p>{provider} · {model}</p>
-          <p>To use a different model, update the backend’s .env and start a new chat.</p>
-        </>
-      ) : (
-        <>
+          <p>Choose a supported cloud model for this session’s next queries.</p>
           <p>Which model do you want to use for this session’s next queries? Earlier messages stay in the conversation.</p>
           <div className="model-dialog-options" role="radiogroup" aria-label="Available models">
             {options.map((option) => (
@@ -66,8 +62,7 @@ export function ModelDialog({ model, provider, onClose, onSelect }: {
               {saving ? "Saving…" : "Use model"}
             </button>
           </div>
-        </>
-      )}
+      </>
     </dialog>
   );
 }

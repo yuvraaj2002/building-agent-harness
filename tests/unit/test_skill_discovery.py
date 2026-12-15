@@ -73,7 +73,9 @@ def test_runtime_keeps_unselected_skills_out_of_model_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from harness.api.runtime_factory import build_runtime_for_session
+    from harness.enums import RoleEnum
     from harness.types import Session
+    from harness.types.message import Message
 
     directory = tmp_path / "review-changes"
     directory.mkdir()
@@ -85,7 +87,7 @@ def test_runtime_keeps_unselected_skills_out_of_model_request(
 
     _, model, _ = build_runtime_for_session(Session(id="skills-test"))
     try:
-        body = model.request_body([])
+        body = model._request([Message(role=RoleEnum.USER, content="Inspect the workspace.")], model.model, None)
         prompt = body["messages"][0]["content"]
         assert "Review changes." not in prompt
         assert "Detailed instructions." not in prompt

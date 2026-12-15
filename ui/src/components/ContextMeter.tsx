@@ -1,6 +1,4 @@
-import { useEffect, useId, useState } from "react";
-import { getModelContext } from "../api/client";
-import type { ModelContext } from "../api/types";
+import { useId } from "react";
 import type { Session } from "../types";
 
 export function ContextMeter({
@@ -12,42 +10,16 @@ export function ContextMeter({
   model: string;
   busy: boolean;
 }) {
-  const [context, setContext] = useState<ModelContext | null>(null);
   const detailId = useId();
-  const cloud = session != null && session.provider !== "ollama";
+  const cloud = true;
   // A whole session's cumulative usage double-counts history. Only the latest
   // model invocation can be used for a recent context footprint measurement.
   const latest = session?.messages.findLast(
     (message) => message.role === "assistant" && message.usage != null,
   );
   const measurementKey = `${session?.id}:${latest?.id}:${latest?.usage?.input_tokens}:${latest?.usage?.output_tokens}`;
-  useEffect(() => {
-    if (busy || cloud) return;
-    let alive = true;
-    const refresh = () => {
-      void getModelContext(model)
-        .then((result) => {
-          if (alive) setContext(result);
-        })
-        .catch(() => {
-          if (alive)
-            setContext({
-              model,
-              active_context_length: null,
-              model_context_length: null,
-              status: "unavailable",
-            });
-        });
-    };
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => {
-      alive = false;
-      window.removeEventListener("focus", refresh);
-    };
-  }, [model, measurementKey, busy, cloud]);
   const snapshot = session?.context?.model === model ? session.context : null;
-  const limit = snapshot?.context_window ?? (!cloud && context?.model === model ? context.active_context_length : null);
+  const limit = snapshot?.context_window ?? null;
   const usage = latest?.usage;
   const measured = snapshot != null || (
     usage?.complete === true && usage.input_tokens != null && usage.output_tokens != null
@@ -128,21 +100,10 @@ export function ContextMeter({
           <span>{count(session?.output_tokens)}</span>
         </span>
         <span className="context-note">
-          {cloud ? (
-            paused ? "The estimated prompt and output reserve exceed the model context window."
-              : preflight ? "Estimated from the serialized request."
-              : limit ? "Latest usage is provider-reported. Capacity comes from model metadata."
-              : "Model capacity is unavailable."
-          ) : (
-            <>
-              {paused ? "Paused: compaction is required before more generation. " : ""}
-              {preflight
-                ? "Full next-request count uses the model tokenizer on Ollama’s rendered prompt. "
-                : "Footprint = latest input + output, not cumulative usage. New messages and tool results may change the next prompt. "}
-              {!limit ? "Active capacity is unavailable until measured. " : "Uses the verified active allocation. "}
-              {snapshot ? "Compaction is checked against the full input before each model call." : "Send a message to measure usage."}
-            </>
-          )}
+          {paused ? "The estimated prompt and output reserve exceed the model context window."
+            : preflight ? "Estimated from the serialized request."
+            : limit ? "Latest usage is provider-reported. Capacity comes from model metadata."
+            : "Model capacity is unavailable."}
         </span>
       </span>
     </span>

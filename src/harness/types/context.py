@@ -17,7 +17,7 @@ class ContextSnapshot(BaseModel):
     reserved_output: int = Field(default=0, ge=0)
     threshold_tokens: int = Field(gt=0)
     measurement: Literal["preflight", "last_call"] = "preflight"
-    count_source: str = "model_tokenizer_on_ollama_rendered_prompt"
+    count_source: str = "provider_request_estimate"
     compaction_required: bool = False
     # Accept the previous reason when loading historical session snapshots.
     reason: Literal["occupancy_threshold", "input_budget_exceeded"] | None = None

@@ -1,22 +1,16 @@
 import httpx
 
-from harness.providers import ContextPreflight, Model, OllamaModel, OpenRouterModel, PromptEstimator, StructuredModel
+from harness.providers import ContextPreflight, Model, OpenRouterModel, PromptEstimator, StructuredModel
 
 
 def test_provider_capabilities_are_separate_from_base_model_contract():
-    ollama = OllamaModel(client=httpx.Client())
     cloud = OpenRouterModel(model="example/model", api_key="test-key", client=httpx.Client())
     try:
-        assert isinstance(ollama, Model)
-        assert isinstance(ollama, ContextPreflight)
-        assert isinstance(ollama, StructuredModel) is False
-
         assert isinstance(cloud, Model)
         assert isinstance(cloud, ContextPreflight)
         assert isinstance(cloud, PromptEstimator)
         assert isinstance(cloud, StructuredModel)
     finally:
-        ollama.close()
         cloud.close()
 
 

@@ -1,8 +1,9 @@
-export const DEFAULT_MODEL = "LiquidAI/lfm2.5-1.2b-instruct:latest";
+export const DEFAULT_PROVIDER = "deepseek";
+export const DEFAULT_MODEL = "deepseek-flash";
 export const MODEL_OPTIONS = [
   {
-    id: "LiquidAI/lfm2.5-1.2b-instruct:latest",
-    label: "LiquidAI LFM 2.5 · 1.2B",
+    id: "deepseek-flash",
+    label: "DeepSeek Flash",
   },
 ];
 export const TOOLS = ["list_files", "read_file", "search_files", "git_diff"];

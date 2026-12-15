@@ -10,7 +10,7 @@ from harness.types import Message, Session, ToolCall
 
 
 def model_with_tool_reply():
-    """Test-only responses; production always uses the Ollama adapter."""
+    """Test-only responses; production uses a configured cloud adapter."""
     responses = iter([
         Message(role=RoleEnum.ASSISTANT, tool_calls=[
             ToolCall(id="call_1", name="list_files", arguments={"path": "."}),

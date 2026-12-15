@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from harness.local_env import read_local_settings
 from harness.memory.context_compaction import ContextCompaction
-from harness.providers.registry import CLOUD_PROVIDERS, normalize_model_id
+from harness.providers.registry import CLOUD_PROVIDERS, DEFAULT_MODEL, DEFAULT_PROVIDER, normalize_model_id
 from harness.runtime import DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
 from harness.types import Session
 from harness.types.context import ContextSnapshot
@@ -13,8 +13,8 @@ from harness.types.context import ContextSnapshot
 class CreateSessionRequest(BaseModel):
     """Body for POST /sessions."""
 
-    provider: Literal["ollama", "openrouter", "deepseek"] | None = Field(
-        default=None, description="Provider for this session. Defaults to HARNESS_PROVIDER or Ollama.",
+    provider: Literal["openrouter", "deepseek"] | None = Field(
+        default=None, description="Cloud provider for this session. Defaults to HARNESS_PROVIDER or DeepSeek.",
     )
     repo: str | None = Field(
         default=None, min_length=1, max_length=4096,
@@ -38,13 +38,15 @@ class CreateSessionRequest(BaseModel):
     def validate_setup(self):
         if self.provider is None:
             provider, model = read_local_settings("HARNESS_PROVIDER", "HARNESS_MODEL")
-            provider = (provider or "").strip().lower() or "ollama"
-            if provider != "ollama" and provider not in CLOUD_PROVIDERS:
-                raise ValueError("HARNESS_PROVIDER must be ollama, openrouter, or deepseek.")
+            provider = (provider or "").strip().lower() or DEFAULT_PROVIDER
+            if provider not in CLOUD_PROVIDERS:
+                raise ValueError("HARNESS_PROVIDER must be openrouter or deepseek.")
             self.provider = provider
             if self.model is None:
-                self.model = (model or "").strip() or None
-                if self.model is None and provider != "ollama":
+                self.model = (model or "").strip() or (
+                    DEFAULT_MODEL if provider == DEFAULT_PROVIDER else None
+                )
+                if self.model is None:
                     raise ValueError("Set HARNESS_MODEL to the model ID for the configured cloud provider.")
         self.model = normalize_model_id(self.provider, self.model)
         if self.repo is not None and self.baseline_sha is None:

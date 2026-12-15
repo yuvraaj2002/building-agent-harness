@@ -27,7 +27,7 @@ class Session(BaseModel):
         description="UTC time of the last message append or metadata change.",
     )
     provider: str = Field(
-        default="ollama",
+        default="deepseek",
         description="Provider integration selected for subsequent model calls.",
     )
     model: str | None = Field(

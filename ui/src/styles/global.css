@@ -840,7 +840,7 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   object-fit: contain;
   flex: none;
 }
-:root[data-theme="dark"] .turn-source img:is([alt="ollama"], [alt="openrouter"], [alt="openai"]) {
+:root[data-theme="dark"] .turn-source img:is([alt="openrouter"], [alt="openai"]) {
   filter: invert(1);
 }
 .turn-footer .icon-button {

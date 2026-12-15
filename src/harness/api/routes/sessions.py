@@ -18,8 +18,7 @@ from harness.api.schemas import (
 )
 from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
-from harness.memory.context_management import ContextCountingUnavailable
-from harness.providers import OllamaModel
+from harness.runtime import ContextCountingUnavailable
 from harness.providers.chat_completion import ChatCompletionModel
 from harness.session_events.events import (
     RuntimeEvent,
@@ -168,7 +167,7 @@ def compact_session(
         raise HTTPException(502, str(exc)) from exc
     finally:
         try:
-            if isinstance(model, (OllamaModel, ChatCompletionModel)):
+            if isinstance(model, ChatCompletionModel):
                 model.close()
         finally:
             store.end_run(session_id)
@@ -263,7 +262,7 @@ def post_message(
                 handler.finish_error(exc, {"run_id": run_id, "status": "error", "usage": None})
         finally:
             try:
-                if isinstance(model, (OllamaModel, ChatCompletionModel)):
+                if isinstance(model, ChatCompletionModel):
                     model.close()
             finally:
                 store.end_run(session_id)
@@ -289,7 +288,7 @@ def post_message(
             runtime.wait_for_idle()
         finally:
             try:
-                if isinstance(model, (OllamaModel, ChatCompletionModel)):
+                if isinstance(model, ChatCompletionModel):
                     model.close()
             finally:
                 store.end_run(session_id)

@@ -3,10 +3,10 @@ from harness.providers.model_protocol import (
 )
 from harness.providers.deepseek import DeepSeekModel
 from harness.providers.openrouter import OpenRouterModel
-from harness.providers.ollama import DEFAULT_HOST, DEFAULT_MODEL, OllamaModel
+from harness.providers.registry import DEFAULT_MODEL, DEFAULT_PROVIDER
 
 __all__ = [
-    "DEFAULT_HOST",
+    "DEFAULT_PROVIDER",
     "DEFAULT_MODEL",
     "Model",
     "ContextPreflight",
@@ -16,5 +16,4 @@ __all__ = [
     "StructuredResult",
     "DeepSeekModel",
     "OpenRouterModel",
-    "OllamaModel",
 ]

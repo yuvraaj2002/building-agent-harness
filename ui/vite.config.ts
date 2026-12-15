@@ -25,7 +25,7 @@ export default defineConfig({
         target: "http://127.0.0.1:8000",
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ""),
-        // Keep POST SSE streams open (Ollama runs can take a while after run_started).
+        // Keep POST SSE streams open while a cloud run is active.
         timeout: 0,
         proxyTimeout: 0,
       },

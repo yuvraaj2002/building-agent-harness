@@ -20,11 +20,11 @@ npm run dev
 ```
 
 Open http://127.0.0.1:5173. Vite proxies `/api` to `127.0.0.1:8000`.
-`VITE_API_BASE` overrides that URL. Harness currently uses
-`LiquidAI/lfm2.5-1.2b-instruct:latest`. Configure the workspace path in Settings. Model step and
+`VITE_API_BASE` overrides that URL. Harness uses configured DeepSeek or OpenRouter models.
+Configure the workspace path in Settings. Model step and
 run-time limits stay on the API.
-Choose the model directly in the composer. Ollama must be running with the chosen
-model installed.
+Choose the model directly in the composer. Configure the selected provider key in
+the backend `.env`.
 
 ## Features
 
@@ -34,8 +34,7 @@ model installed.
 - Streaming answers/thinking, expandable tool arguments/results, and copyable code.
 - The API enforces model-step and run-time limits. The UI shows the stop notice
   when a run hits one.
-- Composer context meter with the last measured input/output footprint against
-  the active Ollama allocation. Hover/focus shows details and cumulative session
+- Composer context meter with the latest provider-reported input/output footprint. Hover/focus shows details and cumulative session
   usage separately; unmeasured/unloaded capacities stay unknown.
 - Provider-reported input/output/total tokens below each completed turn, summed
   across its model calls. Partial and unavailable usage are labelled explicitly.
@@ -83,7 +82,7 @@ npm run lint
 
 Browser smoke checks:
 
-1. Start Ollama and select an installed tool-capable model in the composer. Ask it to
+1. Configure a cloud provider and select its model in the composer. Ask it to
    list the workspace files and expand the tool activity to inspect real arguments
    and results. The response should finish and return to Ready.
 2. Change the model or workspace: a new chat should open. Reload to restore
@@ -103,7 +102,7 @@ npm run desktop
 ```
 
 In another terminal, from the repository root, start the harness API with `uv run harness`.
-Ollama must be running. Settings shows **Choose**, which opens the macOS folder picker
+The selected cloud provider must be configured. Settings shows **Choose**, which opens the macOS folder picker
 and fills the workspace path. The browser at http://127.0.0.1:5173 still works; that
 page has no system folder picker.
 

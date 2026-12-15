@@ -23,7 +23,7 @@ def test_create_session_reopens_from_only_jsonl() -> None:
         body = response.json()
         assert body["id"]
         assert body["model"] == DEFAULT_MODEL
-        assert body["provider"] == "ollama"
+        assert body["provider"] == "deepseek"
         assert body["messages"] == []
         assert body["input_tokens"] == 0
         assert body["output_tokens"] == 0
@@ -52,16 +52,17 @@ def test_new_session_defaults_allow_override_and_leave_saved_selections_intact(t
         assert (second["provider"], second["model"]) == ("deepseek", "deepseek-flash")
         assert client.get(f"/sessions/{saved['id']}").json() == saved
 
-        explicit = client.post("/sessions", json={"provider": "ollama", "model": DEFAULT_MODEL}).json()
-        assert (explicit["provider"], explicit["model"]) == ("ollama", DEFAULT_MODEL)
+        unsupported = client.post("/sessions", json={"provider": "local", "model": DEFAULT_MODEL})
+        assert unsupported.status_code == 422
 
 
-def test_cloud_default_requires_model_id(tmp_path):
+def test_default_cloud_provider_supplies_model_id(tmp_path):
     (tmp_path / ".env").write_text("HARNESS_PROVIDER=deepseek\n")
     with TestClient(create_app()) as client:
         response = client.post("/sessions", json={})
-        assert response.status_code == 422
-        assert "Set HARNESS_MODEL" in response.text
+        assert response.status_code == 201
+        assert response.json()["provider"] == "deepseek"
+        assert response.json()["model"] == DEFAULT_MODEL
 
 
 def test_create_session_with_repo(tmp_path: Path) -> None:
@@ -73,7 +74,7 @@ def test_create_session_with_repo(tmp_path: Path) -> None:
     with TestClient(app) as client:
         response = client.post(
             "/sessions",
-            json={"repo": str(repo), "baseline_sha": sha, "model": DEFAULT_MODEL},
+            json={"repo": str(repo), "baseline_sha": sha, "provider": "deepseek", "model": DEFAULT_MODEL},
         )
         assert response.status_code == 201
         body = response.json()

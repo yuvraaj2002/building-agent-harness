@@ -9,7 +9,6 @@ from typing import TypeVar
 
 from harness.enums import RoleEnum
 from harness.memory.context_compaction import ContextCompaction
-from harness.memory.context_management import ContextCountingUnavailable
 from harness.providers.model_protocol import Model
 from harness.session_events.events import RuntimeEvent, SessionEventType
 from harness.tools import ToolRegistry
@@ -19,6 +18,10 @@ from harness.types.context import ContextSnapshot
 EventSink = Callable[[RuntimeEvent], None]
 ContextPreflight = Callable[[list[Message], Callable[[ContextSnapshot], None]], bool]
 CompactionPreview = Callable[[list[Message], ContextSnapshot], ContextCompaction | None]
+
+
+class ContextCountingUnavailable(RuntimeError):
+    """The selected provider cannot measure or compact the current request."""
 T = TypeVar("T")
 DEFAULT_MAX_STEPS = 20
 DEFAULT_MAX_RUN_SECONDS = 300.0
@@ -214,7 +217,7 @@ class AgentRuntime:
                 on_event(RuntimeEvent(type=event_type, data=data))
 
         def on_token(kind: str, delta: str) -> None:
-            # Also abort cooperative providers (Ollama closes its stream when this
+            # Also abort cooperative providers (cloud adapters close their stream when this
             # raises). Suppress callbacks from late, uncooperative model responses.
             with event_lock:
                 if closed or time.monotonic() >= expires_at:

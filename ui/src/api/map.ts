@@ -102,7 +102,7 @@ export function mapApiSession(api: ApiSession, titleHint?: string): Session {
     id: api.id,
     title: titleHint ?? deriveTitle(messages),
     provider: api.provider,
-    model: api.model?.trim() || "LiquidAI/lfm2.5-1.2b-instruct:latest",
+    model: api.model?.trim() || "deepseek-flash",
     messages,
     workspace: api.workspace ?? undefined,
     source_repo: api.source_repo ?? undefined,

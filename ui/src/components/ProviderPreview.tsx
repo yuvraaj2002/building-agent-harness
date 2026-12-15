@@ -32,14 +32,7 @@ export function ProviderPreview() {
   const [expanded, setExpanded] = useState("OpenRouter");
   return (
     <>
-      <p>Manage local models and explore cloud connections.</p>
-      <h3>Local provider</h3>
-      <div className="preference-group">
-        <div className="preference-row">
-          <span className="provider-symbol"><img src="/providers/ollama.png" alt="" /></span>
-          <span><strong>Ollama</strong><small>LiquidAI LFM 2.5 · Runs on this device</small></span>
-        </div>
-      </div>
+      <p>Configure a supported cloud connection in the backend environment.</p>
       <h3>Cloud providers <small>Preview</small></h3>
       <div className="preference-group">
         {cloudProviders.map(({ name, detail }) => {

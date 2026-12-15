@@ -12,7 +12,7 @@ from harness.prompts.context_compaction_prompt import (
     CONTEXT_COMPACTION_SYSTEM_PROMPT,
     CONTEXT_COMPACTION_USER_PROMPT,
 )
-from harness.providers.ollama import OllamaModel
+from harness.providers.model_protocol import Model, PromptEstimator, StructuredModel
 from harness.types.message import Message
 
 
@@ -68,9 +68,11 @@ class ContextCompaction(BaseModel):
 
 
 class ContextCompactor:
-    """Summarize a caller-selected transcript prefix through the shared Ollama engine."""
+    """Summarize a caller-selected transcript prefix through provider capabilities."""
 
-    def __init__(self, engine: OllamaModel, *, model: str) -> None:
+    def __init__(self, engine: Model, *, model: str) -> None:
+        if not isinstance(engine, PromptEstimator) or not isinstance(engine, StructuredModel):
+            raise TypeError("Context compaction requires prompt estimation and structured generation")
         self.engine = engine
         self.model = model
 
@@ -118,13 +120,10 @@ class ContextCompactor:
                 boundaries.append(len(messages))
 
         for cut in reversed(boundaries):
-            body = self.engine.request_body(
-                self._prompt_messages(messages[:cut]),
-                model=self.model,
-                system_prompt=system_prompt,
-                response_schema=ContextCompaction,
+            estimate = self.engine.estimate_prompt(
+                self._prompt_messages(messages[:cut]), model=self.model, response_schema=ContextCompaction,
             )
-            tokens = count_tokens(self.engine.render_prompt(body))
+            tokens = estimate.input_tokens
             if tokens < 0:
                 raise ValueError("Rendered prompt token count cannot be negative")
             if tokens <= input_budget:
@@ -137,12 +136,9 @@ class ContextCompactor:
         *,
         system_prompt: str = CONTEXT_COMPACTION_SYSTEM_PROMPT,
     ) -> ContextCompaction:
-        summary = self.engine.generate(
-            self._prompt_messages(messages),
-            model=self.model,
-            system_prompt=system_prompt,
-            response_schema=ContextCompaction,
-        )
+        summary = self.engine.generate_structured(
+            self._prompt_messages(messages), ContextCompaction, model=self.model,
+        ).value
         # This boundary describes the input supplied by the caller.
         return summary.model_copy(update={"summarized_through_message_index": len(messages) - 1})
 

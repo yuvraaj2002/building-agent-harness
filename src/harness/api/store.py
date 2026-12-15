@@ -45,7 +45,7 @@ class SessionStore:
         self,
         *,
         model: str | None = None,
-        provider: str = "ollama",
+        provider: str = "deepseek",
         workspace: str | None = None,
         source_repo: str | None = None,
         baseline_sha: str | None = None,
@@ -128,7 +128,7 @@ class SessionStore:
             if session is None:
                 return None
             selected_model = normalize_model_id(session.provider, model)
-            if session.provider != "ollama" and session.messages and selected_model != session.model:
+            if session.messages and selected_model != session.model:
                 raise ValueError("Start a new session to change the model of an existing cloud conversation.")
             session.model = selected_model
             session.context = None

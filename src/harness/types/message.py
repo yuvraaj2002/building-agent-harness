@@ -28,7 +28,7 @@ class Message(BaseModel):
     content: str = Field(default="", description="Text body; may be empty for tool-only assistant turns.")
     name: str | None = Field(
         default=None,
-        description="Tool name on TOOL turns (Ollama tool_name); unused for other roles.",
+        description="Tool name on TOOL turns; unused for other roles.",
     )
     tool_calls: list[ToolCall] = Field(
         default_factory=list,

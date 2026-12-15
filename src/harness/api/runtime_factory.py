@@ -6,9 +6,9 @@ from pathlib import Path
 
 from harness.memory import context_config
 from harness.memory.context_compaction import ContextCompaction, ContextCompactor
-from harness.memory.context_management import ContextWindow
-from harness.providers import DEFAULT_HOST, DEFAULT_MODEL, OllamaModel
+from harness.providers import DEFAULT_MODEL
 from harness.providers.model_protocol import ContextPreflight, Model
+from harness.providers.model_protocol import PromptEstimator, StructuredModel
 from harness.providers.registry import create_model
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
 from harness.skills import SkillRegistry
@@ -41,8 +41,6 @@ def build_runtime_for_session(
             raise ValueError("HARNESS_RUN_CHECKS repository entry must map check names to argument arrays")
     registry = build_default_registry(workspace=workspace, allow_edits=managed, checks=checks)
 
-    label = (session.model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
-    host = os.environ.get("OLLAMA_HOST", DEFAULT_HOST)
     selected_skill = None
     if skill_name is not None:
         skills = SkillRegistry.from_project(session.source_repo or session.workspace)
@@ -55,31 +53,20 @@ def build_runtime_for_session(
         except (OSError, UnicodeError) as exc:
             raise ToolError("io_error", f"could not read skill: {skill_name}") from exc
         selected_skill = (skill_name, instructions)
-    model = create_model(session.provider, model=session.model, registry=registry, ollama_host=host)
-    if not isinstance(model, OllamaModel):
-        runtime = AgentRuntime(
-            model=model, registry=registry,
-            preflight=model.preflight if isinstance(model, ContextPreflight) else None,
-            max_steps=max_steps,
-            max_run_seconds=max_run_seconds, selected_skill=selected_skill,
-        )
-        return runtime, model, registry
-    compactor = ContextCompactor(model, model=label)
+    model = create_model(session.provider, model=session.model or DEFAULT_MODEL, registry=registry)
+    preview_compaction = None
+    if isinstance(model, PromptEstimator) and isinstance(model, StructuredModel):
+        compactor = ContextCompactor(model, model=session.model or DEFAULT_MODEL)
 
-    def preview_compaction(messages: list[Message], context: ContextSnapshot) -> ContextCompaction | None:
-        # The agent preflight already verified the loaded Liquid model and allocation.
-        input_budget = (
-            context.context_window * context_config.COMPACTION_PREVIEW_BUDGET_PERCENT // 100
-            - context_config.MAX_OUTPUT_TOKENS
-        )
-        if input_budget <= 0:
-            return None
-        cut = compactor.select_prefix(
-            messages, input_budget=input_budget, count_tokens=ContextWindow.count_liquid_prompt,
-        )
-        if cut == 0:
-            return None
-        return compactor.compact(messages[:cut])
+        def preview_compaction(messages: list[Message], context: ContextSnapshot) -> ContextCompaction | None:
+            input_budget = (
+                context.context_window * context_config.COMPACTION_PREVIEW_BUDGET_PERCENT // 100
+                - context_config.MAX_OUTPUT_TOKENS
+            )
+            if input_budget <= 0:
+                return None
+            cut = compactor.select_prefix(messages, input_budget=input_budget, count_tokens=lambda value: len(value))
+            return compactor.compact(messages[:cut]) if cut else None
 
     runtime = AgentRuntime(
         model=model, registry=registry,

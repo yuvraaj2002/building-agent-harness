@@ -1,6 +1,5 @@
 """Reconstruct session state from durable transcript events."""
 
-from harness.providers import DEFAULT_MODEL
 from harness.session_events.events import SessionEvent, SessionEventType
 from harness.session_events.transcript import Transcript
 from harness.types import Message, Session
@@ -46,12 +45,6 @@ def replay_session(transcript: Transcript, session_id: str) -> Session | None:
         else:
             raise ValueError(f"Missing session header in {transcript.path}")
 
-    # Session replay can include data recorded before the current model policy.
-    if session is not None and session.provider == "ollama" and session.model is not None:
-        name = session.model.strip().removesuffix(":latest").casefold()
-        if name != DEFAULT_MODEL.removesuffix(":latest").casefold():
-            session.model = DEFAULT_MODEL
-            session.context = None
     return session
 
 

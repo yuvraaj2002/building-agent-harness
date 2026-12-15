@@ -19,7 +19,7 @@ Early stage. The product requirements and engineering roadmap live in [`AGENT_HA
 ## Ground rules
 
 - Learn → reason from first principles → implement → test → experiment → document
-- Use a tool-capable Ollama model; test provider contracts with isolated HTTP response fixtures before adding another provider
+- Use a configured DeepSeek or OpenRouter model; test provider contracts with isolated HTTP response fixtures.
 - Every milestone leaves a runnable system, tests, a short concept note, and a reproducible demo
 - The model proposes; the runtime validates and enforces policy
 
