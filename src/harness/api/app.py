@@ -2,22 +2,19 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from scalar_fastapi import AgentScalarConfig, add_scalar_reference
 
+from harness.api.local import LOCAL_UI_ORIGINS
 from harness.api.routes.files import router as files_router
 from harness.api.routes.health import router as health_router
+from harness.api.routes.providers import router as providers_router
 from harness.api.routes.sessions import router as sessions_router
 from harness.api.routes.skills import router as skills_router
 from harness.api.routes.workspaces import router as workspaces_router
 from harness.api.store import SessionStore
 from harness.session_events import TranscriptStore
 from harness.workspaces.path_search import WorkspacePathSearch
-
-# Vite dev server (direct) + same-origin via /api proxy.
-CORS_ORIGINS = [
-    "http://127.0.0.1:5173",
-    "http://localhost:5173",
-]
 
 
 @asynccontextmanager
@@ -38,11 +35,13 @@ def create_app() -> FastAPI:
         title="Building Agent Harness",
         version="0.1.0",
         description="HTTP/SSE bridge for the local coding-agent harness UI.",
+        docs_url=None,
+        redoc_url=None,
         lifespan=lifespan,
     )
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=CORS_ORIGINS,
+        allow_origins=LOCAL_UI_ORIGINS,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -50,9 +49,15 @@ def create_app() -> FastAPI:
     application.include_router(workspaces_router)
     application.include_router(files_router)
     application.include_router(health_router)
+    application.include_router(providers_router)
     application.include_router(sessions_router)
     application.include_router(skills_router)
-    add_scalar_reference(application, agent=AgentScalarConfig(disabled=True), telemetry=False)
+    add_scalar_reference(application, route="/scalar", agent=AgentScalarConfig(disabled=True), telemetry=False)
+
+    @application.get("/docs", include_in_schema=False)
+    def docs_redirect() -> RedirectResponse:
+        return RedirectResponse("/scalar")
+
     return application
 
 

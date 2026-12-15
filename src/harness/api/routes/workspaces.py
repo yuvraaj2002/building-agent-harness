@@ -10,4 +10,5 @@ router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
 @router.post("/inspect", response_model=WorkspaceInspection)
 def inspect(body: InspectWorkspaceRequest) -> WorkspaceInspection:
+    """Inspect a local Git repository for session setup without changing its files."""
     return inspect_workspace(body.path)

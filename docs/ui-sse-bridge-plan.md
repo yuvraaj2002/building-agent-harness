@@ -2,7 +2,7 @@
 
 Status: implemented. React is the client; `AgentRuntime` owns the orchestration
 loop. Ollama is the application model provider. See
-[API documentation](API_Documentation.md) for the complete wire contract.
+[Scalar API reference](http://127.0.0.1:8000/scalar) for the running backend's contract.
 
 ```text
 React → POST /sessions/{id}/messages → FastAPI → AgentRuntime

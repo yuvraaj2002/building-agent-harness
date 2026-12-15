@@ -1,5 +1,6 @@
 """Construct the model adapter selected for a session."""
 
+from harness.providers.credentials import load_provider_credentials
 from harness.providers.deepseek import DeepSeekModel
 from harness.providers.openrouter import OpenRouterModel
 from harness.tools import ToolRegistry
@@ -22,6 +23,9 @@ def create_model(
         raise ValueError(f"Unknown model provider: {provider}")
     if model is None or not model.strip():
         raise ValueError(f"An explicit model ID is required for {provider}")
+    if credentials := load_provider_credentials(provider):
+        api_key, base_url = credentials
+        return adapter(model=model, registry=registry, api_key=api_key, base_url=base_url)
     return adapter(model=model, registry=registry)
 
 

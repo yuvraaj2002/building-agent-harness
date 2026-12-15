@@ -18,8 +18,9 @@ from harness.api.schemas import (
 )
 from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
-from harness.runtime import ContextCountingUnavailable
 from harness.providers.chat_completion import ChatCompletionModel
+from harness.providers.credentials import CredentialStorageError
+from harness.runtime import ContextCountingUnavailable
 from harness.session_events.events import (
     RuntimeEvent,
     SessionEventHandler,
@@ -194,13 +195,30 @@ def delete_session(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/{session_id}/messages")
+@router.post(
+    "/{session_id}/messages",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}},
+        400: {"description": "Empty message content"},
+        404: {"description": "Session or selected skill was not found"},
+        409: {"description": "Session already has a run in progress"},
+        502: {"description": "Saved provider credentials could not be read"},
+    },
+)
 def post_message(
     session_id: str,
     body: CreateMessageRequest,
     store: SessionStore = Depends(get_session_store),
 ) -> StreamingResponse:
-    """Append a user message, run AgentRuntime, stream harness events as SSE."""
+    """Append a user message and stream harness events as server-sent events.
+
+    Each frame contains an `event` name and a JSON `data` payload. A
+    `run_started` frame carries the run and session IDs. The stream can include
+    `thinking` and `assistant` deltas, `tool_call` and `tool_result` events,
+    and `context_updated` snapshots. Watch for `done` to get the run ID,
+    outcome, and token usage. An in-stream failure emits `error` before `done`.
+    """
     text = body.content.strip()
     if not text:
         raise HTTPException(
@@ -269,6 +287,8 @@ def post_message(
         if isinstance(exc, ToolError):
             status_code = 404 if exc.code == "not_found" else 422
             raise HTTPException(status_code, detail=str(exc)) from exc
+        if isinstance(exc, CredentialStorageError):
+            raise HTTPException(502, detail=str(exc)) from None
         if isinstance(exc, TranscriptRecordingError):
             raise HTTPException(500, detail={
                 "code": "transcript_recording_failed", "message": str(exc),

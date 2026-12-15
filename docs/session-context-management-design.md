@@ -61,8 +61,8 @@ Emit `context_updated` snapshots separately from cumulative usage. Emit
 sooner if the input would violate the output reserve and safety margin. The
 26,624-token input budget remains in force; the 85% threshold does not override
 it. This stage preserves history and emits the need for compaction without
-claiming that a summary has been generated. See [API documentation](API_Documentation.md)
-for current contracts, model compatibility limits and validation evidence.
+claiming that a summary has been generated. See the
+[Scalar API reference](http://127.0.0.1:8000/scalar) for the running backend's contracts.
 
 ### Tokenization
 

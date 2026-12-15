@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 from importlib.metadata import version as package_version
 
+from harness.api.local import is_loopback
+
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
@@ -14,7 +16,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--host",
         default="127.0.0.1",
-        help="Bind address (default: 127.0.0.1).",
+        help="Loopback bind address (default: 127.0.0.1).",
     )
     parser.add_argument(
         "--port",
@@ -37,11 +39,14 @@ def main(argv: list[str] | None = None) -> None:
     if args.version:
         print(package_version("building-agent-harness"))
         return
+    if not is_loopback(args.host):
+        parser.error("--host must be a loopback address")
 
     import uvicorn
 
-    print(f"API listening on http://{args.host}:{args.port}")
-    print(f"health: http://{args.host}:{args.port}/health")
+    host_label = f"[{args.host}]" if ":" in args.host else args.host
+    print(f"API listening on http://{host_label}:{args.port}")
+    print(f"health: http://{host_label}:{args.port}/health")
     uvicorn.run(
         "harness.api.app:app",
         host=args.host,

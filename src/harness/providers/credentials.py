@@ -1,0 +1,130 @@
+"""Store provider secrets in the OS vault and active endpoints in local config."""
+
+import hashlib
+import json
+import logging
+import os
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from uuid import UUID, uuid4
+
+from keyring.backend import KeyringBackend
+
+from harness.session_events import application_data_dir
+
+_SERVICE = "building-agent-harness"
+_LOGGER = logging.getLogger(__name__)
+
+
+class CredentialStorageError(RuntimeError):
+    """Credential configuration or the OS vault could not be accessed."""
+
+
+def _vault() -> KeyringBackend:
+    # Select system backends directly so third-party plaintext backends cannot
+    # be picked through keyring's automatic selection or config.
+    if sys.platform == "darwin":
+        from keyring.backends.macOS import Keyring
+    else:
+        from keyring.backends.SecretService import Keyring
+    return Keyring()
+
+
+def _config_path(provider: str) -> Path:
+    return application_data_dir().resolve() / "providers" / f"{provider}.json"
+
+
+@contextmanager
+def _locked_config(path: Path) -> Iterator[None]:
+    import fcntl
+
+    with path.with_suffix(".lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _read_config(path: Path) -> tuple[str, UUID] | None:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    config = json.loads(raw)
+    endpoint = config["baseUrl"]
+    if not isinstance(endpoint, str) or not endpoint:
+        raise ValueError("Invalid provider endpoint")
+    return endpoint, UUID(config["keyId"])
+
+
+def _key_ref(path: Path, provider: str, base_url: str, key_id: UUID) -> str:
+    # Scope credentials to the data directory and complete endpoint. Editing
+    # the config cannot redirect an existing credential to a different URL.
+    scope = hashlib.sha256(json.dumps([str(path), base_url, key_id.hex]).encode()).hexdigest()
+    return f"{_SERVICE}:{provider}:api_key:{scope}"
+
+
+def load_provider_credentials(provider: str) -> tuple[str, str] | None:
+    """Return the stored key and its associated endpoint, when configured."""
+    try:
+        path = _config_path(provider)
+        try:
+            path.stat()
+        except FileNotFoundError:
+            return None
+        with _locked_config(path):
+            config = _read_config(path)
+            if config is None:
+                return None
+            endpoint, key_id = config
+            key = _vault().get_password(_SERVICE, _key_ref(path, provider, endpoint, key_id))
+        if not key:
+            raise CredentialStorageError("The saved key is missing from the OS keyring. Save it again.")
+        return key, endpoint
+    except CredentialStorageError:
+        raise
+    except Exception:
+        raise CredentialStorageError("Could not read provider settings or the OS keyring.") from None
+
+
+def _delete_inactive_key(vault: KeyringBackend, key_ref: str) -> None:
+    try:
+        vault.delete_password(_SERVICE, key_ref)
+    except Exception:
+        _LOGGER.warning("Could not remove an inactive provider key from the OS keyring.")
+
+
+def save_provider_credentials(provider: str, api_key: str, base_url: str) -> str:
+    """Store a new vault entry, then atomically activate it through the config."""
+    temp_path = None
+    try:
+        path = _config_path(provider)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with _locked_config(path):
+            previous = _read_config(path)
+            key_id = uuid4()
+            key_ref = _key_ref(path, provider, base_url, key_id)
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+                temp_path = Path(stream.name)
+                json.dump({"provider": provider, "baseUrl": base_url, "keyId": str(key_id)}, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            vault = _vault()
+            vault.set_password(_SERVICE, key_ref, api_key)
+            try:
+                temp_path.replace(path)
+            except OSError:
+                _delete_inactive_key(vault, key_ref)
+                raise
+            if previous is not None:
+                _delete_inactive_key(vault, _key_ref(path, provider, *previous))
+            return key_ref
+    except Exception:
+        raise CredentialStorageError("Could not save the provider key. Check the OS keyring and local configuration.") from None
+    finally:
+        if temp_path is not None:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass

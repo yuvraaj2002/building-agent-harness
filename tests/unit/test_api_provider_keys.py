@@ -1,0 +1,170 @@
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from harness.api.app import create_app
+from harness.providers import credentials
+from harness.providers.registry import create_model
+from harness.tools import ToolRegistry
+
+
+class MemoryVault:
+    def __init__(self):
+        self.keys = {}
+        self.locked = False
+
+    def set_password(self, service, account, password):
+        if self.locked:
+            raise RuntimeError(f"Backend error containing {password}")
+        self.keys[service, account] = password
+
+    def get_password(self, service, account):
+        return self.keys.get((service, account))
+
+    def delete_password(self, service, account):
+        del self.keys[service, account]
+
+
+@pytest.fixture
+def credential_api(monkeypatch, tmp_path):
+    vault = MemoryVault()
+    monkeypatch.setenv("HARNESS_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(credentials, "_vault", lambda: vault)
+    with TestClient(create_app(), base_url="http://localhost:8000", client=("127.0.0.1", 12345)) as client:
+        yield client, vault
+
+
+@pytest.mark.parametrize(
+    ("provider", "probe"),
+    [
+        ("deepseek", "https://api.deepseek.com/user/balance"),
+        ("openrouter", "https://openrouter.ai/api/v1/key"),
+    ],
+)
+def test_validates_and_activates_key(credential_api, monkeypatch, tmp_path, provider, probe):
+    client, vault = credential_api
+
+    def validate(request):
+        assert request.method == "GET"
+        assert str(request.url) == probe
+        assert request.headers["authorization"] == "Bearer first-secret"
+        return httpx.Response(200)
+
+    original_client = httpx.Client
+
+    def provider_client(**kwargs):
+        assert kwargs == {"timeout": 5, "trust_env": False, "follow_redirects": False}
+        return original_client(transport=httpx.MockTransport(validate), **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(httpx, "Client", provider_client)
+        response = client.post("/providers/keys", json={"provider": provider, "apiKey": "first-secret"})
+    assert response.status_code == 200
+    result = response.json()
+    assert result == {"ok": True, "provider": provider, "keyRef": result["keyRef"]}
+    assert result["keyRef"].startswith(f"building-agent-harness:{provider}:api_key:")
+    assert "first-secret" not in response.text
+    assert list(vault.keys.values()) == ["first-secret"]
+
+    config = (tmp_path / "providers" / f"{provider}.json").read_text()
+    assert "first-secret" not in config
+    assert json.loads(config)["provider"] == provider
+    monkeypatch.setenv(f"{provider.upper()}_API_KEY", "environment-key")
+    model = create_model(provider, model="test-model", registry=ToolRegistry())
+    try:
+        assert model.api_key == "first-secret"
+        assert probe.startswith(model.base_url + "/")
+    finally:
+        model.close()
+
+
+def test_rotates_and_keeps_previous_key_on_failure(credential_api, monkeypatch):
+    client, vault = credential_api
+
+    def save(key, url="http://127.0.0.1:9090/v1/"):
+        return client.post("/providers/keys", json={
+            "provider": "deepseek", "apiKey": key, "baseUrl": url, "validate": False,
+        })
+
+    first = save("first-secret")
+    assert first.status_code == 200
+    vault.locked = True
+    failed = save("second-secret")
+    assert failed.status_code == 502
+    assert "second-secret" not in failed.text
+    assert credentials.load_provider_credentials("deepseek") == ("first-secret", "http://127.0.0.1:9090/v1")
+    vault.locked = False
+
+    def fail_replace(self, target):
+        raise OSError("Unable to publish config")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_replace)
+        assert save("second-secret").status_code == 502
+    assert list(vault.keys.values()) == ["first-secret"]
+
+    rotated = save("third-secret", "https://custom.example/v1")
+    assert rotated.status_code == 200
+    assert rotated.json()["keyRef"] != first.json()["keyRef"]
+    assert list(vault.keys.values()) == ["third-secret"]
+    model = create_model("deepseek", model="test-model", registry=ToolRegistry())
+    try:
+        assert model.api_key == "third-secret"
+        assert model.base_url == "https://custom.example/v1"
+    finally:
+        model.close()
+
+
+@pytest.mark.parametrize(("upstream", "expected"), [(401, 401), (403, 401), (503, 502), (302, 502), (None, 502)])
+def test_validation_failure_never_persists_key(credential_api, monkeypatch, upstream, expected):
+    client, vault = credential_api
+
+    def validate(request):
+        assert str(request.url) == "https://custom.example/v1/models"
+        if upstream is None:
+            raise httpx.ReadTimeout("secret-input", request=request)
+        return httpx.Response(upstream, headers={"Location": "https://other.example"}, text="secret-input")
+
+    original_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: original_client(transport=httpx.MockTransport(validate), **kw))
+    response = client.post("/providers/keys", json={
+        "provider": "deepseek", "apiKey": "secret-input", "baseUrl": "https://custom.example/v1",
+    })
+    assert response.status_code == expected
+    assert "secret-input" not in response.text
+    assert not vault.keys
+
+
+@pytest.mark.parametrize("fields", [
+    {"provider": "secret-input"},
+    {"apiKey": {"nested": "secret-input"}},
+    {"apiKey": "bad secret-input"},
+    {"baseUrl": "http://example.com/secret-input"},
+    {"baseUrl": "https://user:secret-input@example.com"},
+    {"baseUrl": "https://example.com/secret-input"},
+    {"validate": False},
+    {"validate": "false"},
+])
+def test_rejects_invalid_input_without_echoing_secret(credential_api, fields):
+    client, vault = credential_api
+    response = client.post("/providers/keys", json={"provider": "deepseek", "apiKey": "secret-input", **fields})
+    assert response.status_code == 400
+    assert "secret-input" not in response.text
+    assert not vault.keys
+
+
+def test_rejects_cross_origin_and_non_json_writes(credential_api):
+    client, vault = credential_api
+    payload = {"provider": "deepseek", "apiKey": "secret-input"}
+    assert client.post("/providers/keys", json=payload, headers={"origin": "https://other.example"}).status_code == 403
+    assert client.post("/providers/keys", json=payload, headers={"host": "other.example"}).status_code == 403
+    assert client.post("/providers/keys", data=payload).status_code == 400
+    assert client.post("/providers/keys", content='{"apiKey":"secret-input"', headers={
+        "content-type": "application/json",
+    }).json() == {"detail": "Invalid provider credential request."}
+    with TestClient(create_app(), base_url="http://localhost:8000", client=("192.0.2.1", 12345)) as remote:
+        assert remote.post("/providers/keys", json=payload).status_code == 403
+    assert not vault.keys

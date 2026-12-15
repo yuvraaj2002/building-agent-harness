@@ -71,13 +71,15 @@ class ChatCompletionModel:
 
     def __init__(
         self, *, model: str, registry: ToolRegistry | None = None, api_key: str | None = None,
-        client: httpx.Client | None = None, think: bool = True,
+        client: httpx.Client | None = None, think: bool = True, base_url: str | None = None,
     ) -> None:
         self.model = self._model_id(model)
         self.registry = registry if registry is not None else ToolRegistry()
         if api_key is None:
             (api_key,) = read_local_settings(self.api_key_env)
         self.api_key = api_key
+        if base_url is not None:
+            self.base_url = base_url
         self.think = think
         self._owns_client = client is None
         self._client = client or httpx.Client(timeout=120, trust_env=False)

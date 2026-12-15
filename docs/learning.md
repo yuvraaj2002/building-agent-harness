@@ -81,7 +81,7 @@ tools. See [the runtime loop](src/harness/runtime.py#L145).
 - The design compacts an older prefix and keeps a recent tail verbatim. Select the prefix at complete exchange boundaries so an assistant tool call stays with its result. Keep explicit user requirements distinguishable from inferences and validate source references.
 - Measure the reassembled prompt before resuming. The summarizer has its own input and output budget, so a large prefix may need to be processed in chunks. Keep the original transcript for inspection and recovery.
 
-See the [compaction learning guide](docs/context-compaction-learning-guide.md) for the design in depth and the [API documentation](docs/API_Documentation.md) for event and snapshot payloads.
+See the [compaction learning guide](docs/context-compaction-learning-guide.md) for the design in depth and the [Scalar API reference](http://127.0.0.1:8000/scalar) for the running backend's routes and schemas.
 
 From the repository root, run `uv run python scripts/demo_context_compaction.py`
 to print a sample transcript, its structured summary, and the rendered

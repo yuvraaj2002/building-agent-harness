@@ -1,6 +1,6 @@
 import type { ContextSnapshot, TokenUsage } from "../types";
 
-/** Wire shapes from docs/API_Documentation.md (Python Session / Message). */
+/** Wire shapes from the backend's OpenAPI schema (Python Session / Message). */
 
 export type ApiRole = "system" | "user" | "assistant" | "tool";
 

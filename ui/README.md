@@ -11,6 +11,8 @@ From the repository root, start the API:
 uv run harness
 ```
 
+The backend serves its [Scalar API reference](http://127.0.0.1:8000/scalar).
+
 In another terminal:
 
 ```bash
@@ -23,8 +25,8 @@ Open http://127.0.0.1:5173. Vite proxies `/api` to `127.0.0.1:8000`.
 `VITE_API_BASE` overrides that URL. Harness uses configured DeepSeek or OpenRouter models.
 Configure the workspace path in Settings. Model step and
 run-time limits stay on the API.
-Choose the model directly in the composer. Configure the selected provider key in
-the backend `.env`.
+Choose the model directly in the composer. Save the selected provider key with
+`POST /providers/keys`, or supply it in the backend `.env`.
 
 ## Features
 

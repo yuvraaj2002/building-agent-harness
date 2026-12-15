@@ -29,6 +29,9 @@ Place project skills in `.agents/skills/<skill-name>/SKILL.md` in the original p
 
 ## Docs
 
+Run `uv run harness` and open the [Scalar API reference](http://127.0.0.1:8000/scalar).
+FastAPI generates the reference from the running backend's OpenAPI schema.
+
 | Document | Description |
 |---|---|
 | [AGENT_HARNESS_ENGINEERING_PRD.md](./AGENT_HARNESS_ENGINEERING_PRD.md) | Product requirements and first-principles engineering roadmap |

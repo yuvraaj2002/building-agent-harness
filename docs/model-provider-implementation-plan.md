@@ -1,7 +1,7 @@
 # Model-provider implementation plan
 
 **Status** — OpenRouter and DeepSeek are wired into the backend with fixture coverage.
-The [API documentation](API_Documentation.md#post-sessions) describes the available
+The [Scalar API reference](http://127.0.0.1:8000/scalar) describes the available
 routes and setup. Both request thinking by default, with provider continuation
 stored in local transcripts. Live provider acceptance and desktop setup remain
 pending.
@@ -182,7 +182,7 @@ Take one milestone at a time. Before changing code, predict what the verificatio
 
 ### M8. Verify the release through normal entry points
 
-- [ ] **Build.** Update `docs/API_Documentation.md` and setup docs with the tested model matrix, key setup, billing behavior, and context support. Keep picker availability aligned with the matrix.
+- [ ] **Build.** Update the API reference and setup docs with the tested model matrix, key setup, billing behavior, and context support. Keep picker availability aligned with the matrix.
 - [ ] **Prove it.** Run the backend suite and UI build. From a packaged Tauri launch, open an old local session, start a cloud session, complete a tool turn, and verify recovery from a connection failure.
 - **Review question.** Which exact provider, model, mode, and capabilities does your evidence support claiming?
 

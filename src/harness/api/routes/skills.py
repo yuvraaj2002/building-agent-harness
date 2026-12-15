@@ -14,6 +14,7 @@ def list_skills(
     session_id: str,
     store: SessionStore = Depends(get_session_store),
 ) -> list[dict[str, str]]:
+    """List the skills in the session's original project, or return an empty list."""
     session = store.get(session_id)
     if session is None:
         raise HTTPException(404, "session not found")
