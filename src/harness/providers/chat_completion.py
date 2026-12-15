@@ -247,8 +247,12 @@ class ChatCompletionModel:
                 continue
             choice = choices[0]
             delta = choice.get("delta") or {}
-            if finish is not None and (delta or choice.get("finish_reason")):
-                raise ValueError("Unexpected choice after completion")
+            if finish is not None:
+                # OpenRouter may repeat the terminal choice alongside final usage.
+                meaningful = any(value for key, value in delta.items() if key != "role")
+                if meaningful or choice.get("finish_reason") not in (None, finish):
+                    raise ValueError("Unexpected choice after completion")
+                continue
             finish = choice.get("finish_reason") or finish
             if delta.get("refusal"):
                 raise RuntimeError(f"{self.provider} refused the request.")

@@ -172,3 +172,24 @@ def test_preflight_counts_the_serialized_request_and_reserves_output():
     assert snapshots[0].count_source == "request_utf8_estimate"
     assert snapshots[0].input_tokens == estimate.input_tokens
     assert snapshots[0].context_window == 4100
+
+
+@pytest.mark.parametrize("late_delta,late_finish,valid", [
+    ({"content": "", "role": "assistant"}, "stop", True),
+    ({"content": "extra"}, "stop", False),
+    ({}, "tool_calls", False),
+])
+def test_terminal_usage_choice(late_delta, late_finish, valid):
+    terminal = choice(late_delta, late_finish)
+    terminal["usage"] = USAGE["usage"]
+    response = stream(choice({"content": "OK"}), choice(finish="stop"), terminal)
+    with httpx.Client(transport=httpx.MockTransport(lambda _: response)) as client:
+        model = OpenRouterModel(model="test", client=client, api_key="test-key")
+        messages = [Message(role=RoleEnum.USER, content="Hello")]
+        if valid:
+            result = model.generate(messages)
+            assert result.content == "OK"
+            assert result.usage.input_tokens == 27
+        else:
+            with pytest.raises(RuntimeError, match="invalid completion stream"):
+                model.generate(messages)
