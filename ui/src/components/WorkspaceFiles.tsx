@@ -1,11 +1,12 @@
 import {
   Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
-  type ReactNode,
+  type MouseEvent as ReactMouseEvent, type ReactNode,
 } from "react";
 import {
   ArrowLeft, ChevronRight, Maximize2, Minimize2, RefreshCw, Search, X,
 } from "lucide-react";
-import { inspectSessionFiles, searchWorkspacePaths } from "../api/client";
+import { inspectSessionFiles, searchWorkspacePaths, workspaceImageUrl } from "../api/client";
+import { isImagePath } from "../lib/fileTypes";
 import { sourceLines } from "./sourceHighlight";
 import { WorkspacePathIcon } from "./WorkspacePathIcon";
 
@@ -32,9 +33,11 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
   const [expanded, setExpanded] = useState(true);
   const [autoOpenFirstFile, setAutoOpenFirstFile] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [tabMenu, setTabMenu] = useState<{ path: string; index: number; x: number; y: number }>();
   const dialog = useRef<HTMLDialogElement>(null);
   const modeButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const tabMenuRef = useRef<HTMLDivElement>(null);
   const folder = folders[folders.length - 1];
 
   useLayoutEffect(() => {
@@ -57,6 +60,58 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
     setTabs(remaining);
     if (file === path) setFile(remaining[index] ?? remaining[index - 1]);
   }
+
+  function closeAllTabs() {
+    setTabs([]);
+    setFile(undefined);
+    setTabMenu(undefined);
+  }
+
+  function closeTabsToRight(index: number) {
+    if (index < 0 || index >= tabs.length - 1) {
+      setTabMenu(undefined);
+      return;
+    }
+    const anchor = tabs[index];
+    const remaining = tabs.slice(0, index + 1);
+    setTabs(remaining);
+    if (file && !remaining.includes(file)) setFile(anchor);
+    setTabMenu(undefined);
+  }
+
+  function openFileMenu(path: string, event: ReactMouseEvent) {
+    if (!tabs.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setTabMenu({
+      path,
+      index: tabs.indexOf(path),
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 200)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 110)),
+    });
+  }
+
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = () => setTabMenu(undefined);
+    const onPointerDown = (event: PointerEvent) => {
+      if (!tabMenuRef.current?.contains(event.target as Node)) close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [tabMenu]);
 
   function openEntry(entry: string) {
     if (entry.endsWith("/")) {
@@ -129,6 +184,7 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
           )}
           <FolderListing key={JSON.stringify([sessionId, folder.path, folder.offset, revision])}
             sessionId={sessionId} {...folder} selected={file} onOpen={openEntry}
+            onFileMenu={openFileMenu}
             onAutoOpen={expanded && autoOpenFirstFile && !file ? openFile : undefined}
             onPage={(offset) => setFolders((stack) => [...stack.slice(0, -1), { ...folder, offset }])} />
         </div>
@@ -136,7 +192,8 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
           {expanded && tabs.length > 0 && (
             <nav className="workspace-editor-tabs" aria-label="Open files">
               {tabs.map((path, index) => (
-                <div key={path} className="workspace-editor-tab" data-active={file === path}>
+                <div key={path} className="workspace-editor-tab" data-active={file === path}
+                  onContextMenu={(event) => openFileMenu(path, event)}>
                   <button type="button" title={path} aria-pressed={file === path} onClick={() => setFile(path)}>
                     <WorkspacePathIcon path={path} size={14} /> {fileName(path)}
                   </button>
@@ -150,6 +207,15 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
           {preview ?? <p className="workspace-editor-empty">Open a file to preview it.</p>}
         </div>
       </div>
+      {tabMenu && (
+        <div ref={tabMenuRef} className="workspace-tab-menu" role="menu"
+          aria-label={`Actions for ${fileName(tabMenu.path)}`}
+          style={{ left: tabMenu.x, top: tabMenu.y }}>
+          <button type="button" role="menuitem" onClick={closeAllTabs}>Close all</button>
+          <button type="button" role="menuitem" disabled={tabMenu.index < 0 || tabMenu.index >= tabs.length - 1}
+            onClick={() => closeTabsToRight(tabMenu.index)}>Close all on the right</button>
+        </div>
+      )}
     </dialog>
   );
 }
@@ -214,24 +280,26 @@ function QuickOpen({ input, sessionId, onOpen }: {
   );
 }
 
-function useFileData(sessionId: string, path: string, preview: boolean, offset: number) {
+function useFileData(sessionId: string, path: string, preview: boolean, offset: number, enabled = true) {
   const [data, setData] = useState<Awaited<ReturnType<typeof inspectSessionFiles>>>();
   const [error, setError] = useState("");
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     void inspectSessionFiles(sessionId, path, preview, offset, controller.signal).then(
       (result) => { if (!controller.signal.aborted) setData(result); },
       (failure) => { if (!controller.signal.aborted) setError(failure.message ?? String(failure)); },
     );
     return () => controller.abort();
-  }, [sessionId, path, preview, offset]);
+  }, [enabled, sessionId, path, preview, offset]);
   return { data, error };
 }
 
-function FolderListing({ sessionId, path, offset, selected, onOpen, onAutoOpen, onPage }: Location & {
+function FolderListing({ sessionId, path, offset, selected, onOpen, onFileMenu, onAutoOpen, onPage }: Location & {
   sessionId: string;
   selected?: string;
   onOpen: (entry: string) => void;
+  onFileMenu?: (path: string, event: ReactMouseEvent) => void;
   onAutoOpen?: (path: string) => void;
   onPage: (offset: number) => void;
 }) {
@@ -276,7 +344,8 @@ function FolderListing({ sessionId, path, offset, selected, onOpen, onAutoOpen, 
         const name = fileName(entry);
         return (
           <button key={entry} className={directory ? "folder-entry" : undefined}
-            aria-current={entry === selected ? "true" : undefined} title={name} onClick={() => onOpen(entry)}>
+            aria-current={entry === selected ? "true" : undefined} title={name} onClick={() => onOpen(entry)}
+            onContextMenu={directory ? undefined : (event) => onFileMenu?.(entry, event)}>
             <WorkspacePathIcon path={entry} /><span>{name}</span>
             {directory && <ChevronRight size={13} />}
           </button>
@@ -299,7 +368,8 @@ function FilePreview({ sessionId, path, onBack, onOpen }: {
   onBack?: () => void;
   onOpen: (path: string) => void;
 }) {
-  const { data, error } = useFileData(sessionId, path, true, 0);
+  const image = isImagePath(path);
+  const { data, error } = useFileData(sessionId, path, !image, 0, !image);
   const [raw, setRaw] = useState(false);
   const markdown = /\.(?:md|markdown|mdown|mkd)$/i.test(path);
   const preview = markdown && !raw;
@@ -322,17 +392,63 @@ function FilePreview({ sessionId, path, onBack, onOpen }: {
           </div>
         )}
       </div>
-      {error ? <p className="workspace-file-status" role="alert">{error}</p>
+      {image ? <ImagePreview sessionId={sessionId} path={path} />
+        : error ? <p className="workspace-file-status" role="alert">{error}</p>
         : !data ? <p className="workspace-file-status" role="status">Loading…</p>
         : !content ? <p className="workspace-file-status">Empty file</p>
         : preview ? (
           <MarkdownPreviewBoundary path={path} content={content}>
             <Suspense fallback={<p className="workspace-file-status" role="status">Loading preview…</p>}>
-              <WorkspaceMarkdown content={content} path={path} onOpen={onOpen} />
+              <WorkspaceMarkdown content={content} path={path} onOpen={onOpen}
+                imageUrl={(target) => workspaceImageUrl(sessionId, target)} />
             </Suspense>
           </MarkdownPreviewBoundary>
         ) : <SourcePreview path={path} content={content} />}
     </>
+  );
+}
+
+function ImagePreview({ sessionId, path }: { sessionId: string; path: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const src = `${workspaceImageUrl(sessionId, path)}${attempt ? `&retry=${attempt}` : ""}`;
+
+  useEffect(() => {
+    if (status !== "error" || attempt !== 0) return;
+    const timer = window.setTimeout(() => {
+      setStatus("loading");
+      setAttempt(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [attempt, status]);
+
+  function retry() {
+    setStatus("loading");
+    setAttempt((value) => value + 1);
+  }
+
+  return (
+    <div className="workspace-image-preview">
+      {status === "loading" && <p className="workspace-file-status" role="status">Loading image…</p>}
+      {status === "error" && (
+        <div className="workspace-image-error">
+          <p className="workspace-file-status" role="alert">
+            Couldn’t render this image. The file may be corrupt or use an unsupported format.
+          </p>
+          <button type="button" className="secondary-button" onClick={retry}>Retry</button>
+        </div>
+      )}
+      {status !== "error" && (
+        <img
+          key={attempt}
+          src={src}
+          alt={fileName(path)}
+          style={status === "loading" ? { display: "none" } : undefined}
+          onLoad={() => setStatus("ready")}
+          onError={() => setStatus("error")}
+        />
+      )}
+    </div>
   );
 }
 

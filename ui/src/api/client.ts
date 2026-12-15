@@ -230,6 +230,11 @@ export async function inspectSessionFiles(
   return response.json();
 }
 
+export function workspaceImageUrl(sessionId: string, path: string): string {
+  const params = new URLSearchParams({ path });
+  return `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/image?${params}`;
+}
+
 export async function searchWorkspacePaths(
   sessionId: string, query: string, signal: AbortSignal,
   options?: { limit: number; includeDirectories: boolean },

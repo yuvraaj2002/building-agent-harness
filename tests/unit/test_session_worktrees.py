@@ -230,3 +230,82 @@ def test_replays_legacy_session_start_without_inventing_baseline(tmp_path):
         old = SessionStore(transcripts).get("old")
         assert old.workspace == str(legacy_workspace)
         assert old.source_repo is None and old.baseline_sha is None
+
+
+def _image_session(client, repo, sha):
+    created = client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha})
+    assert created.status_code == 201
+    return created.json()["id"], Path(created.json()["workspace"])
+
+
+@pytest.mark.parametrize(("name", "media_type"), [
+    ("photo.png", "image/png"),
+    ("photo.jpg", "image/jpeg"),
+    ("photo.jpeg", "image/jpeg"),
+    ("animation.gif", "image/gif"),
+    ("photo.webp", "image/webp"),
+    ("photo.avif", "image/avif"),
+    ("photo.bmp", "image/bmp"),
+    ("icon.ico", "image/x-icon"),
+    ("vector.SVG", "image/svg+xml"),
+])
+def test_image_preview_serves_inline_image_bytes(setup, name, media_type):
+    repo, sha, _, client = setup
+    session_id, workspace = _image_session(client, repo, sha)
+    payload = b"\x89PNG\r\n\x1a\nimage-fixture-bytes"
+    (workspace / name).write_bytes(payload)
+
+    response = client.get(f"/sessions/{session_id}/files/image", params={"path": name})
+
+    assert response.status_code == 200
+    assert response.content == payload
+    assert response.headers["content-type"] == media_type
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["content-security-policy"] == "sandbox"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "document.pdf", "README", "photo.heic"])
+def test_image_preview_rejects_other_file_types(setup, name):
+    repo, sha, _, client = setup
+    session_id, workspace = _image_session(client, repo, sha)
+    (workspace / name).write_bytes(b"not-an-image")
+
+    response = client.get(f"/sessions/{session_id}/files/image", params={"path": name})
+
+    assert response.status_code == 415
+
+
+def test_image_preview_reports_missing_and_non_files(setup):
+    repo, sha, _, client = setup
+    session_id, workspace = _image_session(client, repo, sha)
+    (workspace / "folder.png").mkdir()
+    url = f"/sessions/{session_id}/files/image"
+
+    assert client.get(url, params={"path": "missing.png"}).status_code == 404
+    assert client.get(url, params={"path": "folder.png"}).status_code == 422
+
+
+def test_image_preview_rejects_paths_outside_workspace(setup, tmp_path):
+    repo, sha, _, client = setup
+    session_id, workspace = _image_session(client, repo, sha)
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"outside")
+    (workspace / "escape.png").symlink_to(outside)
+    url = f"/sessions/{session_id}/files/image"
+
+    for path in ("../outside.png", str(outside), "escape.png"):
+        assert client.get(url, params={"path": path}).status_code == 422
+
+
+def test_image_preview_enforces_size_limit(setup, monkeypatch):
+    from harness.api.routes import files
+
+    repo, sha, _, client = setup
+    session_id, workspace = _image_session(client, repo, sha)
+    (workspace / "large.png").write_bytes(b"x" * 9)
+    monkeypatch.setattr(files, "MAX_IMAGE_PREVIEW_BYTES", 8)
+
+    response = client.get(f"/sessions/{session_id}/files/image", params={"path": "large.png"})
+
+    assert response.status_code == 413

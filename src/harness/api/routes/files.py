@@ -2,15 +2,30 @@
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 
 from harness.api.deps import get_session_store, get_workspace_path_search
 from harness.api.store import SessionStore
 from harness.tools.list_files import make_list_files
 from harness.tools.read_file import make_read_file
+from harness.tools.registry import ToolRegistry
 from harness.types.tool_result import ToolError
 from harness.workspaces.path_search import WorkspacePathSearch
 
 router = APIRouter(prefix="/sessions", tags=["files"])
+
+_IMAGE_MEDIA_TYPES = {
+    ".avif": "image/avif",
+    ".bmp": "image/bmp",
+    ".gif": "image/gif",
+    ".ico": "image/x-icon",
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+}
+MAX_IMAGE_PREVIEW_BYTES = 25 * 1024 * 1024
 
 
 def _workspace_root(session_id: str, store: SessionStore) -> Path:
@@ -39,6 +54,44 @@ def workspace_files(
         raise HTTPException(404, str(exc)) from exc
     except (ToolError, ValueError, UnicodeError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/{session_id}/files/image", responses={
+    200: {"content": {"image/*": {}}, "description": "Image bytes for the read-only file viewer"},
+    404: {"description": "Session, workspace, or image not found"},
+    413: {"description": "Image exceeds the preview size limit"},
+    415: {"description": "File is not a supported image type"},
+    422: {"description": "Path escapes the workspace or is not a regular file"},
+})
+def workspace_image(
+    session_id: str,
+    path: str = Query(min_length=1, max_length=4096),
+    store: SessionStore = Depends(get_session_store),
+) -> FileResponse:
+    """Serve a workspace image inline for the read-only file viewer."""
+    root = _workspace_root(session_id, store)
+    try:
+        target = ToolRegistry.resolve_in_workspace(root, path)
+    except (ToolError, ValueError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    media_type = _IMAGE_MEDIA_TYPES.get(target.suffix.lower())
+    if media_type is None:
+        raise HTTPException(415, "Unsupported image type.")
+    if not target.exists():
+        raise HTTPException(404, f"file not found: {path}")
+    if not target.is_file():
+        raise HTTPException(422, f"not a file: {path}")
+    if target.stat().st_size > MAX_IMAGE_PREVIEW_BYTES:
+        raise HTTPException(413, "Image is too large to preview.")
+    return FileResponse(
+        target,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "sandbox",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/{session_id}/files/search")

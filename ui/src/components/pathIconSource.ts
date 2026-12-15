@@ -68,7 +68,7 @@ const iconsByExtension = new Map(Object.entries({
   md: markdown, markdown, mdown: markdown, mdx: markdown, mkd: markdown,
   txt: text, text, log: text, pdf, ipynb: jupyter,
   csv: excel, tsv: excel, xls: excel, xlsx: excel,
-  avif: image, gif: image, ico: image, jpeg: image, jpg: image,
+  avif: image, bmp: image, gif: image, ico: image, jpeg: image, jpg: image,
   png: image, svg: image, webp: image,
   aac: audio, flac: audio, mp3: audio, ogg: audio, wav: audio,
   avi: video, mov: video, mp4: video, webm: video,
