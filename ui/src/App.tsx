@@ -1,16 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   GitCommitHorizontal,
   ArrowRight,
   ChevronRight,
   CircleAlert,
   CircleCheck,
-  Gauge,
   FileSearch,
   Folder,
   FolderOpen,
   GitBranch,
-  MessageSquare,
   Moon,
   PanelLeft,
   PanelRight,
@@ -18,7 +16,6 @@ import {
   Search,
   Settings2,
   Sun,
-  Trash2,
   X,
 } from "lucide-react";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -30,6 +27,8 @@ import { ContextDialog } from "./components/ContextDialog";
 import { ModelDialog } from "./components/ModelDialog";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { WorkspaceFiles } from "./components/WorkspaceFiles";
+import { WorkspaceList } from "./components/WorkspaceList";
+import { readCollapsedWorkspaces, saveCollapsedWorkspaces } from "./lib/workspaceCollapse";
 import { Composer } from "./components/Composer";
 import { Conversation, Mark } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
@@ -238,6 +237,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState<"setup" | "chat" | null>(null);
   const [selectedWorkspace, setSelectedWorkspace] = useState<string | null>(null);
+  const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(readCollapsedWorkspaces);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [pickingWorkspace, setPickingWorkspace] = useState(false);
   const [search, setSearch] = useState("");
@@ -266,9 +266,38 @@ export default function App() {
   const currentRepo = session?.source_repo || session?.workspace || preferences.repo;
   const currentModel = session?.model || preferences.model;
   const chatSessions = sessions.filter((item) => item.workspace || item.messages.length);
-  const visibleSessions = chatSessions.filter((s) =>
-    s.title.toLowerCase().includes(search.toLowerCase()),
+  const managedWorkspace = Boolean(
+    session?.source_repo && session.baseline_sha && session.workspace && session.workspace !== session.source_repo,
   );
+  const access = !session?.workspace ? "No workspace" : managedWorkspace ? "Full access" : "Read only";
+  const accessTitle = !session?.workspace
+    ? "Choose a workspace to start."
+    : managedWorkspace
+      ? "Tools can edit files and run configured checks inside the session worktree."
+      : "Read-only tools for this workspace.";
+
+  useEffect(() => {
+    saveCollapsedWorkspaces(collapsedWorkspaces);
+  }, [collapsedWorkspaces]);
+
+  const expandWorkspace = useCallback((workspace?: string) => {
+    if (!workspace) return;
+    setCollapsedWorkspaces((current) => {
+      if (!current.has(workspace)) return current;
+      const next = new Set(current);
+      next.delete(workspace);
+      return next;
+    });
+  }, []);
+
+  const toggleWorkspace = useCallback((workspace: string) => {
+    setCollapsedWorkspaces((current) => {
+      const next = new Set(current);
+      if (next.has(workspace)) next.delete(workspace);
+      else next.add(workspace);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -284,11 +313,14 @@ export default function App() {
   useEffect(() => {
     if (searchOpen) searchInput.current?.focus();
   }, [searchOpen]);
-  const startNew = () => {
-    setSelectedWorkspace(currentRepo);
-    setWorkspaceOpen(currentRepo ? "chat" : "setup");
+  const openNewChat = useCallback((workspace?: string) => {
+    const target = workspace ?? currentRepo;
+    setSelectedWorkspace(target || null);
+    setWorkspaceOpen(target ? "chat" : "setup");
     setNavOpen(false);
-  };
+    expandWorkspace(target);
+  }, [currentRepo, expandWorkspace]);
+  const startNew = () => openNewChat();
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       if (settingsOpen || workspaceOpen || deleteTarget || modelDialogOpen || contextSessionId) return;
@@ -304,8 +336,7 @@ export default function App() {
         e.key.toLowerCase() === "o"
       ) {
         e.preventDefault();
-        setSelectedWorkspace(currentRepo);
-        setWorkspaceOpen(currentRepo ? "chat" : "setup");
+        openNewChat();
       }
       if (e.key === "Escape") {
         setNavOpen(false);
@@ -315,7 +346,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [currentRepo, settingsOpen, workspaceOpen, deleteTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
+  }, [openNewChat, settingsOpen, workspaceOpen, deleteTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
   const executeCommand = (name: SlashCommandName) => {
     if (!session || busy) return;
     const commands: Record<SlashCommandName, () => void | Promise<void>> = {
@@ -365,6 +396,7 @@ export default function App() {
       repo: values.repo,
       baseline_sha: baseline, exclude_local_changes: excludeChanges,
     }))) throw new Error("Could not create the session. Check the connection and recheck the repository before retrying.");
+    expandWorkspace(values.repo);
     setDraft("");
     setPreferences(values);
     try {
@@ -448,74 +480,36 @@ export default function App() {
           </div>
         )}
         <div className="sidebar-section-heading">
-          <span>Workspace</span>
+          <span>Workspaces</span>
           <button
             className="icon-button"
             onClick={() => void chooseWorkspace()}
             disabled={pickingWorkspace}
-            aria-label="Choose workspace folder"
+            aria-label="Add workspace"
+            title="Add workspace"
           >
             <Plus size={13} />
           </button>
         </div>
-        <div className="workspace-nav" title={currentRepo}>
-          <Folder size={16} />
-          <span>{session?.workspace ? repoName(currentRepo) : "No workspace"}</span>
-        </div>
-        {session?.baseline_sha && (
-          <span className="working-copy">
-            <GitCommitHorizontal size={13} /> Base commit
-            <code>{session.baseline_sha.slice(0, 8)}</code>
-          </span>
-        )}
         <div className="chat-section">
-          <div className="sidebar-section-heading">
-            <span>Chats</span>
-            <span className="chat-count">{chatSessions.length}</span>
-          </div>
-          <div className="chat-list">
-            {visibleSessions.map((chat) => (
-              <div className="chat-row" key={chat.id}>
-                <button
-                  className={`chat-item ${chat.id === session?.id ? "selected" : ""}`}
-                  onClick={() => {
-                    harness.selectSession(chat.id);
-                    setDraft("");
-                    setNavOpen(false);
-                  }}
-                  aria-current={chat.id === session?.id ? "page" : undefined}
-                >
-                  {runs[chat.id] ? (
-                    <span className="chat-live-dot" />
-                  ) : (
-                    <MessageSquare size={14} />
-                  )}
-                  <span>
-                    {chat.title === "New session" ? "New chat" : chat.title}
-                  </span>
-                </button>
-                <button
-                  className="icon-button chat-delete"
-                  aria-label={`Delete chat: ${chat.title === "New session" ? "New chat" : chat.title}`}
-                  title={
-                    runs[chat.id] ? "Wait for the run to finish" : "Delete chat"
-                  }
-                  disabled={Boolean(runs[chat.id]) || pickingWorkspace}
-                  onClick={() => setDeleteTarget(chat)}
-                >
-                  <Trash2 size={13} />
-                </button>
-              </div>
-            ))}
-            {!chatSessions.length && (
-              <p className="sidebar-empty">
-                No chats yet
-              </p>
-            )}
-            {chatSessions.length > 0 && !visibleSessions.length && (
-              <p className="sidebar-empty">No matching chats.</p>
-            )}
-          </div>
+          <WorkspaceList
+            sessions={chatSessions}
+            activeSessionId={session?.id}
+            runs={runs}
+            search={search}
+            collapsed={collapsedWorkspaces}
+            deleteDisabled={pickingWorkspace}
+            onSelect={(id) => {
+              const picked = sessions.find((item) => item.id === id);
+              expandWorkspace(picked?.source_repo || picked?.workspace);
+              harness.selectSession(id);
+              setDraft("");
+              setNavOpen(false);
+            }}
+            onDelete={setDeleteTarget}
+            onNewChat={(workspace) => openNewChat(workspace)}
+            onToggle={toggleWorkspace}
+          />
         </div>
         <div className="sidebar-bottom">
           <button
@@ -548,17 +542,17 @@ export default function App() {
                 <span className="breadcrumb-workspace" title={currentRepo}>{repoName(currentRepo)}</span>
                 <ChevronRight size={13} className="muted" />
                 <span className="breadcrumb-chat">{empty ? "New chat" : session.title}</span>
+                {session.baseline_sha && (
+                  <span className="working-copy topbar-commit" title={`Base commit ${session.baseline_sha}`}>
+                    <GitCommitHorizontal size={13} /> <code>{session.baseline_sha.slice(0, 8)}</code>
+                  </span>
+                )}
               </>
             ) : <span className="breadcrumb-workspace">Workspace setup</span>}
           </div>
           <div className="topbar-right">
             {session?.workspace && (
               <>
-                <button className="context-button" title="Session context" aria-label="Session context"
-                  onClick={() => setContextSessionId(session.id)}>
-                  <Gauge size={16} />
-                  <span>{session.context ? Math.round(session.context.occupancy_percent) + "%" : "Context"}</span>
-                </button>
                 <button
                   ref={filesToggle}
                   className="workspace-files-toggle"
@@ -687,6 +681,11 @@ export default function App() {
                 busy={busy}
                 disabled={booting || !session?.workspace || pickingWorkspace}
                 model={currentModel}
+                access={access}
+                accessTitle={accessTitle}
+                context={session?.context}
+                onContextClick={session ? () => setContextSessionId(session.id) : undefined}
+                onModelClick={() => setModelDialogOpen(true)}
                 inputRef={input}
               />
               {empty && (

@@ -1,8 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Sparkles, Square, X } from "lucide-react";
+import {
+  ArrowUp, AtSign, ChevronDown, Plus, ShieldCheck, Sparkles, Square, X,
+} from "lucide-react";
 import { listSkills, searchWorkspacePaths, type SkillSummary } from "../api/client";
 import { MODEL_OPTIONS } from "../config";
 import { SLASH_COMMANDS, type SlashCommandName } from "../lib/commands";
+import type { ContextSnapshot } from "../types";
 import { pathIconSource } from "./pathIconSource";
 import { WorkspacePathIcon } from "./WorkspacePathIcon";
 
@@ -56,6 +59,11 @@ interface Props {
   busy: boolean;
   disabled: boolean;
   model: string;
+  access?: string;
+  accessTitle?: string;
+  context?: ContextSnapshot | null;
+  onContextClick?: () => void;
+  onModelClick?: () => void;
   inputRef: React.RefObject<HTMLDivElement | null>;
 }
 export function Composer({
@@ -68,11 +76,18 @@ export function Composer({
   busy,
   disabled,
   model,
+  access,
+  accessTitle,
+  context,
+  onContextClick,
+  onModelClick,
   inputRef,
 }: Props) {
   const composing = useRef(false);
   const listId = useId();
+  const addMenuRef = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [selected, setSelected] = useState(0);
   const [skillName, setSkillName] = useState<string>();
@@ -107,6 +122,25 @@ export function Composer({
   const showFiles = showPicker && fileMode;
   const pickerLabel = fileMode ? "Workspace paths" : skillMode ? "Skills" : "Commands";
   const activeIndex = Math.min(selected, Math.max(0, matches.length - 1));
+  const modelLabel = MODEL_OPTIONS.find((option) => option.id === model)?.label ?? model;
+  const contextLabel = context ? context.used_tokens.toLocaleString() : "Context";
+  const contextTitle = context
+    ? `Context: ${Math.round(context.occupancy_percent)}% of ${context.context_window.toLocaleString()} tokens used — view details`
+    : "Session context";
+  const pickSkill = () => {
+    setAddMenuOpen(false);
+    setSelected(0);
+    setDismissed(false);
+    setDraft("$");
+    inputRef.current?.focus();
+  };
+  const addFileReference = () => {
+    setAddMenuOpen(false);
+    setSelected(0);
+    setDismissed(false);
+    setDraft(draft.trim() ? `${draft.trimEnd()} @` : "@");
+    inputRef.current?.focus();
+  };
   const chooseMatch = (index: number) => {
     setDismissed(true);
     if (fileMode && mention) {
@@ -195,6 +229,29 @@ export function Composer({
     document.addEventListener("selectionchange", syncCaret);
     return () => document.removeEventListener("selectionchange", syncCaret);
   }, [inputRef]);
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const close = () => setAddMenuOpen(false);
+    const onPointerDown = (event: PointerEvent) => {
+      if (!addMenuRef.current?.contains(event.target as Node)) close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [addMenuOpen]);
+
   return (
     <div className="composer-wrap">
       {showPicker && (
@@ -242,7 +299,7 @@ export function Composer({
           aria-multiline="true"
           ref={inputRef}
           aria-label="Message Harness"
-          data-placeholder="Ask Harness about your code…"
+          data-placeholder="Message or run a task, / commands, @ files or $ skills"
           contentEditable={disabled ? false : "plaintext-only"}
           aria-disabled={disabled}
           aria-autocomplete="list"
@@ -307,9 +364,36 @@ export function Composer({
         />
         <div className="composer-toolbar">
           <div className="composer-options">
-            <span className="model-current" title={model}>
-              {MODEL_OPTIONS.find((option) => option.id === model)?.label ?? model}
-            </span>
+            <div className="composer-add-wrap" ref={addMenuRef}>
+              <button
+                type="button"
+                className="composer-add"
+                aria-label="Add to message"
+                title="Add to message"
+                aria-haspopup="menu"
+                aria-expanded={addMenuOpen}
+                disabled={disabled}
+                onClick={() => setAddMenuOpen((open) => !open)}
+              >
+                <Plus size={17} />
+              </button>
+              {addMenuOpen && (
+                <div className="composer-add-menu" role="menu" aria-label="Add to message">
+                  <button type="button" role="menuitem" onClick={addFileReference}>
+                    <AtSign size={14} /> Reference files
+                  </button>
+                  <button type="button" role="menuitem" onClick={pickSkill}>
+                    <Sparkles size={14} /> Use a skill
+                  </button>
+                </div>
+              )}
+            </div>
+            {access && (
+              <span className="composer-access" title={accessTitle}>
+                <ShieldCheck size={14} aria-hidden="true" />
+                <span>{access}</span>
+              </span>
+            )}
             {skillName && (
               <button type="button" className="composer-skill" aria-label={`Remove skill ${skillName}`}
                 title={skillName} onClick={() => { setSkillName(undefined); inputRef.current?.focus(); }}>
@@ -320,15 +404,24 @@ export function Composer({
             )}
           </div>
           <div className="composer-actions">
-            {!draft && !busy && !disabled && (
-              <button type="button" className="pick-skill" onClick={() => {
-                setSelected(0);
-                setDismissed(false);
-                setDraft("$");
-                inputRef.current?.focus();
-              }}>
-                <Sparkles size={14} /> Skills
+            {onContextClick && (
+              <button
+                type="button"
+                className="composer-context"
+                onClick={onContextClick}
+                title={contextTitle}
+                aria-label={contextTitle}
+              >
+                {contextLabel}
               </button>
+            )}
+            {onModelClick ? (
+              <button type="button" className="composer-model" onClick={onModelClick} title="Change model">
+                <span>{modelLabel}</span>
+                <ChevronDown size={13} aria-hidden="true" />
+              </button>
+            ) : (
+              <span className="model-current" title={model}>{modelLabel}</span>
             )}
             {busy ? onDisconnect && (
               <button
@@ -353,10 +446,6 @@ export function Composer({
           </div>
         </div>
       </form>
-      <div className="composer-footnote">
-        <span><kbd>/</kbd> Commands <kbd>$</kbd> Skills <kbd>@</kbd> Files</span>
-        <span><kbd>⇧</kbd><kbd>Enter</kbd> New line</span>
-      </div>
     </div>
   );
 }
