@@ -28,18 +28,22 @@ export function mapApiMessages(apiMessages: ApiMessage[]): Message[] {
   const out: Message[] = [];
   let pending: ToolCall[] = [];
   let pendingIdx = 0;
+  let turnStart = NaN;
 
   apiMessages.forEach((m, index) => {
+    if (m.role === "user") turnStart = Date.parse(m.created_at);
     const created_at = parseTime(m.created_at);
     const id = `m_${index}_${created_at}`;
 
     if (m.role === "assistant") {
       const tool_calls = m.tool_calls ?? [];
+      const elapsed = Date.parse(m.created_at) - turnStart;
       pending = tool_calls;
       pendingIdx = 0;
       out.push({
         id,
         role: "assistant",
+        duration_ms: elapsed > 0 ? elapsed : undefined,
         provider: m.provider,
         model: m.model,
         content: stripLeakedThinking(m.content ?? ""),

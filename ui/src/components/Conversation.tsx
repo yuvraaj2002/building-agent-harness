@@ -15,7 +15,7 @@ import type {
   Session,
   ToolCall,
 } from "../types";
-import { groupTurns } from "../lib/transcript";
+import { formatDuration, groupTurns } from "../lib/transcript";
 import { Markdown } from "./Markdown";
 import { MessageNavigator } from "./MessageNavigator";
 
@@ -26,23 +26,52 @@ export function Mark({ small = false }: { small?: boolean }) {
     </span>
   );
 }
-function ToolTrace({
-  call,
-  result,
-  live,
-}: {
+interface ToolEntry {
   call: ToolCall;
   result?: Message;
-  live: boolean;
-}) {
+  skipped: boolean;
+}
+
+function toolSubject(call: ToolCall) {
+  const { path, pattern, name } = call.arguments;
+  return [path, pattern, name].find((value): value is string => typeof value === "string") ?? "";
+}
+
+function ToolActivity({ entries, live }: { entries: ToolEntry[]; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  const latest = entries[entries.length - 1];
+  const { call } = latest;
+  const running = live && !latest.result && !latest.skipped;
+  const errors = entries.filter((entry) => entry.result?.tool_result?.error != null).length;
+  const subject = toolSubject(call);
+  return (
+    <div className="tool-activity">
+      <button type="button" className="tool-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {running ? <LoaderCircle size={14} className="spin" /> : <FileSearch size={14} />}
+        <span className="tool-current" key={entries.length} aria-live="polite">
+          <span className="tool-name">{call.name.replaceAll("_", " ")}</span>
+          {subject && <span className="tool-subject" title={subject}>{subject}</span>}
+        </span>
+        {latest.skipped ? "Skipped" : !live && !latest.result ? "Interrupted" : null}
+        {errors > 0 && <span className="warn-text">{errors} failed</span>}
+        <span className="tool-count">{entries.length} {entries.length === 1 ? "call" : "calls"}</span>
+        <ChevronRight size={13} className="detail-chevron" />
+      </button>
+      {open && (
+        <div className="tool-history">
+          {entries.map((entry, index) => (
+            <ToolTrace key={index} {...entry} live={live} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ToolTrace({ call, result, live, skipped }: ToolEntry & { live: boolean }) {
   const failed = result?.tool_result?.error != null;
   const Icon = call.name === "git_diff" ? SquareTerminal : FileSearch;
-  const subject =
-    typeof call.arguments.path === "string"
-      ? call.arguments.path
-      : typeof call.arguments.pattern === "string"
-        ? call.arguments.pattern
-        : "";
+  const subject = toolSubject(call);
   return (
     <details className={`tool-trace ${failed ? "failed" : ""}`}>
       <summary>
@@ -50,7 +79,7 @@ function ToolTrace({
         <span className="tool-name">{call.name.replaceAll("_", " ")}</span>
         <span className="tool-subject">{subject}</span>
         <span className="tool-outcome">
-          {failed ? (
+          {skipped ? "Skipped" : failed ? (
             <CircleAlert size={13} />
           ) : result ? (
             <Check size={13} />
@@ -68,7 +97,7 @@ function ToolTrace({
         <span className="eyebrow">{failed ? "Error" : "Result"}</span>
         <pre>
           {result?.content ??
-            (live ? "Waiting for result…" : "No result received.")}
+            (skipped ? "Tool was not run." : live ? "Waiting for result…" : "No result received.")}
         </pre>
       </div>
     </details>
@@ -114,13 +143,24 @@ function AssistantTurn({
     .filter((m) => m.role === "assistant" && m.content && m.stop_reason !== "compaction_required")
     .map((m) => m.content)
     .join("\n\n");
-  const pairedResults = new Map(
-    messages
-      .flatMap((message) =>
-        (message.tool_calls ?? []).map((call) => `${message.id}-${call.id}`),
-      )
-      .map((key, index) => [key, results[index]]),
-  );
+  const entries: ToolEntry[] = [];
+  let firstToolMessage: Message | undefined;
+  let pendingIndex = 0;
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      pendingIndex = entries.length;
+      for (const call of message.tool_calls ?? []) {
+        entries.push({ call, skipped: false });
+      }
+      for (const call of message.skipped_tool_calls ?? []) {
+        entries.push({ call, skipped: true });
+      }
+      if (entries.length) firstToolMessage ??= message;
+    } else if (message.role === "tool" && entries[pendingIndex]) {
+      entries[pendingIndex++].result = message;
+    }
+  }
+  const source = messages.findLast((message) => message.role === "assistant" && message.provider && message.model);
   return (
     <section className="assistant-turn">
       <div className="assistant-label" data-working={Boolean(run)}>
@@ -131,11 +171,8 @@ function AssistantTurn({
       <div className="assistant-body">
         {messages
           .filter((m) => m.role === "assistant")
-          .map((message) => (
-            <div key={message.id}>
-              {message.provider && message.model && (
-                <small>{message.provider} · {message.model}</small>
-              )}
+          .flatMap((message) => [
+            (message.content || message.thinking || message.compaction_preview) && <div key={message.id}>
               {message.thinking && (
                 <details className="thinking-trace" open>
                   <summary>
@@ -145,17 +182,6 @@ function AssistantTurn({
                   <p>{message.thinking}</p>
                 </details>
               )}
-              {message.tool_calls?.map((call) => {
-                const result = pairedResults.get(`${message.id}-${call.id}`);
-                return (
-                  <ToolTrace
-                    key={`${message.id}-${call.id}`}
-                    call={call}
-                    result={result}
-                    live={Boolean(run)}
-                  />
-                );
-              })}
               {message.content && (message.stop_reason !== "compaction_required" || !message.compaction_preview) && (
                 <div
                   className={
@@ -186,9 +212,12 @@ function AssistantTurn({
                   </div>
                 </details>
               )}
-            </div>
-          ))}
-        {run && (
+            </div>,
+            message === firstToolMessage && (
+              <ToolActivity key="activity" entries={entries} live={Boolean(run)} />
+            ),
+          ])}
+        {run && (run.phase !== "tool" || !entries.length) && (
           <div className="live-activity" role="status">
             <span className="activity-orb" />
             {run.phase === "compacting"
@@ -211,15 +240,24 @@ function AssistantTurn({
         )}
         {!run && !compaction && (
           <div className="turn-footer">
-            <span className={timedOut || budget || failed ? "warn-text" : ""}>
-              {timedOut
-                ? "Time limit reached"
-                : budget
-                  ? "Step limit reached"
-                  : failed
-                    ? "Finished with tool errors"
-                    : "Completed"}
-            </span>
+            {(timedOut || budget || failed) && (
+              <span className="warn-text">
+                {timedOut ? "Time limit reached" : budget ? "Step limit reached" : "Finished with tool errors"}
+              </span>
+            )}
+            {source?.provider && (
+              <span className="turn-source" title={source.provider}>
+                {["deepseek", "openrouter", "ollama", "openai", "google"].includes(source.provider) && (
+                  <img src={`/providers/${source.provider}.png`} alt={source.provider} />
+                )}
+                <span title={source.model ?? undefined}>{source.model}</span>
+              </span>
+            )}
+            {source?.duration_ms != null && (
+              <span className="turn-duration" title="Elapsed time for this turn">
+                {formatDuration(source.duration_ms)}
+              </span>
+            )}
             {text && (
               <button
                 className="icon-button"
