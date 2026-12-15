@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
 from harness.providers import DEFAULT_MODEL
+from harness.types.context import ContextSnapshot
 
 
 def commit_repo(repo):
@@ -35,6 +36,53 @@ def test_create_session_reopens_from_only_jsonl() -> None:
         fetched = client.get(f"/sessions/{body['id']}")
         assert fetched.status_code == 200
         assert fetched.json() == body
+
+
+def test_session_context_reports_saved_measurement_and_totals() -> None:
+    app = create_app()
+
+    with TestClient(app) as client:
+        created = client.post("/sessions", json={"model": DEFAULT_MODEL}).json()
+        url = f"/sessions/{created['id']}/context"
+        empty = client.get(url)
+        assert empty.status_code == 200
+        assert empty.json() == {
+            "context_window": None,
+            "cumulative_input_tokens": 0,
+            "cumulative_output_tokens": 0,
+            "model": DEFAULT_MODEL,
+            "compaction_suggested": None,
+        }
+
+        session = app.state.sessions.get(created["id"])
+        assert session is not None
+        session.context = ContextSnapshot(
+            model=DEFAULT_MODEL,
+            context_window=1_000_000,
+            input_tokens=1_200,
+            output_tokens=50,
+            reserved_output=4_096,
+            threshold_tokens=1_000_001,
+            compaction_required=False,
+        )
+        session.input_tokens = 5_000
+        session.output_tokens = 300
+        app.state.sessions.save(session)
+
+        measured = client.get(url)
+        assert measured.status_code == 200
+        assert measured.json() == {
+            "context_window": 1_000_000,
+            "cumulative_input_tokens": 5_000,
+            "cumulative_output_tokens": 300,
+            "model": DEFAULT_MODEL,
+            "compaction_suggested": False,
+        }
+
+        session.context = session.context.model_copy(update={"compaction_required": True})
+        app.state.sessions.save(session)
+        assert client.get(url).json()["compaction_suggested"] is True
+        assert client.get("/sessions/missing/context").status_code == 404
 
 
 def test_new_session_defaults_allow_override_and_leave_saved_selections_intact(tmp_path, monkeypatch):

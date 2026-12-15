@@ -1,8 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, CircleCheck, CircleHelp, TriangleAlert, RefreshCw, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, CircleCheck, CircleHelp, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { getSessionContext } from "../api/client";
 import type { SessionContextResponse } from "../api/types";
 import type { ContextSnapshot } from "../types";
+
+function clampPercent(value: number) {
+  return Math.max(0, Math.min(100, value));
+}
 
 export function ContextDialog({ sessionId, snapshot, onClose }: {
   sessionId: string;
@@ -34,12 +38,32 @@ export function ContextDialog({ sessionId, snapshot, onClose }: {
   }, [sessionId, refresh]);
 
   const count = (value: number | null) => value?.toLocaleString() ?? "Unmeasured";
-  const suggestion = data?.compaction_suggested;
+  const measurement = snapshot ?? null;
+  const window = measurement?.context_window ?? data?.context_window ?? null;
+  const used = measurement?.used_tokens ?? 0;
+  const reserved = measurement?.reserved_output ?? 0;
+  const usedPercent = measurement && window ? (100 * used) / window : null;
+  const reservedPercent = measurement && window ? (100 * reserved) / window : 0;
+  const left = measurement && window ? Math.max(0, window - used - reserved) : null;
+  const usedBar = usedPercent == null ? 0 : clampPercent(usedPercent);
+  const reservedBar = Math.min(100 - usedBar, clampPercent(reservedPercent));
+  const overBy = measurement && window ? Math.max(0, used + reserved - window) : 0;
+  const threshold = measurement && measurement.threshold_tokens <= measurement.context_window
+    ? measurement.threshold_tokens
+    : null;
+  const thresholdPercent = threshold != null && window ? clampPercent((100 * threshold) / window) : null;
+  const pressure = usedPercent ?? 0;
+  const level = measurement?.compaction_required || pressure >= 90 ? "critical" : pressure >= 75 ? "warning" : "ok";
+  const percentLabel = usedPercent == null
+    ? null
+    : `${usedPercent.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
+  const suggestion = data?.compaction_suggested ?? measurement?.compaction_required;
   const Status = suggestion == null ? CircleHelp : suggestion ? TriangleAlert : CircleCheck;
-  const measurement = snapshot && data?.model === snapshot.model
-    && data.context_window === snapshot.context_window ? snapshot : null;
-  const remaining = measurement && Math.max(0, measurement.context_window - measurement.used_tokens);
-  const percent = measurement?.occupancy_percent ?? 0;
+  const total = data ? data.cumulative_input_tokens + data.cumulative_output_tokens : 0;
+  const meterLabel = measurement && window
+    ? `${usedPercent?.toFixed(1)}% of the context window used: ${count(used)} of ${count(window)} tokens, ${count(left)} left${reserved ? `, ${count(reserved)} reserved for the response` : ""}`
+    : "Context window usage";
+
   return (
     <dialog ref={dialog} className="settings-dialog context-dialog"
       aria-labelledby={titleId}
@@ -49,40 +73,70 @@ export function ContextDialog({ sessionId, snapshot, onClose }: {
         <h2 id={titleId}>Session context</h2>
         <button className="icon-button" onClick={onClose} aria-label="Close context dialog" autoFocus><X size={18} /></button>
       </div>
-      {loading && !data && <p role="status">Loading context…</p>}
       {error && <p className="field-error" role="alert">Could not load context: {error}</p>}
+      <section className="context-map" aria-label="Context window usage">
+        {measurement ? (
+          <>
+            <div className="context-usage">
+              <div>
+                <span className="context-usage-label">Context used</span>
+                <div className="context-usage-numbers">
+                  <strong>{count(used)}</strong>
+                  <span>of {count(window)} tokens</span>
+                </div>
+              </div>
+              {percentLabel && <span className="context-percent" data-level={level}>{percentLabel}</span>}
+            </div>
+            <div className="context-meter" role="img" aria-label={meterLabel}>
+              {used > 0 && <span className="context-meter-used" data-level={level} style={{ width: `${usedBar}%` }} />}
+              {reserved > 0 && <span className="context-meter-reserved" style={{ width: `${reservedBar}%` }} />}
+              {thresholdPercent != null && thresholdPercent > 0 && thresholdPercent < 100 && (
+                <span className="context-meter-threshold" style={{ left: `${thresholdPercent}%` }}
+                  title={`Compaction threshold: ${count(threshold)} tokens`} />
+              )}
+            </div>
+            <div className="context-legend">
+              <span><i className="context-swatch used" data-level={level} />Used {count(used)}</span>
+              {reserved > 0 && <span><i className="context-swatch reserved" />Reserved {count(reserved)}</span>}
+              <span><i className="context-swatch free" />Left {count(left)}</span>
+              {threshold != null && <span><i className="context-swatch threshold" />Compacts at {count(threshold)}</span>}
+            </div>
+            {overBy > 0 && (
+              <p className="context-over" role="alert">
+                Used plus reserved response tokens exceed the window by {count(overBy)} tokens.
+              </p>
+            )}
+            {measurement.input_tokens > 0 && (
+              <p className="context-footprint">
+                Last request footprint: {count(measurement.input_tokens)} input
+                {measurement.output_tokens > 0 ? ` + ${count(measurement.output_tokens)} output` : ""}
+                {measurement.measurement === "preflight" ? " · preflight estimate" : ""}
+              </p>
+            )}
+          </>
+        ) : (
+          <div className="context-empty">
+            <strong>{window != null ? `${count(window)} token window` : "No context measurement yet"}</strong>
+            <span>
+              {loading && !data
+                ? "Loading context…"
+                : "Send a message in this session to measure how much of the window the next request will use."}
+            </span>
+          </div>
+        )}
+      </section>
+      <div className="context-decision" data-suggested={suggestion}>
+        <Status size={16} />
+        {suggestion == null ? "Compaction not yet assessed" : suggestion ? "Compaction recommended" : "No compaction needed"}
+      </div>
       {data && (
         <>
-          <section className="context-map" aria-label="Last measured context window">
-            <div className="context-headroom">
-              <div>
-                <strong>{count(remaining ?? data.context_window)}</strong>
-                {data.context_window != null && (measurement ? " tokens left" : " tokens total")}
-              </div>
-              {measurement && <span>{percent.toLocaleString(undefined, { maximumFractionDigits: 1 })}% used</span>}
-            </div>
-            {measurement ? (
-              <>
-                <div className="context-pixels" aria-hidden="true">
-                  {Array.from({ length: 100 }, (_, index) => (
-                    <i key={index} style={{ backgroundSize: `${Math.max(0, Math.min(1, percent - index)) * 100}% 100%` }} />
-                  ))}
-                </div>
-                <div className="context-caption">
-                  <span>{count(measurement.used_tokens)} of {count(data.context_window)} tokens used</span>
-                  <span>1 block = 1%</span>
-                </div>
-              </>
-            ) : <p>Waiting for a context measurement.</p>}
-          </section>
-          <div className="context-decision" data-suggested={suggestion}>
-            <Status size={16} />
-            {suggestion == null ? "Compaction not yet assessed" : suggestion ? "Compaction recommended" : "No compaction needed"}
-          </div>
           <h3 className="eyebrow">Session totals</h3>
+          <p className="context-note">Cumulative across every model call in this session — not the current window.</p>
           <dl className="context-totals">
-            <div><dt><ArrowDownLeft size={15} />Input tokens</dt><dd>{count(data.cumulative_input_tokens)}</dd></div>
-            <div><dt><ArrowUpRight size={15} />Output tokens</dt><dd>{count(data.cumulative_output_tokens)}</dd></div>
+            <div><dt><ArrowDownLeft size={15} />Input</dt><dd>{count(data.cumulative_input_tokens)}</dd></div>
+            <div><dt><ArrowUpRight size={15} />Output</dt><dd>{count(data.cumulative_output_tokens)}</dd></div>
+            <div><dt>Total</dt><dd>{count(total)}</dd></div>
           </dl>
           <div className="context-model"><span>Model</span><code>{data.model}</code></div>
         </>

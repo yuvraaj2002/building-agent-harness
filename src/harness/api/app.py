@@ -6,6 +6,7 @@ from fastapi.responses import RedirectResponse
 from scalar_fastapi import AgentScalarConfig, add_scalar_reference
 
 from harness.api.local import LOCAL_UI_ORIGINS
+from harness.api.routes.context import router as context_router
 from harness.api.routes.files import router as files_router
 from harness.api.routes.health import router as health_router
 from harness.api.routes.providers import router as providers_router
@@ -51,6 +52,7 @@ def create_app() -> FastAPI:
     application.include_router(health_router)
     application.include_router(providers_router)
     application.include_router(sessions_router)
+    application.include_router(context_router)
     application.include_router(skills_router)
     add_scalar_reference(application, route="/scalar", agent=AgentScalarConfig(disabled=True), telemetry=False)
 
