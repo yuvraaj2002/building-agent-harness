@@ -1,6 +1,7 @@
-"""Store provider secrets in the OS vault and active endpoints in local config."""
+"""Store provider secrets in the native OS vault and active endpoints in local config."""
 
 import hashlib
+import importlib
 import json
 import logging
 import os
@@ -23,14 +24,41 @@ class CredentialStorageError(RuntimeError):
     """Credential configuration or the OS vault could not be accessed."""
 
 
+def _backend_specs() -> tuple[tuple[str, str], ...]:
+    """Return native OS vault backend candidates for this platform."""
+    if sys.platform == "darwin":
+        return (("keyring.backends.macOS", "Keyring"),)
+    if sys.platform == "win32":
+        return (("keyring.backends.Windows", "WinVaultKeyring"),)
+    if sys.platform.startswith("linux"):
+        return (("keyring.backends.SecretService", "Keyring"),)
+    return ()
+
+
+def _load_backend(module_name: str, class_name: str) -> KeyringBackend:
+    module = importlib.import_module(module_name)
+    return getattr(module, class_name)()
+
+
 def _vault() -> KeyringBackend:
     # Select system backends directly so third-party plaintext backends cannot
-    # be picked through keyring's automatic selection or config.
-    if sys.platform == "darwin":
-        from keyring.backends.macOS import Keyring
-    else:
-        from keyring.backends.SecretService import Keyring
-    return Keyring()
+    # be picked through keyring's automatic selection or config. Prefer the
+    # highest-priority viable backend, matching the user's desktop keyring.
+    candidates: list[tuple[float, KeyringBackend]] = []
+    for module_name, class_name in _backend_specs():
+        try:
+            backend = _load_backend(module_name, class_name)
+            priority = float(backend.priority)
+        except Exception as exc:
+            _LOGGER.debug("Provider vault backend %s.%s is unavailable: %s", module_name, class_name, exc)
+            continue
+        candidates.append((priority, backend))
+    if not candidates:
+        raise CredentialStorageError(
+            "No supported OS credential vault is available. Use macOS Keychain, "
+            "Windows Credential Manager, or a Linux Secret Service."
+        )
+    return max(candidates, key=lambda item: item[0])[1]
 
 
 def _config_path(provider: str) -> Path:
@@ -39,11 +67,25 @@ def _config_path(provider: str) -> Path:
 
 @contextmanager
 def _locked_config(path: Path) -> Iterator[None]:
-    import fcntl
-
     with path.with_suffix(".lock").open("a+b") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+        if sys.platform == "win32":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def _read_config(path: Path) -> tuple[str, UUID] | None:
@@ -120,6 +162,8 @@ def save_provider_credentials(provider: str, api_key: str, base_url: str) -> str
             if previous is not None:
                 _delete_inactive_key(vault, _key_ref(path, provider, *previous))
             return key_ref
+    except CredentialStorageError:
+        raise
     except Exception:
         raise CredentialStorageError("Could not save the provider key. Check the OS keyring and local configuration.") from None
     finally:

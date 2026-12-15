@@ -14,7 +14,9 @@ from harness.local_env import read_local_settings
 from harness.providers.credentials import CredentialStorageError, load_provider_credentials, save_provider_credentials
 from harness.providers.registry import CLOUD_PROVIDERS
 
-_CHECK_PATHS = {"deepseek": "user/balance", "openrouter": "key"}
+# Models-list probes that require authentication. OpenRouter's public catalog
+# accepts unauthenticated requests, so validation uses its user-filtered list.
+_MODELS_LIST_PATHS = {"deepseek": "models", "openrouter": "models/user"}
 
 
 class CredentialRoute(APIRoute):
@@ -145,11 +147,12 @@ def _check_key(base_url: str, path: str, api_key: str) -> None:
 def save_provider_key(body: SaveProviderKeyRequest) -> SaveProviderKeyResponse:
     """Save or rotate a provider API key in the OS keyring.
 
-    The local harness validates keys with DeepSeek's balance endpoint, OpenRouter's
-    current-key endpoint, or `GET /models` on a custom endpoint. Subsequent runs
-    use the saved key and endpoint. Providers without a saved key still read
-    `DEEPSEEK_API_KEY` or `OPENROUTER_API_KEY` from the environment or repository
-    `.env`. The response contains an opaque vault reference.
+    The local harness validates keys against the provider's models list:
+    DeepSeek's `GET /models`, OpenRouter's authenticated `GET /models/user`, or
+    `GET /models` on a custom endpoint. Subsequent runs use the saved key and
+    endpoint. Providers without a saved key still read `DEEPSEEK_API_KEY` or
+    `OPENROUTER_API_KEY` from the environment or repository `.env`. The response
+    contains an opaque vault reference.
     """
     adapter = CLOUD_PROVIDERS.get(body.provider)
     if adapter is None:
@@ -164,7 +167,7 @@ def save_provider_key(body: SaveProviderKeyRequest) -> SaveProviderKeyResponse:
     if not body.validate_key and not custom:
         raise HTTPException(400, "Skipping validation requires a custom baseUrl.")
     if body.validate_key:
-        _check_key(base_url, "models" if custom else _CHECK_PATHS[body.provider], api_key)
+        _check_key(base_url, "models" if custom else _MODELS_LIST_PATHS[body.provider], api_key)
     try:
         key_ref = save_provider_credentials(body.provider, api_key, base_url)
     except CredentialStorageError as exc:

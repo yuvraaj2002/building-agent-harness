@@ -41,8 +41,8 @@ def credential_api(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     ("provider", "probe"),
     [
-        ("deepseek", "https://api.deepseek.com/user/balance"),
-        ("openrouter", "https://openrouter.ai/api/v1/key"),
+        ("deepseek", "https://api.deepseek.com/models"),
+        ("openrouter", "https://openrouter.ai/api/v1/models/user"),
     ],
 )
 def test_validates_and_activates_key(credential_api, monkeypatch, tmp_path, provider, probe):
@@ -82,6 +82,13 @@ def test_validates_and_activates_key(credential_api, monkeypatch, tmp_path, prov
         model.close()
 
 
+def test_models_list_probe_paths_cover_cloud_providers():
+    from harness.api.routes.providers import _MODELS_LIST_PATHS
+    from harness.providers.registry import CLOUD_PROVIDERS
+
+    assert set(_MODELS_LIST_PATHS) == set(CLOUD_PROVIDERS)
+
+
 def test_rotates_and_keeps_previous_key_on_failure(credential_api, monkeypatch):
     client, vault = credential_api
 
@@ -117,6 +124,30 @@ def test_rotates_and_keeps_previous_key_on_failure(credential_api, monkeypatch):
         assert model.base_url == "https://custom.example/v1"
     finally:
         model.close()
+
+
+@pytest.mark.parametrize("provider", ["deepseek", "openrouter"])
+def test_custom_endpoint_uses_models_list_probe(credential_api, monkeypatch, provider):
+    client, vault = credential_api
+    probes = []
+
+    def validate(request):
+        assert request.method == "GET"
+        probes.append(str(request.url))
+        assert request.headers["authorization"] == "Bearer custom-secret"
+        return httpx.Response(200)
+
+    original_client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda **kw: original_client(transport=httpx.MockTransport(validate), **kw),
+    )
+    response = client.post("/providers/keys", json={
+        "provider": provider, "apiKey": "custom-secret", "baseUrl": "https://custom.example/v1",
+    })
+    assert response.status_code == 200
+    assert probes == ["https://custom.example/v1/models"]
+    assert list(vault.keys.values()) == ["custom-secret"]
 
 
 @pytest.mark.parametrize(("upstream", "expected"), [(401, 401), (403, 401), (503, 502), (302, 502), (None, 502)])
