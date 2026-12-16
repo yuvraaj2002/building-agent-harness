@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { MascotButton } from "./HarnessMascot";
 
 // Draw once per theme, on a small pixel grid. The same terrain appears at both times of day.
 export function Landscape({ night }: { night: boolean }) {
@@ -102,5 +103,10 @@ export function Landscape({ night }: { night: boolean }) {
     rect(72, 53, 4, 1, pine);
     for (const x of [4, 22, 78, 153, 204]) rect(x, 69 + x % 5, 8, 1, cloud);
   }, [night]);
-  return <canvas className="landscape" width="240" height="86" ref={canvas} aria-hidden="true" />;
+  return (
+    <div className="mascot-scene">
+      <canvas className="landscape" width="240" height="86" ref={canvas} aria-hidden="true" />
+      <MascotButton />
+    </div>
+  );
 }

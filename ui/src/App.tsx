@@ -30,7 +30,7 @@ import { WorkspaceFiles } from "./components/WorkspaceFiles";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { readCollapsedWorkspaces, saveCollapsedWorkspaces } from "./lib/workspaceCollapse";
 import { Composer } from "./components/Composer";
-import { Conversation, Mark } from "./components/Conversation";
+import { Conversation } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
 import { GROQ_MODELS, readPreferences, repoName, type Preferences } from "./config";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
@@ -451,7 +451,7 @@ export default function App() {
       <aside className="sidebar" aria-label="Workspace navigation">
         <div className="sidebar-brand">
           <div className="brand">
-            <Mark small />
+            <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
             <span>
               Harness
             </span>

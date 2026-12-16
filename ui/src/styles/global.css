@@ -774,13 +774,6 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   font-weight: 600;
   margin-bottom: 8px;
 }
-.assistant-label .brand-mark {
-  width: 22px;
-  height: 22px;
-}
-.assistant-label[data-working="true"] .brand-mark {
-  animation: spin 2.4s cubic-bezier(.45, 0, .25, 1) infinite;
-}
 .run-timer {
   font-variant-numeric: tabular-nums;
   font-family: var(--mono);

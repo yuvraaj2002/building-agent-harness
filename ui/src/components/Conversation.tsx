@@ -19,14 +19,7 @@ import type {
 import { formatDuration, groupTurns } from "../lib/transcript";
 import { Markdown } from "./Markdown";
 import { MessageNavigator } from "./MessageNavigator";
-
-export function Mark({ small = false }: { small?: boolean }) {
-  return (
-    <span className={`brand-mark ${small ? "small" : ""}`} aria-hidden="true">
-      <i /><i /><i />
-    </span>
-  );
-}
+import { MascotAvatar } from "./HarnessMascot";
 interface ToolEntry {
   call: ToolCall;
   result?: Message;
@@ -165,7 +158,7 @@ function AssistantTurn({
   return (
     <section className="assistant-turn">
       <div className="assistant-label" data-working={Boolean(run)}>
-        <Mark small />
+        <MascotAvatar phase={run?.phase} />
         <span>Harness</span>
         {run && <RunTimer startedAt={run.startedAt} />}
       </div>
