@@ -7,6 +7,7 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
 // https://vite.dev/config/
 export default defineConfig({
+  envDir: false,
   plugins: [react()],
   optimizeDeps: {
     include: ["react-markdown", "remark-gfm"],

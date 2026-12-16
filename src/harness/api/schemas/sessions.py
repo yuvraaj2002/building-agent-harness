@@ -1,10 +1,11 @@
 """Request and response models for session operations."""
 
+import os
+
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from harness.local_env import read_local_settings
 from harness.memory.context_compaction import ContextCompaction
 from harness.providers.registry import CLOUD_PROVIDERS, DEFAULT_MODEL, DEFAULT_PROVIDER, normalize_model_id
 from harness.runtime import DEFAULT_MAX_RUN_SECONDS, DEFAULT_MAX_STEPS
@@ -39,13 +40,12 @@ class CreateSessionRequest(BaseModel):
     @model_validator(mode="after")
     def validate_setup(self):
         if self.provider is None:
-            provider, model = read_local_settings("HARNESS_PROVIDER", "HARNESS_MODEL")
-            provider = (provider or "").strip().lower() or DEFAULT_PROVIDER
+            provider = os.getenv("HARNESS_PROVIDER", "").strip().lower() or DEFAULT_PROVIDER
             if provider not in CLOUD_PROVIDERS:
                 raise ValueError(f"HARNESS_PROVIDER must be one of: {', '.join(CLOUD_PROVIDERS)}.")
             self.provider = provider
             if self.model is None:
-                self.model = (model or "").strip() or (
+                self.model = os.getenv("HARNESS_MODEL", "").strip() or (
                     DEFAULT_MODEL if provider == DEFAULT_PROVIDER else None
                 )
                 if self.model is None:

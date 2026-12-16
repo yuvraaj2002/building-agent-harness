@@ -120,7 +120,7 @@ Suggested pacing: 8–12 weeks part-time (estimate, not a deadline). Each milest
 **Learn:** agent vs workflow vs model; autoregressive generation vs external action; messages, structured output, function calling, state machines; Python typing, subprocesses, HTTP, JSON Schema, Git and pytest.
 
 **Build:**
-- [ ] Package and CLI skeleton; configuration and `.env.example` without secrets.
+- [ ] Package and CLI skeleton with configuration through process environment variables.
 - [ ] Typed `Message`, `ToolCall`, `ToolResult`, `Session`, `Usage`, `Outcome` records.
 - [ ] Model-protocol test fixtures and temporary test repository.
 - [ ] Unit-test harness and deterministic test fixtures.
@@ -293,7 +293,6 @@ building-agent-harness/
   README.md
   AGENT_HARNESS_ENGINEERING_PRD.md
   pyproject.toml
-  .env.example
   src/harness/
     cli.py
     types.py

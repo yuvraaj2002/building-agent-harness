@@ -68,11 +68,9 @@ def test_groq_streams_a_tool_call_reasoning_and_usage():
 ])
 def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, tmp_path, adapter, model):
     monkeypatch.setenv("HARNESS_DATA_DIR", str(tmp_path))
-    monkeypatch.delenv(adapter.api_key_env, raising=False)
-    dotenv_file = tmp_path / ".env"
-    dotenv_file.write_text(
-        f'HARNESS_PROVIDER={adapter.provider}\nHARNESS_MODEL={model}\n{adapter.api_key_env}="test-key"\n'
-    )
+    monkeypatch.setenv("HARNESS_PROVIDER", adapter.provider)
+    monkeypatch.setenv("HARNESS_MODEL", model)
+    monkeypatch.setenv(adapter.api_key_env, "test-key")
     executed = []
     requests = []
     registry = ToolRegistry()
@@ -144,9 +142,7 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
     assert "visible thinking" in next(tmp_path.rglob("transcript.jsonl")).read_text()
 
 
-def test_cloud_key_precedence(monkeypatch, tmp_path):
-    dotenv_file = tmp_path / ".env"
-    dotenv_file.write_text("OPENROUTER_API_KEY=file-key\n")
+def test_explicit_cloud_key_overrides_process_environment(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
     with httpx.Client() as client:
         assert OpenRouterModel(model="example/model", client=client).api_key == "env-key"

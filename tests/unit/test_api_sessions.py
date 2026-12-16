@@ -221,9 +221,9 @@ def test_session_context_reports_saved_measurement_and_totals() -> None:
         assert client.get("/sessions/missing/context").status_code == 404
 
 
-def test_new_session_defaults_allow_override_and_leave_saved_selections_intact(tmp_path, monkeypatch):
-    env_file = tmp_path / ".env"
-    env_file.write_text("HARNESS_PROVIDER=openrouter\nHARNESS_MODEL=example/model:free\n")
+def test_new_session_defaults_allow_override_and_leave_saved_selections_intact(monkeypatch):
+    monkeypatch.setenv("HARNESS_PROVIDER", "openrouter")
+    monkeypatch.setenv("HARNESS_MODEL", "example/model:free")
     with TestClient(create_app()) as client:
         first = client.post("/sessions", json={})
         assert first.status_code == 201
@@ -240,8 +240,7 @@ def test_new_session_defaults_allow_override_and_leave_saved_selections_intact(t
         assert unsupported.status_code == 422
 
 
-def test_default_cloud_provider_supplies_model_id(tmp_path):
-    (tmp_path / ".env").write_text("HARNESS_PROVIDER=deepseek\n")
+def test_default_cloud_provider_supplies_model_id():
     with TestClient(create_app()) as client:
         response = client.post("/sessions", json={})
         assert response.status_code == 201

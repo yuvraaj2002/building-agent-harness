@@ -126,7 +126,7 @@ function ProviderKeyPanel({ provider, credential, onSaved, onRefresh }: {
 
   let detail = "Stored securely on this device and available for future requests.";
   if (unavailable) detail = "Harness couldn’t read this key. Check your OS keyring or replace the key.";
-  else if (fromEnvironment) detail = "Harness is using a key from the environment or the backend’s .env file.";
+  else if (fromEnvironment) detail = "Harness is using a key from the backend process environment.";
   else if (outcome === "verified") detail = `Verified and ready for future ${name} requests.`;
   else if (outcome === "endpoint_checked") detail = "The endpoint passed the connection check.";
   else if (outcome === "skipped") detail = "Saved for your custom endpoint. Validation was skipped.";

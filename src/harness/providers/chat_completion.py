@@ -1,6 +1,7 @@
 """Shared streaming transport for cloud Chat Completions adapters."""
 
 import json
+import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
@@ -9,7 +10,6 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from harness.enums import RoleEnum
-from harness.local_env import read_local_settings
 from harness.memory.context_config import MAX_OUTPUT_TOKENS
 from harness.prompts import SYSTEM_PROMPT
 from harness.providers.model_protocol import PromptEstimate, StructuredResult, TokenSink
@@ -75,9 +75,7 @@ class ChatCompletionModel:
     ) -> None:
         self.model = self._model_id(model)
         self.registry = registry if registry is not None else ToolRegistry()
-        if api_key is None:
-            (api_key,) = read_local_settings(self.api_key_env)
-        self.api_key = api_key
+        self.api_key = os.getenv(self.api_key_env) if api_key is None else api_key
         if base_url is not None:
             self.base_url = base_url
         self.think = think
@@ -206,7 +204,9 @@ class ChatCompletionModel:
         self, messages: list[Message], model: str, on_token: TokenSink | None, schema: type[BaseModel] | None,
     ) -> Message:
         if not self.api_key:
-            raise RuntimeError(f"Set {self.api_key_env} in the environment or repository .env to use {self.provider}.")
+            raise RuntimeError(
+                f"Save a key for {self.provider} in Settings → Providers or export {self.api_key_env}."
+            )
         body = self._request(messages, model, schema)
         try:
             with self._client.stream(

@@ -15,7 +15,7 @@ router = APIRouter(prefix="/providers", tags=["providers"], route_class=Credenti
 def list_provider_key_statuses(response: Response) -> list[ProviderKeyStatus]:
     """Report whether the harness can read a local credential for each provider.
 
-    The status reflects the keyring and the environment or repository `.env`.
+    The status reflects the keyring and the backend process environment.
     This endpoint returns no secret or key reference and makes no provider calls.
     """
     response.headers["Cache-Control"] = "no-store"
@@ -35,7 +35,7 @@ def save_provider_key(body: SaveProviderKeyRequest) -> SaveProviderKeyResponse:
     DeepSeek and Groq's `GET /models`, OpenRouter's authenticated `GET /models/user`, or
     `GET /models` on a custom endpoint. Subsequent runs use the saved key and
     endpoint. Providers without a saved key still read `DEEPSEEK_API_KEY` or
-    `OPENROUTER_API_KEY` or `GROQ_API_KEY` from the environment or repository `.env`. The response
-    contains an opaque vault reference.
+    `OPENROUTER_API_KEY` or `GROQ_API_KEY` from the backend process environment.
+    The response contains an opaque vault reference.
     """
     return providers.save_provider_key(body)

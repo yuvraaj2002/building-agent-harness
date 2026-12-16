@@ -1,11 +1,12 @@
 """Read, validate, and save provider credentials for the HTTP API."""
 
+import os
+
 import httpx
 from fastapi import HTTPException
 
 from harness.api.local import is_loopback
 from harness.api.schemas.providers import ProviderKeyStatus, SaveProviderKeyRequest, SaveProviderKeyResponse
-from harness.local_env import read_local_settings
 from harness.providers.credentials import CredentialStorageError, load_provider_credentials, save_provider_credentials
 from harness.providers.registry import CLOUD_PROVIDERS
 
@@ -26,11 +27,10 @@ def list_provider_key_statuses() -> list[ProviderKeyStatus]:
                     base_url=endpoint if endpoint != adapter.base_url else None,
                 ))
                 continue
-            (env_key,) = read_local_settings(adapter.api_key_env)
         except (CredentialStorageError, OSError):
             statuses.append(ProviderKeyStatus(provider=provider, status="unavailable"))
             continue
-        if env_key:
+        if os.getenv(adapter.api_key_env):
             statuses.append(ProviderKeyStatus(provider=provider, status="configured", source="environment"))
         else:
             statuses.append(ProviderKeyStatus(provider=provider, status="not_configured"))

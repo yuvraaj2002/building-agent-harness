@@ -7,7 +7,6 @@ import pytest
 def isolate_harness_data(tmp_path, monkeypatch):
     """API tests must never write transcripts into the user's application data."""
     monkeypatch.setenv("HARNESS_DATA_DIR", str(tmp_path / "harness-data"))
-    monkeypatch.setattr("harness.local_env.LOCAL_ENV_FILE", tmp_path / ".env")
     for name in ("HARNESS_PROVIDER", "HARNESS_MODEL"):
         monkeypatch.delenv(name, raising=False)
 
