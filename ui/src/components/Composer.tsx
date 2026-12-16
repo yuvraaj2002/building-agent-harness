@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
-  ArrowUp, AtSign, ChevronDown, Plus, ShieldCheck, Sparkles, Square, X,
+  ArrowUp, AtSign, ChevronDown, CornerUpRight, Pencil, Plus, ShieldCheck, Sparkles, Square, Trash2, X,
 } from "lucide-react";
 import { listSkills, searchWorkspacePaths, type SkillSummary } from "../api/client";
 import { MODEL_OPTIONS } from "../config";
@@ -57,6 +57,8 @@ interface Props {
   onCommand: (name: SlashCommandName) => void;
   onDisconnect?: () => void;
   busy: boolean;
+  canSteer: boolean;
+  pendingSteer?: { text: string; active: boolean; onEdit: () => void; onDelete: () => void };
   disabled: boolean;
   model: string;
   access?: string;
@@ -74,6 +76,8 @@ export function Composer({
   onCommand,
   onDisconnect,
   busy,
+  canSteer,
+  pendingSteer,
   disabled,
   model,
   access,
@@ -162,8 +166,9 @@ export function Composer({
       onCommand(slashMatches[index].name);
     }
   };
+  const submitDisabled = disabled || !draft.trim() || (busy && (!canSteer || Boolean(pendingSteer)));
   const submit = () => {
-    if (busy || disabled || !draft.trim()) return;
+    if (submitDisabled) return;
     if (pickerActive && matches.length) {
       chooseMatch(activeIndex);
     } else if (!pickerActive || (!skillMode && !fileMode)) {
@@ -286,6 +291,24 @@ export function Composer({
           )}
         </div>
       )}
+      {pendingSteer && (
+        <div className="pending-steer" data-active={pendingSteer.active}>
+          <span className="pending-steer-icon"><CornerUpRight size={15} aria-hidden="true" /></span>
+          <span className="pending-steer-content" title={pendingSteer.text}>{pendingSteer.text}</span>
+          <span className="pending-steer-status" role="status">
+            {pendingSteer.active ? "Pending" : "Unsent"}
+          </span>
+          <button type="button" aria-label="Edit steering message" onClick={pendingSteer.onEdit}
+            disabled={Boolean(draft.trim())}
+            title={draft.trim() ? "Clear the composer to edit this message" : "Edit steering message"}>
+            <Pencil size={15} aria-hidden="true" />
+          </button>
+          <button type="button" aria-label="Delete steering message" title="Delete steering message"
+            onClick={pendingSteer.onDelete}>
+            <Trash2 size={15} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <form
         className="composer"
         onSubmit={(e) => {
@@ -299,7 +322,7 @@ export function Composer({
           aria-multiline="true"
           ref={inputRef}
           aria-label="Message Harness"
-          data-placeholder="Message or run a task, / commands, @ files or $ skills"
+          data-placeholder={canSteer ? "Steer this run" : "Message or run a task, / commands, @ files or $ skills"}
           contentEditable={disabled ? false : "plaintext-only"}
           aria-disabled={disabled}
           aria-autocomplete="list"
@@ -423,7 +446,7 @@ export function Composer({
             ) : (
               <span className="model-current" title={model}>{modelLabel}</span>
             )}
-            {busy ? onDisconnect && (
+            {busy && onDisconnect && (
               <button
                 type="button"
                 className="send-button stop-button"
@@ -433,14 +456,15 @@ export function Composer({
               >
                 <Square size={13} fill="currentColor" />
               </button>
-            ) : (
+            )}
+            {(!busy || canSteer) && (
               <button
                 type="submit"
-                className="send-button"
-                aria-label="Send message"
-                disabled={disabled || !draft.trim()}
+                className={canSteer ? "send-button steer-button" : "send-button"}
+                aria-label={canSteer ? "Steer" : "Send message"}
+                disabled={submitDisabled}
               >
-                <ArrowUp size={18} strokeWidth={2.4} />
+                {canSteer ? <><CornerUpRight size={14} aria-hidden="true" /> Steer</> : <ArrowUp size={18} strokeWidth={2.4} />}
               </button>
             )}
           </div>

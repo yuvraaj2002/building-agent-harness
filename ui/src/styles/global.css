@@ -548,6 +548,61 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 .model-current { padding-left: 4px; color: var(--muted); font-size: var(--text-caption); }
 .send-button { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; }
 .send-button:disabled { background: var(--hover); color: var(--muted); opacity: 1; }
+.steer-button {
+  display: inline-flex;
+  gap: 6px;
+  width: auto;
+  padding: 0 12px;
+  border-radius: 18px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.pending-steer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 8px 6px;
+  padding: 4px 6px 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.pending-steer-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--muted);
+  background: var(--panel);
+}
+.pending-steer[data-active="true"] .pending-steer-icon {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.pending-steer-content {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--text-body);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pending-steer-status {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  padding-inline: 4px;
+}
+.pending-steer button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.pending-steer button:hover:enabled { color: var(--text); background: var(--hover); }
 .suggestions { display: flex; justify-content: center; flex-wrap: wrap; gap: 9px; margin-top: 21px; }
 .suggestion-card {
   padding: 9px 13px;

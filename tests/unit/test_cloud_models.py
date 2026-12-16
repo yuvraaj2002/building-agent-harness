@@ -46,9 +46,12 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
         lambda value: executed.append(value) or value,
     ))
     monkeypatch.setattr("harness.api.runtime_factory.build_default_registry", lambda **_: registry)
-    reasoning = ({"reasoning_content": "private replay"}
+    reasoning = ({"reasoning_content": "visible thinking"}
                  if adapter is DeepSeekModel else
-                 {"reasoning_details": [{"index": 0, "type": "reasoning.text", "text": "private replay"}]})
+                 {"reasoning_details": [
+                     {"index": 0, "type": "reasoning.text", "text": "visible thinking"},
+                     {"index": 1, "type": "reasoning.encrypted", "data": "opaque replay"},
+                 ]})
 
     def respond(request):
         if request.method == "GET":
@@ -85,7 +88,8 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
             path = "/sessions/" + created.json()["id"]
             response = client.post(f"{path}/messages", json={"content": "Echo both values."})
             assert '"delta": "All "' in response.text
-            assert "private replay" not in response.text
+            assert response.text.count('event: thinking\ndata: {"delta": "visible thinking"}') == 2
+            assert "opaque replay" not in response.text
             assert executed == ["first", "second"]
             assert [item["tool_call_id"] for item in requests[1]["messages"] if item["role"] == "tool"] == ["one", "two"]
         with TestClient(create_app()) as client:
@@ -94,13 +98,14 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
             assert public["output_tokens"] == 10
             assert public["messages"][1]["usage"]["input_tokens"] == 27
             assert public["context"]["count_source"] == "provider_reported_usage"
-            assert "private replay" not in json.dumps(public)
+            assert "visible thinking" not in json.dumps(public)
+            assert "opaque replay" not in json.dumps(public)
             response = client.post(f"{path}/messages", json={"content": "Continue."})
             assert '"status": "ok"' in response.text
             replayed = [item for item in requests[2]["messages"] if item["role"] == "assistant"]
             assert len(replayed) == 2
             assert all(all(item[key] == value for key, value in reasoning.items()) for item in replayed)
-    assert "private replay" in next(tmp_path.rglob("transcript.jsonl")).read_text()
+    assert "visible thinking" in next(tmp_path.rglob("transcript.jsonl")).read_text()
 
 
 def test_cloud_key_precedence(monkeypatch, tmp_path):

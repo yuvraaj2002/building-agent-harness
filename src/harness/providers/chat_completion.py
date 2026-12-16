@@ -258,11 +258,23 @@ class ChatCompletionModel:
             finish = choice.get("finish_reason") or finish
             if delta.get("refusal"):
                 raise RuntimeError(f"{self.provider} refused the request.")
+            details = delta.get("reasoning_details") or []
+            if on_token is not None:
+                # Providers may send the same text in a flat field and in structured details.
+                thinking = delta.get("reasoning_content") or delta.get("reasoning")
+                if isinstance(thinking, str) and thinking:
+                    on_token("thinking", thinking)
+                else:
+                    for part in details:
+                        field = {"reasoning.text": "text", "reasoning.summary": "summary"}.get(part.get("type"))
+                        visible = part.get(field) if field else None
+                        if isinstance(visible, str) and visible:
+                            on_token("thinking", visible)
             if text := delta.get("content"):
                 content.append(text)
                 if on_token is not None:
                     on_token("content", text)
-            if delta.get("reasoning_content") or delta.get("reasoning_details"):
+            if delta.get("reasoning_content") or details:
                 reasoning.append(delta)
             for call in delta.get("tool_calls") or []:
                 index = call["index"]
