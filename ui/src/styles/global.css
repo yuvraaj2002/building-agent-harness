@@ -603,6 +603,63 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   color: var(--muted);
 }
 .pending-steer button:hover:enabled { color: var(--text); background: var(--hover); }
+.pending-steer[data-editing="true"] {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  row-gap: 10px;
+  padding: 12px;
+}
+.pending-steer-edit-label {
+  color: var(--text);
+  font-size: var(--text-control);
+  font-weight: 600;
+}
+.pending-steer-edit {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+}
+.pending-steer-edit textarea {
+  min-width: 0;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text);
+  background: var(--hover);
+  line-height: 1.5;
+  resize: vertical;
+}
+.pending-steer-edit textarea:focus-visible {
+  outline-width: 1px;
+  outline-offset: 1px;
+}
+.pending-steer-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.pending-steer-edit-actions button {
+  flex-basis: auto;
+  height: 32px;
+  padding-inline: 12px;
+  font-size: var(--text-control);
+}
+.pending-steer-edit-actions button[type="submit"] {
+  background: var(--action);
+  color: var(--on-action);
+  font-weight: 600;
+}
+.pending-steer-edit-actions button[type="submit"]:hover:enabled {
+  background: var(--action-hover);
+  color: var(--on-action);
+}
+.pending-steer-edit-actions button[type="submit"]:disabled {
+  background: var(--hover);
+  color: var(--muted);
+}
 .suggestions { display: flex; justify-content: center; flex-wrap: wrap; gap: 9px; margin-top: 21px; }
 .suggestion-card {
   padding: 9px 13px;

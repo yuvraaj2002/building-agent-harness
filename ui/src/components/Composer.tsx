@@ -58,7 +58,14 @@ interface Props {
   onDisconnect?: () => void;
   busy: boolean;
   canSteer: boolean;
-  pendingSteer?: { text: string; status: string; onEdit?: () => void; onDelete?: () => void };
+  pendingSteer?: {
+    text: string;
+    status: string;
+    active: boolean;
+    onEdit?: () => void;
+    onDelete?: () => void;
+    edit?: { value: string; onChange: (value: string) => void; onCancel: () => void; onSave: () => void };
+  };
   disabled: boolean;
   model: string;
   access?: string;
@@ -292,21 +299,41 @@ export function Composer({
         </div>
       )}
       {pendingSteer && (
-        <div className="pending-steer" data-active={!pendingSteer.onDelete}>
+        <div className="pending-steer" data-active={pendingSteer.active} data-editing={Boolean(pendingSteer.edit)}>
           <span className="pending-steer-icon"><CornerUpRight size={15} aria-hidden="true" /></span>
-          <span className="pending-steer-content" title={pendingSteer.text}>{pendingSteer.text}</span>
+          {pendingSteer.edit ? (
+            <label htmlFor={`${listId}-steer-edit`} className="pending-steer-edit-label">Edit steering message</label>
+          ) : (
+            <span className="pending-steer-content" title={pendingSteer.text}>{pendingSteer.text}</span>
+          )}
           <span className="pending-steer-status" role="status">
             {pendingSteer.status}
           </span>
-          {pendingSteer.onEdit && <button type="button" aria-label="Edit steering message" onClick={pendingSteer.onEdit}
-            disabled={Boolean(draft.trim())}
-            title={draft.trim() ? "Clear the composer to edit this message" : "Edit steering message"}>
-            <Pencil size={15} aria-hidden="true" />
-          </button>}
-          {pendingSteer.onDelete && <button type="button" aria-label="Delete steering message" title="Delete steering message"
-            onClick={pendingSteer.onDelete}>
-            <Trash2 size={15} aria-hidden="true" />
-          </button>}
+          {pendingSteer.edit ? (
+            <form className="pending-steer-edit" onSubmit={(event) => {
+              event.preventDefault();
+              pendingSteer.edit?.onSave();
+            }}>
+              <textarea id={`${listId}-steer-edit`} aria-label="Edit pending steering message" rows={3} autoFocus
+                value={pendingSteer.edit.value}
+                onChange={(event) => pendingSteer.edit?.onChange(event.target.value)} />
+              <div className="pending-steer-edit-actions">
+                <button type="button" onClick={pendingSteer.edit.onCancel}>Cancel</button>
+                <button type="submit" disabled={!pendingSteer.edit.value.trim()}>Save</button>
+              </div>
+            </form>
+          ) : (
+            <>
+              {pendingSteer.onEdit && <button type="button" aria-label="Edit steering message"
+                onClick={pendingSteer.onEdit} title="Edit steering message">
+                <Pencil size={15} aria-hidden="true" />
+              </button>}
+              {pendingSteer.onDelete && <button type="button" aria-label="Delete steering message"
+                onClick={pendingSteer.onDelete} title="Delete steering message">
+                <Trash2 size={15} aria-hidden="true" />
+              </button>}
+            </>
+          )}
         </div>
       )}
       <form

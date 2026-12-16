@@ -10,6 +10,7 @@ from harness.session_events.events import RuntimeEvent, SessionEvent, SessionEve
 from harness.session_events.replay import replay_session
 from harness.session_events.transcript import Transcript, TranscriptStore
 from harness.types import Session
+from harness.types.steer import PendingSteer
 
 
 class SessionInUseError(RuntimeError):
@@ -19,7 +20,7 @@ class SessionInUseError(RuntimeError):
 @dataclass
 class _ActiveRun:
     run_id: str
-    pending_steer: str | None = None
+    pending_steer: PendingSteer | None = None
 
 
 class SessionStore:
@@ -51,31 +52,57 @@ class SessionStore:
 
     def queue_steer(
         self, session_id: str, run_id: str, content: str,
-    ) -> Literal["run_not_active", "steer_already_pending"] | None:
+    ) -> PendingSteer | Literal["run_not_active", "steer_already_pending"]:
         with self._lock:
             run = self._busy.get(session_id)
             if run is None or run.run_id != run_id:
                 return "run_not_active"
             if run.pending_steer is not None:
                 return "steer_already_pending"
-            run.pending_steer = content
+            steer = PendingSteer(steer_id=str(uuid4()), content=content)
+            run.pending_steer = steer
+            return steer
+
+    def update_pending_steer(
+        self, session_id: str, run_id: str, steer_id: str, content: str,
+    ) -> Literal["run_not_active", "steer_not_pending"] | None:
+        with self._lock:
+            run = self._busy.get(session_id)
+            if run is None or run.run_id != run_id:
+                return "run_not_active"
+            if run.pending_steer is None or run.pending_steer.steer_id != steer_id:
+                return "steer_not_pending"
+            run.pending_steer = PendingSteer(steer_id=steer_id, content=content)
             return None
 
-    def take_pending_steer(self, session_id: str, run_id: str) -> str | None:
+    def take_pending_steer(self, session_id: str, run_id: str) -> PendingSteer | None:
         with self._lock:
             run = self._busy.get(session_id)
             if run is None or run.run_id != run_id:
                 return None
-            content = run.pending_steer
+            steer = run.pending_steer
             run.pending_steer = None
-            return content
+            return steer
 
-    def stop_steering(self, session_id: str) -> str | None:
+    def stop_steering(self, session_id: str) -> PendingSteer | None:
         with self._lock:
             # Cleanup can still be waiting for a timed-out worker.
             run = self._busy[session_id]
             self._busy[session_id] = None
             return run.pending_steer if run is not None else None
+
+    def delete_pending_steer(
+        self, session_id: str, run_id: str, steer_id: str,
+    ) -> Literal["run_not_active", "steer_not_pending"] | None:
+        with self._lock:
+            run = self._busy.get(session_id)
+            if run is None or run.run_id != run_id:
+                return "run_not_active"
+            steer = run.pending_steer
+            if steer is None or steer.steer_id != steer_id:
+                return "steer_not_pending"
+            run.pending_steer = None
+            return None
 
     def end_run(self, session_id: str) -> None:
         with self._lock:

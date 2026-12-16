@@ -270,8 +270,9 @@ export default function App() {
     if (restoredSteer && session) harness.dismissSteer(session.id);
     setDraftInput(value);
   };
-  const steerLocked = pendingSteer?.status === "Sending" || pendingSteer?.status === "Pending"
-    || (pendingSteer?.status === "Delivery unknown" && canSteer);
+  const canManageSteer = canSteer && pendingSteer?.status === "Pending";
+  const canDismissSteer = pendingSteer?.status === "Unsent"
+    || (pendingSteer?.status === "Delivery unknown" && !canSteer);
   const texture = useRef<HTMLDivElement>(null);
   const empty = !session?.messages.length;
   const currentRepo = session?.source_repo || session?.workspace || preferences.repo;
@@ -698,13 +699,21 @@ export default function App() {
                 pendingSteer={session && pendingSteer ? {
                   text: pendingSteer.text,
                   status: pendingSteer.status,
-                  onDelete: steerLocked ? undefined : () => harness.dismissSteer(session.id),
-                  onEdit: steerLocked ? undefined : () => {
-                    if (draft.trim()) return;
-                    harness.dismissSteer(session.id);
-                    setDraftInput(pendingSteer.text);
-                    input.current?.focus();
-                  },
+                  active: !canDismissSteer,
+                  onDelete: canManageSteer ? () => void harness.changeSteer(session.id, "delete")
+                    : canDismissSteer ? () => harness.dismissSteer(session.id) : undefined,
+                  onEdit: canManageSteer ? () => harness.editSteer(session.id, pendingSteer.text)
+                    : canDismissSteer && !draft.trim() ? () => {
+                      harness.dismissSteer(session.id);
+                      setDraftInput(pendingSteer.text);
+                      input.current?.focus();
+                    } : undefined,
+                  edit: canManageSteer && pendingSteer.edit !== undefined ? {
+                    value: pendingSteer.edit,
+                    onChange: (value) => harness.editSteer(session.id, value),
+                    onCancel: () => harness.editSteer(session.id),
+                    onSave: () => void harness.changeSteer(session.id, "put"),
+                  } : undefined,
                 } : undefined}
                 disabled={booting || !session?.workspace || pickingWorkspace}
                 model={currentModel}

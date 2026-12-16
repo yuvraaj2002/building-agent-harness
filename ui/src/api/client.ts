@@ -143,19 +143,42 @@ export async function listSkills(sessionId: string, signal?: AbortSignal): Promi
   return response.json() as Promise<SkillSummary[]>;
 }
 
-export async function postSteer(sessionId: string, runId: string, content: string): Promise<string | null> {
+function steerUrl(sessionId: string, runId: string, steerId?: string) {
+  const path = `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/steer`;
+  return steerId ? `${path}/${encodeURIComponent(steerId)}` : path;
+}
+
+export async function postSteer(sessionId: string, runId: string, content: string) {
   const response = await fetch(
-    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/steer`,
+    steerUrl(sessionId, runId),
     {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ session_id: sessionId, run_id: runId, content }),
     },
   );
-  if (response.status === 202) return null;
+  if (response.status === 202) {
+    const body = await response.json() as { steer_id: string };
+    return { steerId: body.steer_id };
+  }
   const detail = await parseError(response);
   if (response.status >= 500) throw new Error(detail);
-  return detail;
+  return { error: detail };
+}
+
+export async function mutateSteer(sessionId: string, runId: string, steerId: string, content?: string) {
+  const response = await fetch(steerUrl(sessionId, runId, steerId), content === undefined
+    ? { method: "DELETE" }
+    : {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content }),
+      },
+  );
+  if (response.ok) return null;
+  const error = await parseError(response);
+  if (response.status >= 500) throw new Error(error);
+  return { error, conflict: response.status === 409 };
 }
 
 export async function postMessageStream(

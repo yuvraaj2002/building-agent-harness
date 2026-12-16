@@ -7,6 +7,7 @@ import {
   getSession,
   postMessageStream,
   postSteer,
+  mutateSteer,
   updateSessionModel,
 } from "../api/client";
 import {
@@ -26,16 +27,26 @@ import type {
 } from "../types";
 import type { ApiMessage, SseEvent } from "../api/types";
 
-type SteerStatus = "Sending" | "Pending" | "Unsent" | "Delivery unknown";
+type SteerStatus = "Sending" | "Pending" | "Saving…" | "Deleting…" | "Unsent" | "Delivery unknown";
 
 interface SteerDisplay {
   text: string;
   status: SteerStatus;
+  edit?: string;
+}
+
+interface SteerSubmission {
+  text: string;
+  id?: string;
+  edit?: string;
+  mutation?: "put" | "delete";
+  uncertain?: boolean;
+  earlyAppliedIds?: Set<string>;
 }
 
 interface SteeringRun {
   id: string;
-  submission?: { text: string };
+  submission?: SteerSubmission;
 }
 
 interface SessionOptions {
@@ -197,17 +208,32 @@ export function useHarness() {
           ...previous,
           [sid]: { ...previous[sid], startedAt, phase: "thinking", step: previous[sid]?.step ?? 1 },
         }));
-        if (run?.submission?.text === message.content) {
+        const submission = run?.submission;
+        if (run && submission?.id && submission.id === data.steer_id) {
           run.submission = undefined;
-          setSteers((previous) => ({ ...previous, [sid]: undefined }));
+          const edit = submission.edit?.trim();
+          setSteers((previous) => ({
+            ...previous,
+            [sid]: edit && edit !== message.content ? { text: edit, status: "Unsent" } : undefined,
+          }));
+        } else if (submission && !submission.id && submission.text === message.content
+          && typeof data.steer_id === "string") {
+          (submission.earlyAppliedIds ??= new Set()).add(data.steer_id);
         }
         return;
       }
       if (event.event === "done") {
         const run = steeringRuns.current.get(sid);
         steeringRuns.current.delete(sid);
-        const text = typeof data.unapplied_steer === "string" ? data.unapplied_steer : run?.submission?.text;
-        if (text) setSteers((previous) => ({ ...previous, [sid]: { text, status: "Unsent" } }));
+        const submission = run?.submission;
+        const unapplied = typeof data.unapplied_steer === "string" ? data.unapplied_steer : undefined;
+        const edit = !submission?.id || submission.id === data.unapplied_steer_id
+          ? submission?.edit?.trim() : undefined;
+        const text = edit || unapplied || (submission?.mutation !== "delete" && !submission?.earlyAppliedIds?.size
+          ? submission?.text : undefined);
+        if (text || submission) setSteers((previous) => ({
+          ...previous, [sid]: text ? { text, status: "Unsent" } : undefined,
+        }));
         setRuns((previous) => {
           const current = previous[sid];
           return current ? { ...previous, [sid]: { ...current, runId: undefined } } : previous;
@@ -558,7 +584,7 @@ export function useHarness() {
         const submission = steeringRuns.current.get(sid)?.submission;
         steeringRuns.current.delete(sid);
         if (submission) {
-          const text = submission.text;
+          const text = submission.edit?.trim() || submission.text;
           setSteers((previous) => ({ ...previous, [sid]: { text, status: "Delivery unknown" } }));
         }
         thinking.current.delete(sid);
@@ -574,20 +600,26 @@ export function useHarness() {
   const steer = (sid: string, text: string): boolean => {
     const run = steeringRuns.current.get(sid);
     if (!run || run.submission || !text) return false;
-    const submission = { text };
+    const submission: SteerSubmission = { text };
     run.submission = submission;
     setError(null);
     setSteers((previous) => ({ ...previous, [sid]: { text, status: "Sending" } }));
     void postSteer(sid, run.id, text).then(
-      (error) => {
+      (result) => {
         // SSE can apply or return the message before its HTTP response arrives.
         if (steeringRuns.current.get(sid) !== run || run.submission !== submission) return;
-        if (error !== null) {
+        if (result.error !== undefined) {
           run.submission = undefined;
-          setError(`Steering request rejected: ${error}`);
+          setError(`Steering request rejected: ${result.error}`);
+        } else if (submission.earlyAppliedIds?.has(result.steerId)) {
+          run.submission = undefined;
+          setSteers((previous) => ({ ...previous, [sid]: undefined }));
+          return;
+        } else {
+          submission.id = result.steerId;
         }
         setSteers((previous) => ({
-          ...previous, [sid]: { text, status: error === null ? "Pending" : "Unsent" },
+          ...previous, [sid]: { text, status: result.error === undefined ? "Pending" : "Unsent" },
         }));
       },
       () => {
@@ -596,6 +628,56 @@ export function useHarness() {
       },
     );
     return true;
+  };
+
+  const editSteer = (sid: string, value?: string) => {
+    const submission = steeringRuns.current.get(sid)?.submission;
+    if (!submission?.id || submission.mutation || submission.uncertain) return;
+    submission.edit = value;
+    setSteers((previous) => ({
+      ...previous, [sid]: { text: submission.text, status: "Pending", edit: value },
+    }));
+  };
+
+  const changeSteer = async (sid: string, operation: "put" | "delete") => {
+    const run = steeringRuns.current.get(sid);
+    const submission = run?.submission;
+    if (!run || !submission?.id || submission.mutation || submission.uncertain) return;
+    const content = operation === "put" ? submission.edit?.trim() : undefined;
+    if (operation === "put" && !content) return;
+    submission.mutation = operation;
+    setError(null);
+    setSteers((previous) => ({
+      ...previous, [sid]: { text: submission.text, status: operation === "put" ? "Saving…" : "Deleting…" },
+    }));
+    const isCurrent = () => steeringRuns.current.get(sid) === run && run.submission === submission;
+    try {
+      const result = await mutateSteer(sid, run.id, submission.id, content);
+      if (!isCurrent()) return;
+      if (result) {
+        if (!result.conflict) submission.mutation = undefined;
+        submission.uncertain = result.conflict;
+        setError(result.conflict ? "The steering message is no longer pending." : result.error);
+        setSteers((previous) => ({
+          ...previous,
+          [sid]: { text: submission.text, status: result.conflict ? "Delivery unknown" : "Pending", edit: submission.edit },
+        }));
+        return;
+      }
+      if (content === undefined) {
+        run.submission = undefined;
+        setSteers((previous) => ({ ...previous, [sid]: undefined }));
+      } else {
+        submission.text = content;
+        submission.edit = undefined;
+        submission.mutation = undefined;
+        setSteers((previous) => ({ ...previous, [sid]: { text: content, status: "Pending" } }));
+      }
+    } catch {
+      if (!isCurrent()) return;
+      submission.uncertain = true;
+      setSteers((previous) => ({ ...previous, [sid]: { text: submission.text, status: "Delivery unknown" } }));
+    }
   };
 
   const dismissSteer = (sid: string) => {
@@ -668,6 +750,8 @@ export function useHarness() {
     removeSession,
     send,
     steer,
+    editSteer,
+    changeSteer,
     steers,
     dismissSteer,
     disconnect,

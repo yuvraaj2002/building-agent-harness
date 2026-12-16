@@ -14,7 +14,8 @@ from fastapi.responses import StreamingResponse
 from harness.api.deps import get_session_store
 from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas import (
-    CompactSessionResponse, CreateMessageRequest, CreateSessionRequest, SteerRunRequest, UpdateSessionModelRequest,
+    CompactSessionResponse, CreateMessageRequest, CreateSessionRequest, SteerRunRequest,
+    UpdateSessionModelRequest, UpdateSteerRequest,
 )
 from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
@@ -28,6 +29,7 @@ from harness.session_events.events import (
     TranscriptRecordingError,
 )
 from harness.types import Message, Session
+from harness.types.steer import PendingSteer
 from harness.types.tool_result import ToolError
 from harness.workspaces.manager import create_worktree, remove_worktree, workspace_root
 
@@ -208,10 +210,42 @@ def steer_run(
     content = body.content.strip()
     if not content:
         raise HTTPException(422, "content must not be blank")
-    conflict = store.queue_steer(session_id, run_id, content)
+    steer = store.queue_steer(session_id, run_id, content)
+    if isinstance(steer, str):
+        raise HTTPException(409, detail={"error": steer})
+    return {"status": "pending", "run_id": run_id, "steer_id": steer.steer_id}
+
+
+@router.put("/{session_id}/runs/{run_id}/steer/{steer_id}")
+def update_steer(
+    session_id: str,
+    run_id: str,
+    steer_id: str,
+    body: UpdateSteerRequest,
+    store: SessionStore = Depends(get_session_store),
+) -> dict[str, str]:
+    """Replace the instruction only if this steer is still pending."""
+    content = body.content.strip()
+    if not content:
+        raise HTTPException(422, "content must not be blank")
+    conflict = store.update_pending_steer(session_id, run_id, steer_id, content)
     if conflict is not None:
         raise HTTPException(409, detail={"error": conflict})
-    return {"status": "pending", "run_id": run_id}
+    return {"status": "pending", "run_id": run_id, "steer_id": steer_id}
+
+
+@router.delete("/{session_id}/runs/{run_id}/steer/{steer_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_steer(
+    session_id: str,
+    run_id: str,
+    steer_id: str,
+    store: SessionStore = Depends(get_session_store),
+) -> Response:
+    """Remove a steer while it is still pending for this run."""
+    conflict = store.delete_pending_steer(session_id, run_id, steer_id)
+    if conflict is not None:
+        raise HTTPException(409, detail={"error": conflict})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
@@ -314,13 +348,14 @@ def post_message(
             }) from exc
         raise
 
-    def done_payload(run_status: str, *, unapplied_steer: str | None) -> dict:
+    def done_payload(run_status: str, *, unapplied_steer: PendingSteer | None) -> dict:
         payload = {
             "run_id": run_id, "status": run_status,
             "usage": runtime.last_run_usage.model_dump(mode="json") if runtime.last_run_usage else None,
         }
         if unapplied_steer is not None:
-            payload["unapplied_steer"] = unapplied_steer
+            payload["unapplied_steer"] = unapplied_steer.content
+            payload["unapplied_steer_id"] = unapplied_steer.steer_id
         return payload
 
     def cleanup() -> None:

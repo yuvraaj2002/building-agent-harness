@@ -14,6 +14,7 @@ from harness.session_events.events import RuntimeEvent, SessionEventType
 from harness.tools import ToolRegistry
 from harness.types import Message, Session, TokenUsage, ToolCall
 from harness.types.context import ContextSnapshot
+from harness.types.steer import PendingSteer
 
 EventSink = Callable[[RuntimeEvent], None]
 ContextPreflight = Callable[[list[Message], Callable[[ContextSnapshot], None]], bool]
@@ -168,7 +169,7 @@ class AgentRuntime:
 
     def advance(
         self, session: Session, *, on_event: EventSink | None = None,
-        take_pending_steer: Callable[[], str | None] | None = None,
+        take_pending_steer: Callable[[], PendingSteer | None] | None = None,
     ) -> list[Message]:
         """Process one user turn by alternating model calls and tool results."""
         produced: list[Message] = []
@@ -418,11 +419,12 @@ class AgentRuntime:
 
                 if take_pending_steer is not None:
                     check_deadline()
-                    content = take_pending_steer()
-                    if content is not None:
-                        message = Message(role=RoleEnum.USER, content=content)
+                    steer = take_pending_steer()
+                    if steer is not None:
+                        message = Message(role=RoleEnum.USER, content=steer.content)
                         emit(SessionEventType.USER_MESSAGE, {
                             "source": "steer", "message": message.model_dump(mode="json"),
+                            "steer_id": steer.steer_id,
                             "message_index": len(session.messages),
                         })
                         append(message)

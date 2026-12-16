@@ -91,10 +91,29 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_
                 key=lambda response: response.status_code,
             )
             assert accepted.status_code == 202
-            assert accepted.json() == {"status": "pending", "run_id": run_id}
+            steer_id = accepted.json()["steer_id"]
+            assert steer_id
+            assert accepted.json() == {"status": "pending", "run_id": run_id, "steer_id": steer_id}
             assert rejected.status_code == 409
             assert rejected.json()["detail"]["error"] == "steer_already_pending"
             assert not stream.done()
+            target = f"{url}/{steer_id}"
+            assert client.put(target, json={"content": " "}).status_code == 422
+            assert client.delete(target).status_code == 204
+            replacement = client.post(url, json=payload)
+            assert replacement.status_code == 202
+            replacement_id = replacement.json()["steer_id"]
+            assert replacement_id != steer_id
+            for stale in (
+                client.put(target, json={"content": "Stale edit"}),
+                client.delete(target),
+            ):
+                assert stale.status_code == 409
+                assert stale.json()["detail"]["error"] == "steer_not_pending"
+            replacement_target = f"{url}/{replacement_id}"
+            updated = client.put(replacement_target, json={"content": "Use Rust"})
+            assert updated.status_code == 200
+            assert updated.json() == replacement.json()
         finally:
             finish.set()
 
@@ -110,20 +129,23 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_
                 (RoleEnum.ASSISTANT, ""),
                 (RoleEnum.TOOL, "first result"),
                 (RoleEnum.TOOL, "second result"),
-                (RoleEnum.USER, "Use Python"),
+                (RoleEnum.USER, "Use Rust"),
             ]
             assert [event.tool_call_id for event in events if event.type == SessionEventType.TOOL_RESULT] == [
                 "call-1", "call-2",
             ]
             assert response.text.rindex("event: tool_result") < response.text.index("event: user_message")
+            applied = [event for event in events if event.payload.get("source") == "steer"]
+            assert [event.payload["steer_id"] for event in applied] == [replacement_id]
             assert "unapplied_steer" not in done.payload
             assert [message["content"] for message in client.get(path).json()["messages"]] == [
-                "Start", "", "first result", "second result", "Use Python", "Finished",
+                "Start", "", "first result", "second result", "Use Rust", "Finished",
             ]
         else:
             assert len(histories) == 1
-            assert done.payload["unapplied_steer"] == "Use Python"
-            assert '"unapplied_steer": "Use Python"' in response.text
+            assert done.payload["unapplied_steer"] == "Use Rust"
+            assert done.payload["unapplied_steer_id"] == replacement_id
+            assert '"unapplied_steer": "Use Rust"' in response.text
         rejected = client.post(url, json={**payload, "content": "Too late"})
         assert rejected.status_code == 409
         assert rejected.json()["detail"]["error"] == "run_not_active"

@@ -76,6 +76,10 @@ class SteerRunRequest(BaseModel):
     content: str = Field(min_length=1, description="Instruction to queue for the active run.")
 
 
+class UpdateSteerRequest(BaseModel):
+    content: str = Field(min_length=1, description="Replacement instruction for a pending steer.")
+
+
 class UpdateSessionModelRequest(BaseModel):
     """Body for PATCH /sessions/{session_id}/model."""
 
