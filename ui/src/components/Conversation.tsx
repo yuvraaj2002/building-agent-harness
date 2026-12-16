@@ -174,13 +174,7 @@ function AssistantTurn({
           .flatMap((message) => [
             (message.content || message.thinking || message.compaction_preview) && <div key={message.id}>
               {message.thinking && (
-                <details className="thinking-trace" open>
-                  <summary>
-                    <ChevronRight size={13} />
-                    Thought process
-                  </summary>
-                  <p>{message.thinking}</p>
-                </details>
+                <ThinkingTrace text={message.thinking} />
               )}
               {message.content && (message.stop_reason !== "compaction_required" || !message.compaction_preview) && (
                 <div
@@ -217,7 +211,7 @@ function AssistantTurn({
               <ToolActivity key="activity" entries={entries} live={Boolean(run)} />
             ),
           ])}
-        {run && (run.phase !== "tool" || !entries.length) && (
+        {run?.thinking ? <ThinkingTrace text={run.thinking} live /> : run && (run.phase !== "tool" || !entries.length) && (
           <div className="live-activity" role="status">
             <span className="activity-orb" />
             {run.phase === "compacting"
@@ -226,16 +220,8 @@ function AssistantTurn({
               ? "Exploring your workspace"
               : run.phase === "streaming"
                 ? "Writing a response"
-                : run.thinking
-                  ? "Thinking"
-                  : "Waiting for model"}
+                : "Waiting for model"}
             <span className="animated-dots">…</span>
-            {run.thinking && (
-              <details className="live-thinking" open>
-                <summary>View thinking</summary>
-                <p>{run.thinking}</p>
-              </details>
-            )}
           </div>
         )}
         {!run && !compaction && (
@@ -279,6 +265,19 @@ function AssistantTurn({
     </section>
   );
 }
+function ThinkingTrace({ text, live = false }: { text: string; live?: boolean }) {
+  return (
+    <details className="thinking-trace" open={live}>
+      <summary>
+        <ChevronRight size={13} className="thinking-chevron" aria-hidden="true" />
+        {live && <span className="activity-orb" aria-hidden="true" />}
+        <span>{live ? "Thinking…" : "Reasoning"}</span>
+      </summary>
+      <p>{text}</p>
+    </details>
+  );
+}
+
 export function Conversation({
   session,
   run,

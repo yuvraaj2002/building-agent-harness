@@ -6,10 +6,12 @@ import {
   deleteSession,
   getSession,
   postMessageStream,
+  postSteer,
   updateSessionModel,
 } from "../api/client";
 import {
   mapApiSession,
+  mapApiMessages,
   optimisticUserMessage,
   stripLeakedThinking,
 } from "../api/map";
@@ -22,7 +24,19 @@ import type {
   TokenUsage,
   ToolCall,
 } from "../types";
-import type { SseEvent } from "../api/types";
+import type { ApiMessage, SseEvent } from "../api/types";
+
+type SteerStatus = "Sending" | "Pending" | "Unsent" | "Delivery unknown";
+
+interface SteerDisplay {
+  text: string;
+  status: SteerStatus;
+}
+
+interface SteeringRun {
+  id: string;
+  submission?: { text: string };
+}
 
 interface SessionOptions {
   repo?: string;
@@ -68,6 +82,8 @@ export function useHarness() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeId, setActiveId] = useState("");
   const [runs, setRuns] = useState<Record<string, RunState | undefined>>({});
+  const [steers, setSteers] = useState<Record<string, SteerDisplay | undefined>>({});
+  const steeringRuns = useRef(new Map<string, SteeringRun>());
   const [booting, setBooting] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const controllers = useRef(new Map<string, AbortController>());
@@ -164,6 +180,39 @@ export function useHarness() {
   const applyEvent = useCallback(
     (sid: string, event: SseEvent, startedAt: number) => {
       const data = event.data;
+      if (event.event === "run_started" && data.session_id === sid && typeof data.run_id === "string") {
+        const runId = data.run_id;
+        steeringRuns.current.set(sid, { id: runId });
+        setRuns((previous) => ({
+          ...previous,
+          [sid]: { startedAt, phase: "thinking", step: 1, runId },
+        }));
+        return;
+      }
+      if (event.event === "user_message" && data.source === "steer") {
+        const run = steeringRuns.current.get(sid);
+        const [message] = mapApiMessages([data.message as ApiMessage]);
+        append(sid, message);
+        setRuns((previous) => ({
+          ...previous,
+          [sid]: { ...previous[sid], startedAt, phase: "thinking", step: previous[sid]?.step ?? 1 },
+        }));
+        if (run?.submission?.text === message.content) {
+          run.submission = undefined;
+          setSteers((previous) => ({ ...previous, [sid]: undefined }));
+        }
+        return;
+      }
+      if (event.event === "done") {
+        const run = steeringRuns.current.get(sid);
+        steeringRuns.current.delete(sid);
+        const text = typeof data.unapplied_steer === "string" ? data.unapplied_steer : run?.submission?.text;
+        if (text) setSteers((previous) => ({ ...previous, [sid]: { text, status: "Unsent" } }));
+        setRuns((previous) => {
+          const current = previous[sid];
+          return current ? { ...previous, [sid]: { ...current, runId: undefined } } : previous;
+        });
+      }
       if (event.event === "context_updated") {
         setSessions((previous) => previous.map((session) =>
           session.id === sid ? { ...session, context: data as unknown as ContextSnapshot } : session,
@@ -173,14 +222,14 @@ export function useHarness() {
       if (event.event === "compaction_started") {
         setRuns((previous) => ({
           ...previous,
-          [sid]: { startedAt, phase: "compacting", step: previous[sid]?.step ?? 1 },
+          [sid]: { ...previous[sid], startedAt, phase: "compacting", step: previous[sid]?.step ?? 1 },
         }));
         return;
       }
       if (event.event === "compaction_completed" || event.event === "compaction_failed") {
         setRuns((previous) => ({
           ...previous,
-          [sid]: { startedAt, phase: "thinking", step: previous[sid]?.step ?? 1 },
+          [sid]: { ...previous[sid], startedAt, phase: "thinking", step: previous[sid]?.step ?? 1 },
         }));
         const status = event.event === "compaction_completed" ? "completed" : "failed";
         updateMessages(sid, (messages) => {
@@ -201,6 +250,7 @@ export function useHarness() {
         setRuns((previous) => ({
           ...previous,
           [sid]: {
+            ...previous[sid],
             startedAt,
             phase: "thinking",
             step: previous[sid]?.step ?? 1,
@@ -218,7 +268,7 @@ export function useHarness() {
         const trace = takeThinking();
         setRuns((previous) => ({
           ...previous,
-          [sid]: { startedAt, phase: "tool", step: previous[sid]?.step ?? 1 },
+          [sid]: { ...previous[sid], startedAt, phase: "tool", step: previous[sid]?.step ?? 1 },
         }));
         const call: ToolCall = {
           id: String(data.id),
@@ -280,7 +330,7 @@ export function useHarness() {
         const isDelta = data.delta != null;
         setRuns((previous) => ({
           ...previous,
-          [sid]: { startedAt, phase: "streaming", step: previous[sid]?.step ?? 1 },
+          [sid]: { ...previous[sid], startedAt, phase: "streaming", step: previous[sid]?.step ?? 1 },
         }));
         updateMessages(sid, (messages) => {
           const last = messages.at(-1);
@@ -505,6 +555,12 @@ export function useHarness() {
         });
       } finally {
         controllers.current.delete(sid);
+        const submission = steeringRuns.current.get(sid)?.submission;
+        steeringRuns.current.delete(sid);
+        if (submission) {
+          const text = submission.text;
+          setSteers((previous) => ({ ...previous, [sid]: { text, status: "Delivery unknown" } }));
+        }
         thinking.current.delete(sid);
         setRuns((previous) => ({ ...previous, [sid]: undefined }));
         updateMessages(sid, (messages) =>
@@ -514,6 +570,38 @@ export function useHarness() {
     },
     [activeId, sessions, append, applyEvent, updateMessages],
   );
+
+  const steer = (sid: string, text: string): boolean => {
+    const run = steeringRuns.current.get(sid);
+    if (!run || run.submission || !text) return false;
+    const submission = { text };
+    run.submission = submission;
+    setError(null);
+    setSteers((previous) => ({ ...previous, [sid]: { text, status: "Sending" } }));
+    void postSteer(sid, run.id, text).then(
+      (error) => {
+        // SSE can apply or return the message before its HTTP response arrives.
+        if (steeringRuns.current.get(sid) !== run || run.submission !== submission) return;
+        if (error !== null) {
+          run.submission = undefined;
+          setError(`Steering request rejected: ${error}`);
+        }
+        setSteers((previous) => ({
+          ...previous, [sid]: { text, status: error === null ? "Pending" : "Unsent" },
+        }));
+      },
+      () => {
+        if (steeringRuns.current.get(sid) !== run || run.submission !== submission) return;
+        setSteers((previous) => ({ ...previous, [sid]: { text, status: "Delivery unknown" } }));
+      },
+    );
+    return true;
+  };
+
+  const dismissSteer = (sid: string) => {
+    if (steeringRuns.current.get(sid)?.submission) return;
+    setSteers((previous) => ({ ...previous, [sid]: undefined }));
+  };
 
   const removeSession = useCallback(
     async (sid: string): Promise<boolean> => {
@@ -532,6 +620,11 @@ export function useHarness() {
         previous.filter((session) => session.id !== sid),
       );
       thinking.current.delete(sid);
+      setSteers((previous) => {
+        const next = { ...previous };
+        delete next[sid];
+        return next;
+      });
       setRuns((previous) => {
         const next = { ...previous };
         delete next[sid];
@@ -574,6 +667,9 @@ export function useHarness() {
     dismissCompaction: () => setCompactionResult(null),
     removeSession,
     send,
+    steer,
+    steers,
+    dismissSteer,
     disconnect,
   };
 }

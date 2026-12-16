@@ -227,8 +227,7 @@ function WorkspaceDialog({
 
 export default function App() {
   const [preferences, setPreferences] = useState(readPreferences);
-  const [draft, setDraft] = useState("");
-  const [pendingSteers, setPendingSteers] = useState(new Map<string, { text: string; startedAt: number }>());
+  const [draftInput, setDraftInput] = useState("");
   const [contextSessionId, setContextSessionId] = useState<string | null>(null);
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -262,8 +261,17 @@ export default function App() {
   } = harness;
   const { compactionResult, dismissCompaction } = harness;
   const busy = Boolean(activeRun);
-  const canSteer = busy && harness.canDisconnect;
-  const pendingSteer = session ? pendingSteers.get(session.id) : undefined;
+  const canSteer = Boolean(activeRun?.runId);
+  const steerMessage = session ? harness.steers[session.id] : undefined;
+  const restoredSteer = !draftInput && steerMessage?.status === "Unsent" ? steerMessage : undefined;
+  const pendingSteer = restoredSteer ? undefined : steerMessage;
+  const draft = restoredSteer?.text ?? draftInput;
+  const setDraft = (value: string) => {
+    if (restoredSteer && session) harness.dismissSteer(session.id);
+    setDraftInput(value);
+  };
+  const steerLocked = pendingSteer?.status === "Sending" || pendingSteer?.status === "Pending"
+    || (pendingSteer?.status === "Delivery unknown" && canSteer);
   const texture = useRef<HTMLDivElement>(null);
   const empty = !session?.messages.length;
   const currentRepo = session?.source_repo || session?.workspace || preferences.repo;
@@ -370,12 +378,7 @@ export default function App() {
     const text = draft.trim();
     if (!text || !session) return;
     if (busy) {
-      if (!canSteer || !activeRun || pendingSteer) return;
-      setPendingSteers((current) => {
-        if (current.has(session.id)) return current;
-        return new Map(current).set(session.id, { text, startedAt: activeRun.startedAt });
-      });
-      setDraft("");
+      if (canSteer && !pendingSteer && harness.steer(session.id, text)) setDraftInput("");
       return;
     }
     const command = SLASH_COMMANDS.find((entry) => entry.name === text.toLowerCase());
@@ -386,14 +389,6 @@ export default function App() {
     if (!session.workspace) return;
     void send(draft, skillName);
     setDraft("");
-  };
-  const removePendingSteer = (sessionId: string) => {
-    setPendingSteers((current) => {
-      if (!current.has(sessionId)) return current;
-      const next = new Map(current);
-      next.delete(sessionId);
-      return next;
-    });
   };
   const chooseWorkspace = async () => {
     if (pickingWorkspace) return;
@@ -523,7 +518,7 @@ export default function App() {
               const picked = sessions.find((item) => item.id === id);
               expandWorkspace(picked?.source_repo || picked?.workspace);
               harness.selectSession(id);
-              setDraft("");
+              setDraftInput("");
               setNavOpen(false);
             }}
             onDelete={setDeleteTarget}
@@ -702,12 +697,12 @@ export default function App() {
                 canSteer={canSteer}
                 pendingSteer={session && pendingSteer ? {
                   text: pendingSteer.text,
-                  active: canSteer && pendingSteer.startedAt === activeRun?.startedAt,
-                  onDelete: () => removePendingSteer(session.id),
-                  onEdit: () => {
+                  status: pendingSteer.status,
+                  onDelete: steerLocked ? undefined : () => harness.dismissSteer(session.id),
+                  onEdit: steerLocked ? undefined : () => {
                     if (draft.trim()) return;
-                    removePendingSteer(session.id);
-                    setDraft(pendingSteer.text);
+                    harness.dismissSteer(session.id);
+                    setDraftInput(pendingSteer.text);
                     input.current?.focus();
                   },
                 } : undefined}
@@ -768,10 +763,7 @@ export default function App() {
           onClose={() => setDeleteTarget(null)}
           onDelete={async () => {
             const deleted = await harness.removeSession(deleteTarget.id);
-            if (deleted) {
-              removePendingSteer(deleteTarget.id);
-              if (deleteTarget.id === session?.id) setDraft("");
-            }
+            if (deleted && deleteTarget.id === session?.id) setDraftInput("");
             return deleted;
           }}
         />

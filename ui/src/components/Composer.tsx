@@ -58,7 +58,7 @@ interface Props {
   onDisconnect?: () => void;
   busy: boolean;
   canSteer: boolean;
-  pendingSteer?: { text: string; active: boolean; onEdit: () => void; onDelete: () => void };
+  pendingSteer?: { text: string; status: string; onEdit?: () => void; onDelete?: () => void };
   disabled: boolean;
   model: string;
   access?: string;
@@ -292,21 +292,21 @@ export function Composer({
         </div>
       )}
       {pendingSteer && (
-        <div className="pending-steer" data-active={pendingSteer.active}>
+        <div className="pending-steer" data-active={!pendingSteer.onDelete}>
           <span className="pending-steer-icon"><CornerUpRight size={15} aria-hidden="true" /></span>
           <span className="pending-steer-content" title={pendingSteer.text}>{pendingSteer.text}</span>
           <span className="pending-steer-status" role="status">
-            {pendingSteer.active ? "Pending" : "Unsent"}
+            {pendingSteer.status}
           </span>
-          <button type="button" aria-label="Edit steering message" onClick={pendingSteer.onEdit}
+          {pendingSteer.onEdit && <button type="button" aria-label="Edit steering message" onClick={pendingSteer.onEdit}
             disabled={Boolean(draft.trim())}
             title={draft.trim() ? "Clear the composer to edit this message" : "Edit steering message"}>
             <Pencil size={15} aria-hidden="true" />
-          </button>
-          <button type="button" aria-label="Delete steering message" title="Delete steering message"
+          </button>}
+          {pendingSteer.onDelete && <button type="button" aria-label="Delete steering message" title="Delete steering message"
             onClick={pendingSteer.onDelete}>
             <Trash2 size={15} aria-hidden="true" />
-          </button>
+          </button>}
         </div>
       )}
       <form

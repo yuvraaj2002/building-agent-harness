@@ -143,6 +143,21 @@ export async function listSkills(sessionId: string, signal?: AbortSignal): Promi
   return response.json() as Promise<SkillSummary[]>;
 }
 
+export async function postSteer(sessionId: string, runId: string, content: string): Promise<string | null> {
+  const response = await fetch(
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/steer`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ session_id: sessionId, run_id: runId, content }),
+    },
+  );
+  if (response.status === 202) return null;
+  const detail = await parseError(response);
+  if (response.status >= 500) throw new Error(detail);
+  return detail;
+}
+
 export async function postMessageStream(
   sessionId: string,
   content: string,

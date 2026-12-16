@@ -81,6 +81,7 @@ export interface Session {
 export type RunPhase = "thinking" | "tool" | "streaming" | "compacting";
 
 export interface RunState {
+  runId?: string;
   startedAt: number;
   phase: RunPhase;
   step: number;

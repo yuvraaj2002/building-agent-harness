@@ -68,6 +68,7 @@ export type SseEventName =
   | "compaction_completed"
   | "compaction_failed"
   | "run_started"
+  | "user_message"
   | "budget_exhausted"
   | "run_timeout"
   | "thinking"
