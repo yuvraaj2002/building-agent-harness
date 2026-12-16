@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from harness.api.deps import get_session_store
 from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas import (
-    CompactSessionResponse, CreateMessageRequest, CreateSessionRequest, UpdateSessionModelRequest,
+    CompactSessionResponse, CreateMessageRequest, CreateSessionRequest, SteerRunRequest, UpdateSessionModelRequest,
 )
 from harness.api.store import SessionInUseError, SessionStore
 from harness.enums import RoleEnum
@@ -195,6 +195,25 @@ def delete_session(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post("/{session_id}/runs/{run_id}/steer", status_code=status.HTTP_202_ACCEPTED)
+def steer_run(
+    session_id: str,
+    run_id: str,
+    body: SteerRunRequest,
+    store: SessionStore = Depends(get_session_store),
+) -> dict[str, str]:
+    """Store one pending instruction for the specified active run."""
+    if (body.session_id, body.run_id) != (session_id, run_id):
+        raise HTTPException(422, detail={"error": "steer_target_mismatch"})
+    content = body.content.strip()
+    if not content:
+        raise HTTPException(422, "content must not be blank")
+    conflict = store.queue_steer(session_id, run_id, content)
+    if conflict is not None:
+        raise HTTPException(409, detail={"error": conflict})
+    return {"status": "pending", "run_id": run_id}
+
+
 @router.post(
     "/{session_id}/messages",
     response_class=StreamingResponse,
@@ -316,11 +335,13 @@ def post_message(
     def run_advance() -> None:
         errors: list[BaseException] = []
         try:
+            store.start_steering(session_id, run_id)
             handler.emit(RuntimeEvent(type=SessionEventType.RUN_STARTED, data={"run_id": run_id, "session_id": session_id}))
             runtime.advance(session, on_event=handler.emit)
         except BaseException as exc:  # noqa: BLE001 - delivered on the SSE channel
             errors.append(exc)
         finally:
+            store.stop_steering(session_id)
             try:
                 # Runtime finalization adds run_usage to the last assistant message.
                 if not handler.failed:

@@ -1,11 +1,14 @@
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
+from threading import Event
 from time import monotonic, sleep
 
 from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
 from harness.providers import DEFAULT_MODEL
+from harness.session_events.events import SessionEventType
 from harness.types.context import ContextSnapshot
 
 
@@ -13,6 +16,78 @@ def commit_repo(repo):
     for args in (["init"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial"]):
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
     return subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]).decode().strip()
+
+
+def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch):
+    running = Event()
+    finish = Event()
+
+    class BlockingRuntime:
+        last_run_usage = None
+
+        def advance(self, session, *, on_event):
+            running.set()
+            assert finish.wait(timeout=5)
+
+        def is_idle(self):
+            return True
+
+        def wait_for_idle(self):
+            pass
+
+    monkeypatch.setattr(
+        "harness.api.routes.sessions.build_runtime_for_session",
+        lambda *args, **kwargs: (BlockingRuntime(), None, None),
+    )
+    app = create_app()
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=3) as pool:
+        session_id = client.post("/sessions", json={}).json()["id"]
+        other_id = client.post("/sessions", json={}).json()["id"]
+        path = f"/sessions/{session_id}"
+        stream = pool.submit(client.post, f"{path}/messages", json={"content": "Start"})
+        try:
+            assert running.wait(timeout=5)
+            events = app.state.sessions.open_transcript(session_id).read_events()
+            run_id = next(event.run_id for event in events if event.type == SessionEventType.RUN_STARTED)
+            url = f"{path}/runs/{run_id}/steer"
+            payload = {"session_id": session_id, "run_id": run_id, "content": "Use Python"}
+            for wrong_session, wrong_run in (
+                (session_id, "wrong-run"),
+                (other_id, run_id),
+            ):
+                rejected = client.post(
+                    f"/sessions/{wrong_session}/runs/{wrong_run}/steer",
+                    json={**payload, "session_id": wrong_session, "run_id": wrong_run},
+                )
+                assert rejected.status_code == 409
+                assert rejected.json()["detail"]["error"] == "run_not_active"
+            for field in ("session_id", "run_id"):
+                mismatch = client.post(url, json={**payload, field: "wrong-id"})
+                assert mismatch.status_code == 422
+                assert mismatch.json()["detail"]["error"] == "steer_target_mismatch"
+            assert client.post(url, json={"content": "Missing IDs"}).status_code == 422
+            assert client.post(url, json={**payload, "content": "   "}).status_code == 422
+
+            first = pool.submit(client.post, url, json=payload)
+            second = pool.submit(client.post, url, json={**payload, "content": "Use TypeScript"})
+            accepted, rejected = sorted(
+                [first.result(timeout=5), second.result(timeout=5)],
+                key=lambda response: response.status_code,
+            )
+            assert accepted.status_code == 202
+            assert accepted.json() == {"status": "pending", "run_id": run_id}
+            assert rejected.status_code == 409
+            assert rejected.json()["detail"]["error"] == "steer_already_pending"
+            assert not stream.done()
+        finally:
+            finish.set()
+
+        response = stream.result(timeout=5)
+        assert response.status_code == 200
+        assert "event: done" in response.text
+        rejected = client.post(url, json={**payload, "content": "Too late"})
+        assert rejected.status_code == 409
+        assert rejected.json()["detail"]["error"] == "run_not_active"
 
 
 def test_create_session_reopens_from_only_jsonl() -> None:

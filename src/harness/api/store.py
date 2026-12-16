@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import dataclass
+from typing import Literal
 from uuid import uuid4
 
 from harness.providers.registry import normalize_model_id
@@ -14,6 +16,12 @@ class SessionInUseError(RuntimeError):
     """The session has a run in progress."""
 
 
+@dataclass
+class _ActiveRun:
+    run_id: str
+    pending_steer: str | None = None
+
+
 class SessionStore:
     """Load and save session state using its JSONL transcript."""
 
@@ -21,7 +29,7 @@ class SessionStore:
         self.transcripts = transcripts
         self.data_root = transcripts.data_root
         self._lock = threading.Lock()
-        self._busy: set[str] = set()
+        self._busy: dict[str, _ActiveRun | None] = {}
 
     def close(self) -> None:
         """The file store holds no open handles between operations."""
@@ -34,12 +42,33 @@ class SessionStore:
             transcript = self.transcripts.find_session(session_id)
             if transcript is None or transcript.path.stat().st_size == 0:
                 raise LookupError(session_id)
-            self._busy.add(session_id)
+            self._busy[session_id] = None
             return True
+
+    def start_steering(self, session_id: str, run_id: str) -> None:
+        with self._lock:
+            self._busy[session_id] = _ActiveRun(run_id)
+
+    def queue_steer(
+        self, session_id: str, run_id: str, content: str,
+    ) -> Literal["run_not_active", "steer_already_pending"] | None:
+        with self._lock:
+            run = self._busy.get(session_id)
+            if run is None or run.run_id != run_id:
+                return "run_not_active"
+            if run.pending_steer is not None:
+                return "steer_already_pending"
+            run.pending_steer = content
+            return None
+
+    def stop_steering(self, session_id: str) -> None:
+        with self._lock:
+            # Cleanup can still be waiting for a timed-out worker.
+            self._busy[session_id] = None
 
     def end_run(self, session_id: str) -> None:
         with self._lock:
-            self._busy.discard(session_id)
+            self._busy.pop(session_id, None)
 
     def create(
         self,
