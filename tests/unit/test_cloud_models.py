@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from harness.api.app import create_app
 from harness.enums import RoleEnum
-from harness.providers import DeepSeekModel, OpenRouterModel
+from harness.providers import DeepSeekModel, GroqModel, OpenRouterModel
 from harness.tools import ToolRegistry
 from harness.types import Message, ToolSpec
 
@@ -25,6 +25,42 @@ def choice(delta=None, finish=None):
 
 
 USAGE = {"choices": [], "usage": {"prompt_tokens": 27, "completion_tokens": 5}}
+
+
+def test_groq_streams_a_tool_call_reasoning_and_usage():
+    model_id = "openai/gpt-oss-20b"
+    registry = ToolRegistry()
+    registry.register(ToolSpec("echo", "Echo a value", {"type": "object"}, lambda: "echo"))
+    messages = [Message(role=RoleEnum.USER, content="Call echo.")]
+
+    def respond(request):
+        assert str(request.url) == "https://api.groq.com/openai/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer fixture-key"
+        body = json.loads(request.content)
+        assert body["model"] == model_id
+        assert body["stream"] is True
+        assert body["include_reasoning"] is True
+        assert body["max_completion_tokens"] > 0
+        assert "max_tokens" not in body
+        assert body["tools"][0]["function"]["name"] == "echo"
+        return stream(
+            choice({"reasoning": "Use echo."}),
+            choice({"tool_calls": [
+                {"index": 0, "id": "echo-call", "function": {"name": "echo", "arguments": "{}"}},
+            ]}),
+            {**choice(finish="tool_calls"), "x_groq": {"usage": USAGE["usage"]}},
+        )
+
+    tokens = []
+    with httpx.Client(transport=httpx.MockTransport(respond)) as upstream:
+        model = GroqModel(model=model_id, registry=registry, api_key="fixture-key", client=upstream)
+        assert model.estimate_prompt(messages).reserved_output > 0
+        reply = model.generate(messages, on_token=lambda kind, text: tokens.append((kind, text)))
+
+    assert tokens == [("thinking", "Use echo.")]
+    assert reply.tool_calls[0].id == "echo-call"
+    assert reply.usage.input_tokens == 27
+    assert reply.usage.output_tokens == 5
 
 
 @pytest.mark.parametrize("adapter,model", [

@@ -32,7 +32,7 @@ import { readCollapsedWorkspaces, saveCollapsedWorkspaces } from "./lib/workspac
 import { Composer } from "./components/Composer";
 import { Conversation, Mark } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
-import { readPreferences, repoName, type Preferences } from "./config";
+import { GROQ_MODELS, readPreferences, repoName, type Preferences } from "./config";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
 
 import { inspectWorkspace, type WorkspaceInspection } from "./api/client";
@@ -66,11 +66,12 @@ function WorkspaceDialog({
 }: {
   newChat: boolean;
   preferences: Preferences;
-  onSave: (prefs: Preferences, baseline: string, excludeChanges: boolean) => Promise<void>;
+  onSave: (prefs: Preferences, baseline: string, excludeChanges: boolean, groqModel: string) => Promise<void>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [values, setValues] = useState(preferences);
+  const [groqModel, setGroqModel] = useState("");
 
   const [saving, setSaving] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -139,7 +140,7 @@ function WorkspaceDialog({
           if (saving || !currentInspection?.head || inspecting || (currentInspection.dirty && !excludeChanges)) return;
           setSaving(true);
           setError("");
-          void onSave({ ...values, repo: currentInspection.repository_root }, currentInspection.head, excludeChanges)
+          void onSave({ ...values, repo: currentInspection.repository_root }, currentInspection.head, excludeChanges, groqModel)
             .catch((err: unknown) =>
               setError(err instanceof Error ? err.message : String(err)),
             )
@@ -188,6 +189,17 @@ function WorkspaceDialog({
               : "A local directory accessible to the harness server."}
           </small>
         </div></>}
+        <div className="settings-field">
+          <label htmlFor="workspace-model">Model</label>
+          <select id="workspace-model" value={groqModel} disabled={saving}
+            onChange={event => setGroqModel(event.target.value)}>
+            <option value="">Backend default</option>
+            <optgroup label="Groq">
+              {GROQ_MODELS.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
+            </optgroup>
+          </select>
+          {groqModel && <small>Groq uses the API key configured in Settings → Providers.</small>}
+        </div>
         <div className="inspection" aria-live="polite">
           {inspecting && <p>Inspecting repository…</p>}
           {inspectionError && <p className="field-error" role="alert">{inspectionError}</p>}
@@ -407,9 +419,10 @@ export default function App() {
       setPickingWorkspace(false);
     }
   };
-  const createWorkspace = async (values: Preferences, baseline: string, excludeChanges: boolean) => {
+  const createWorkspace = async (values: Preferences, baseline: string, excludeChanges: boolean, groqModel: string) => {
     if (!(await newSession({
       repo: values.repo,
+      ...(groqModel ? { provider: "groq", model: groqModel } : {}),
       baseline_sha: baseline, exclude_local_changes: excludeChanges,
     }))) throw new Error("Could not create the session. Check the connection and recheck the repository before retrying.");
     expandWorkspace(values.repo);

@@ -15,7 +15,7 @@ from harness.types.context import ContextSnapshot
 class CreateSessionRequest(BaseModel):
     """Body for POST /sessions."""
 
-    provider: Literal["openrouter", "deepseek"] | None = Field(
+    provider: Literal["openrouter", "deepseek", "groq"] | None = Field(
         default=None, description="Cloud provider for this session. Defaults to HARNESS_PROVIDER or DeepSeek.",
     )
     repo: str | None = Field(
@@ -42,7 +42,7 @@ class CreateSessionRequest(BaseModel):
             provider, model = read_local_settings("HARNESS_PROVIDER", "HARNESS_MODEL")
             provider = (provider or "").strip().lower() or DEFAULT_PROVIDER
             if provider not in CLOUD_PROVIDERS:
-                raise ValueError("HARNESS_PROVIDER must be openrouter or deepseek.")
+                raise ValueError(f"HARNESS_PROVIDER must be one of: {', '.join(CLOUD_PROVIDERS)}.")
             self.provider = provider
             if self.model is None:
                 self.model = (model or "").strip() or (

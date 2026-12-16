@@ -43,6 +43,7 @@ def credential_api(monkeypatch, tmp_path):
     [
         ("deepseek", "https://api.deepseek.com/models"),
         ("openrouter", "https://openrouter.ai/api/v1/models/user"),
+        ("groq", "https://api.groq.com/openai/v1/models"),
     ],
 )
 def test_validates_and_activates_key(credential_api, monkeypatch, tmp_path, provider, probe):
@@ -69,6 +70,10 @@ def test_validates_and_activates_key(credential_api, monkeypatch, tmp_path, prov
     assert result["keyRef"].startswith(f"building-agent-harness:{provider}:api_key:")
     assert "first-secret" not in response.text
     assert list(vault.keys.values()) == ["first-secret"]
+    statuses = client.get("/providers/keys").json()
+    assert next(entry for entry in statuses if entry["provider"] == provider) == {
+        "provider": provider, "status": "configured", "source": "keyring", "baseUrl": None,
+    }
 
     config = (tmp_path / "providers" / f"{provider}.json").read_text()
     assert "first-secret" not in config
@@ -126,7 +131,7 @@ def test_rotates_and_keeps_previous_key_on_failure(credential_api, monkeypatch):
         model.close()
 
 
-@pytest.mark.parametrize("provider", ["deepseek", "openrouter"])
+@pytest.mark.parametrize("provider", ["deepseek", "openrouter", "groq"])
 def test_custom_endpoint_uses_models_list_probe(credential_api, monkeypatch, provider):
     client, vault = credential_api
     probes = []
@@ -225,6 +230,7 @@ def test_provider_status_reports_missing_environment_and_saved_keys(credential_a
     monkeypatch.setattr(local_env, "LOCAL_ENV_FILE", tmp_path / "test.env")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
 
     def statuses():
         response = client.get("/providers/keys")

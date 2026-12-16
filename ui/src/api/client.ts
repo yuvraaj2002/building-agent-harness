@@ -19,7 +19,7 @@ async function parseError(response: Response): Promise<string> {
   return `${response.status} ${response.statusText}`;
 }
 
-export type KeyProvider = "deepseek" | "openrouter";
+export type KeyProvider = "deepseek" | "openrouter" | "groq";
 
 export interface ProviderKeyStatus {
   provider: KeyProvider;
@@ -59,17 +59,21 @@ export async function saveProviderKey(input: {
   }
 }
 
-export async function createSession(opts: {
+export interface SessionOptions {
   repo?: string | null;
+  provider?: KeyProvider;
   model?: string | null;
   baseline_sha?: string;
   exclude_local_changes?: boolean;
-}): Promise<ApiSession> {
+}
+
+export async function createSession(opts: SessionOptions): Promise<ApiSession> {
   const response = await fetch(`${API_BASE}/sessions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       repo: opts.repo ?? null,
+      provider: opts.provider,
       model: opts.model ?? null,
       baseline_sha: opts.baseline_sha ?? null,
       exclude_local_changes: opts.exclude_local_changes ?? false,

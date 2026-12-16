@@ -1600,13 +1600,14 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 .dialog-footer { justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 18px; margin-top: 22px; }
 .settings-field { display: grid; gap: 7px; min-width: 0; margin-bottom: 18px; }
 .settings-field label { font-weight: 550; font-size: var(--text-control); }
-.settings-field input:not([type="checkbox"]) {
+.settings-field input:not([type="checkbox"]), .settings-field select {
   border: 1px solid var(--border);
   border-radius: 8px;
   width: 100%;
   min-width: 0;
   padding: 10px 12px;
   background: var(--bg);
+  color: var(--text);
   font: var(--text-code) var(--mono);
 }
 .settings-field input[readonly] { color: var(--secondary); background: var(--sidebar); }

@@ -32,10 +32,10 @@ def save_provider_key(body: SaveProviderKeyRequest) -> SaveProviderKeyResponse:
     """Save or rotate a provider API key in the OS keyring.
 
     The local harness validates keys against the provider's models list:
-    DeepSeek's `GET /models`, OpenRouter's authenticated `GET /models/user`, or
+    DeepSeek and Groq's `GET /models`, OpenRouter's authenticated `GET /models/user`, or
     `GET /models` on a custom endpoint. Subsequent runs use the saved key and
     endpoint. Providers without a saved key still read `DEEPSEEK_API_KEY` or
-    `OPENROUTER_API_KEY` from the environment or repository `.env`. The response
+    `OPENROUTER_API_KEY` or `GROQ_API_KEY` from the environment or repository `.env`. The response
     contains an opaque vault reference.
     """
     return providers.save_provider_key(body)

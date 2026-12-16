@@ -13,7 +13,7 @@ export function ModelDialog({ model, provider, onClose, onSelect }: {
   const [selected, setSelected] = useState(model);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const options = MODEL_OPTIONS;
+  const options = MODEL_OPTIONS.filter(option => option.provider === provider);
 
   useEffect(() => {
     const element = dialog.current;
@@ -45,6 +45,7 @@ export function ModelDialog({ model, provider, onClose, onSelect }: {
           <p>{provider} · {model}</p>
           <p>Choose a supported cloud model for this session’s next queries.</p>
           <p>Which model do you want to use for this session’s next queries? Earlier messages stay in the conversation.</p>
+          {options.length === 0 ? <p>No model presets are available for {provider}.</p> : (
           <div className="model-dialog-options" role="radiogroup" aria-label="Available models">
             {options.map((option) => (
               <button type="button" role="radio" aria-checked={selected === option.id}
@@ -54,7 +55,7 @@ export function ModelDialog({ model, provider, onClose, onSelect }: {
                 {selected === option.id && <Check size={16} aria-hidden="true" />}
               </button>
             ))}
-          </div>
+          </div>)}
           {error && <p className="field-error" role="alert">{error}</p>}
           <div className="dialog-footer">
             <button className="secondary-button" onClick={onClose} disabled={saving}>Cancel</button>

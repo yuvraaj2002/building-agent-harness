@@ -1,14 +1,17 @@
 """Construct the model adapter selected for a session."""
 
+from harness.providers.chat_completion import ChatCompletionModel
 from harness.providers.credentials import load_provider_credentials
 from harness.providers.deepseek import DeepSeekModel
+from harness.providers.groq import GroqModel
 from harness.providers.openrouter import OpenRouterModel
 from harness.tools import ToolRegistry
 
 
-CLOUD_PROVIDERS = {
+CLOUD_PROVIDERS: dict[str, type[ChatCompletionModel]] = {
     "openrouter": OpenRouterModel,
     "deepseek": DeepSeekModel,
+    "groq": GroqModel,
 }
 DEFAULT_PROVIDER = "deepseek"
 DEFAULT_MODEL = "deepseek-flash"
@@ -16,7 +19,7 @@ DEFAULT_MODEL = "deepseek-flash"
 
 def create_model(
     provider: str, *, model: str | None, registry: ToolRegistry,
-) -> OpenRouterModel | DeepSeekModel:
+) -> ChatCompletionModel:
     """Resolve a provider name without falling back to a different provider."""
     adapter = CLOUD_PROVIDERS.get(provider)
     if adapter is None:

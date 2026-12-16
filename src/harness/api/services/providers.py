@@ -11,7 +11,7 @@ from harness.providers.registry import CLOUD_PROVIDERS
 
 # Models-list probes that require authentication. OpenRouter's public catalog
 # accepts unauthenticated requests, so validation uses its user-filtered list.
-_MODELS_LIST_PATHS = {"deepseek": "models", "openrouter": "models/user"}
+_MODELS_LIST_PATHS = {"deepseek": "models", "openrouter": "models/user", "groq": "models"}
 
 
 def list_provider_key_statuses() -> list[ProviderKeyStatus]:

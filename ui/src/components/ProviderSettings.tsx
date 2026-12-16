@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, Check, Eye, EyeOff, KeyRound, Minus, Plus } from "lucide-react";
+import { AlertCircle, Check, Eye, EyeOff, KeyRound, Minus, Plus, Zap } from "lucide-react";
 import { getProviderKeyStatuses, saveProviderKey, type KeyProvider, type ProviderKeyStatus } from "../api/client";
 
 const providers = [
   { id: "openrouter", name: "OpenRouter", detail: "Access free and paid models with one key." },
   { id: "deepseek", name: "DeepSeek", detail: "Use your DeepSeek account directly." },
+  { id: "groq", name: "Groq", detail: "Run models hosted on GroqCloud." },
 ] as const;
 
 type ValidationOutcome = "verified" | "endpoint_checked" | "skipped";
@@ -192,7 +193,9 @@ export function ProviderSettings() {
               <button type="button" className="preference-row" aria-expanded={open}
                 disabled={!credential}
                 onClick={() => setExpanded(open ? null : id)}>
-                <span className="provider-symbol" data-provider={name}><img src={`/providers/${id}.png`} alt="" /></span>
+                <span className="provider-symbol" data-provider={name}>
+                  {id === "groq" ? <Zap size={22} aria-hidden="true" /> : <img src={`/providers/${id}.png`} alt="" />}
+                </span>
                 <span>
                   <span className="provider-title">
                     <strong>{name}</strong>
@@ -201,7 +204,8 @@ export function ProviderSettings() {
                   <small>{detail}</small>
                 </span>
                 <span className="provider-action">{open ? <Minus size={14} /> : <Plus size={14} />}
-                  {open ? "Close" : credential?.status === "not_configured" ? "Set up" : "Manage"}
+                  {open ? "Close" : credential?.status === "not_configured" ? "Set up"
+                    : credential ? "Manage" : Array.isArray(statuses) ? "Backend update needed" : ""}
                 </span>
               </button>
               {open && <ProviderKeyPanel provider={provider} credential={credential}

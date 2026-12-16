@@ -9,6 +9,7 @@ import {
   postSteer,
   mutateSteer,
   updateSessionModel,
+  type SessionOptions,
 } from "../api/client";
 import {
   mapApiSession,
@@ -49,11 +50,6 @@ interface SteeringRun {
   submission?: SteerSubmission;
 }
 
-interface SessionOptions {
-  repo?: string;
-  baseline_sha?: string;
-  exclude_local_changes?: boolean;
-}
 const HISTORY_KEY = "harness.chats.v2";
 const ACTIVE_KEY = "harness.active-chat.v2";
 function readHistory(): { id: string; title: string }[] {

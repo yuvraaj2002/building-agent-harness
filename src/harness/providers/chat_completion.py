@@ -163,7 +163,8 @@ class ChatCompletionModel:
         body = self._request(messages, model_id, response_schema)
         # Approximation over the serialized request, including tool schemas and replay.
         size = len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode())
-        return PromptEstimate(model_id, (size + 2) // 3, self._context_window(model_id), body["max_tokens"])
+        output_limit = body["max_completion_tokens"] if "max_completion_tokens" in body else body["max_tokens"]
+        return PromptEstimate(model_id, (size + 2) // 3, self._context_window(model_id), output_limit)
 
     def preflight(
         self, messages: list[Message], on_context: Callable[[ContextSnapshot], None] | None = None,
@@ -225,6 +226,9 @@ class ChatCompletionModel:
         except (ValueError, TypeError, AttributeError, KeyError):
             raise RuntimeError(f"{self.provider} returned an invalid completion stream.") from None
 
+    def _reported_usage(self, chunk: dict) -> dict | None:
+        return chunk.get("usage")
+
     def _assemble(
         self, events: Iterator[str], model: str, on_token: TokenSink | None, *, tools: bool, structured: bool,
     ) -> Message:
@@ -241,7 +245,7 @@ class ChatCompletionModel:
             chunk = json.loads(event)
             if chunk.get("error") is not None:
                 raise RuntimeError(f"{self.provider} reported an error during streaming.")
-            if reported := chunk.get("usage"):
+            if reported := self._reported_usage(chunk):
                 usage = TokenUsage(input_tokens=_count(reported.get("prompt_tokens")),
                                    output_tokens=_count(reported.get("completion_tokens")))
             choices = chunk.get("choices") or []

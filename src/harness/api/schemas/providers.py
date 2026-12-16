@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
 class SaveProviderKeyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    provider: str = Field(description="Provider to configure. Use deepseek or openrouter.")
+    provider: str = Field(description="Provider to configure. Use deepseek, openrouter, or groq.")
     api_key: SecretStr = Field(alias="apiKey", min_length=1, max_length=4096)
     base_url: str | None = Field(
         default=None, alias="baseUrl", max_length=2048,
