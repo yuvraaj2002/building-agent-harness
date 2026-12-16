@@ -83,7 +83,7 @@ def test_validates_and_activates_key(credential_api, monkeypatch, tmp_path, prov
 
 
 def test_models_list_probe_paths_cover_cloud_providers():
-    from harness.api.routes.providers import _MODELS_LIST_PATHS
+    from harness.api.services.providers import _MODELS_LIST_PATHS
     from harness.providers.registry import CLOUD_PROVIDERS
 
     assert set(_MODELS_LIST_PATHS) == set(CLOUD_PROVIDERS)

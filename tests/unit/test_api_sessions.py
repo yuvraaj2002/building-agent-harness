@@ -52,7 +52,7 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_
     registry.register(ToolSpec(name="second", description="Second tool", parameters={}, handler=lambda: "second result"))
     model = TestModel()
     monkeypatch.setattr(
-        "harness.api.routes.sessions.build_runtime_for_session",
+        "harness.api.services.session_runs.build_runtime_for_session",
         lambda *args, **kwargs: (AgentRuntime(model=model, registry=registry), model, registry),
     )
     app = create_app()

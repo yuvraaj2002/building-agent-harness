@@ -299,7 +299,7 @@ def test_image_preview_rejects_paths_outside_workspace(setup, tmp_path):
 
 
 def test_image_preview_enforces_size_limit(setup, monkeypatch):
-    from harness.api.routes import files
+    from harness.api.services import files
 
     repo, sha, _, client = setup
     session_id, workspace = _image_session(client, repo, sha)

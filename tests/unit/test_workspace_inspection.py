@@ -3,7 +3,7 @@ import subprocess
 import pytest
 from fastapi import HTTPException
 
-from harness.api.routes.workspaces import inspect_workspace
+from harness.workspaces.repository import inspect_workspace
 
 
 def git(repo, *args):

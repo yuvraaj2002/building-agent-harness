@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from harness.api.deps import get_session_store
-from harness.api.schemas import SessionContextResponse
+from harness.api.schemas.context import SessionContextResponse
 from harness.api.store import SessionStore
 from harness.providers.registry import DEFAULT_MODEL
 

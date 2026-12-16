@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from harness.api.schemas import HealthResponse
+from harness.api.schemas.health import HealthResponse
 
 router = APIRouter(tags=["health"])
 

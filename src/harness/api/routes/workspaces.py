@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from harness.api.schemas import InspectWorkspaceRequest
+from harness.api.schemas.workspaces import InspectWorkspaceRequest
 from harness.workspaces.repository import WorkspaceInspection, inspect_workspace
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
