@@ -168,6 +168,7 @@ class AgentRuntime:
 
     def advance(
         self, session: Session, *, on_event: EventSink | None = None,
+        take_pending_steer: Callable[[], str | None] | None = None,
     ) -> list[Message]:
         """Process one user turn by alternating model calls and tool results."""
         produced: list[Message] = []
@@ -414,6 +415,17 @@ class AgentRuntime:
                     })
                     append(tool_message)
                     active_tool = None
+
+                if take_pending_steer is not None:
+                    check_deadline()
+                    content = take_pending_steer()
+                    if content is not None:
+                        message = Message(role=RoleEnum.USER, content=content)
+                        emit(SessionEventType.USER_MESSAGE, {
+                            "source": "steer", "message": message.model_dump(mode="json"),
+                            "message_index": len(session.messages),
+                        })
+                        append(message)
         except TimeoutError as exc:
             if exc is not deadline_error:
                 raise

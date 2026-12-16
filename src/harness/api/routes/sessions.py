@@ -314,11 +314,14 @@ def post_message(
             }) from exc
         raise
 
-    def done_payload(run_status: str) -> dict:
-        return {
+    def done_payload(run_status: str, *, unapplied_steer: str | None) -> dict:
+        payload = {
             "run_id": run_id, "status": run_status,
             "usage": runtime.last_run_usage.model_dump(mode="json") if runtime.last_run_usage else None,
         }
+        if unapplied_steer is not None:
+            payload["unapplied_steer"] = unapplied_steer
+        return payload
 
     def cleanup() -> None:
         # A deadline cannot kill arbitrary Python tools. Keep the guard/client
@@ -337,11 +340,14 @@ def post_message(
         try:
             store.start_steering(session_id, run_id)
             handler.emit(RuntimeEvent(type=SessionEventType.RUN_STARTED, data={"run_id": run_id, "session_id": session_id}))
-            runtime.advance(session, on_event=handler.emit)
+            runtime.advance(
+                session, on_event=handler.emit,
+                take_pending_steer=lambda: store.take_pending_steer(session_id, run_id),
+            )
         except BaseException as exc:  # noqa: BLE001 - delivered on the SSE channel
             errors.append(exc)
         finally:
-            store.stop_steering(session_id)
+            unapplied_steer = store.stop_steering(session_id)
             try:
                 # Runtime finalization adds run_usage to the last assistant message.
                 if not handler.failed:
@@ -354,11 +360,14 @@ def post_message(
                             break
                     store.save(session, handler=handler)
                 if errors:
-                    handler.finish_error(errors[0], done_payload("error"))
+                    handler.finish_error(errors[0], done_payload("error", unapplied_steer=unapplied_steer))
                 else:
-                    handler.emit(RuntimeEvent(type=SessionEventType.DONE, data=done_payload(outcome["status"])))
+                    handler.emit(RuntimeEvent(
+                        type=SessionEventType.DONE,
+                        data=done_payload(outcome["status"], unapplied_steer=unapplied_steer),
+                    ))
             except Exception as exc:
-                handler.finish_error(exc, done_payload("error"))
+                handler.finish_error(exc, done_payload("error", unapplied_steer=unapplied_steer))
             finally:
                 if runtime.is_idle():
                     try:
@@ -374,7 +383,7 @@ def post_message(
         worker.start()
     except Exception as exc:
         try:
-            handler.finish_error(exc, done_payload("error"))
+            handler.finish_error(exc, done_payload("error", unapplied_steer=None))
         finally:
             cleanup()
         raise

@@ -61,10 +61,21 @@ class SessionStore:
             run.pending_steer = content
             return None
 
-    def stop_steering(self, session_id: str) -> None:
+    def take_pending_steer(self, session_id: str, run_id: str) -> str | None:
+        with self._lock:
+            run = self._busy.get(session_id)
+            if run is None or run.run_id != run_id:
+                return None
+            content = run.pending_steer
+            run.pending_steer = None
+            return content
+
+    def stop_steering(self, session_id: str) -> str | None:
         with self._lock:
             # Cleanup can still be waiting for a timed-out worker.
+            run = self._busy[session_id]
             self._busy[session_id] = None
+            return run.pending_steer if run is not None else None
 
     def end_run(self, session_id: str) -> None:
         with self._lock:

@@ -4,11 +4,16 @@ import subprocess
 from threading import Event
 from time import monotonic, sleep
 
+import pytest
 from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
+from harness.enums import RoleEnum
 from harness.providers import DEFAULT_MODEL
+from harness.runtime import AgentRuntime
 from harness.session_events.events import SessionEventType
+from harness.tools import ToolRegistry
+from harness.types import Message, ToolCall, ToolSpec
 from harness.types.context import ContextSnapshot
 
 
@@ -18,26 +23,37 @@ def commit_repo(repo):
     return subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]).decode().strip()
 
 
-def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch):
+@pytest.mark.parametrize("has_tool_batch", [True, False])
+def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_tool_batch):
     running = Event()
     finish = Event()
+    histories = []
 
-    class BlockingRuntime:
-        last_run_usage = None
+    def first_tool():
+        running.set()
+        assert finish.wait(timeout=5)
+        return "first result"
 
-        def advance(self, session, *, on_event):
-            running.set()
-            assert finish.wait(timeout=5)
+    class TestModel:
+        def generate(self, messages, *, on_token=None):
+            histories.append(messages)
+            if len(histories) == 1:
+                if has_tool_batch:
+                    return Message(role=RoleEnum.ASSISTANT, tool_calls=[
+                        ToolCall(id="call-1", name="first"),
+                        ToolCall(id="call-2", name="second"),
+                    ])
+                running.set()
+                assert finish.wait(timeout=5)
+            return Message(role=RoleEnum.ASSISTANT, content="Finished")
 
-        def is_idle(self):
-            return True
-
-        def wait_for_idle(self):
-            pass
-
+    registry = ToolRegistry()
+    registry.register(ToolSpec(name="first", description="First tool", parameters={}, handler=first_tool))
+    registry.register(ToolSpec(name="second", description="Second tool", parameters={}, handler=lambda: "second result"))
+    model = TestModel()
     monkeypatch.setattr(
         "harness.api.routes.sessions.build_runtime_for_session",
-        lambda *args, **kwargs: (BlockingRuntime(), None, None),
+        lambda *args, **kwargs: (AgentRuntime(model=model, registry=registry), model, registry),
     )
     app = create_app()
     with TestClient(app) as client, ThreadPoolExecutor(max_workers=3) as pool:
@@ -69,7 +85,7 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch):
             assert client.post(url, json={**payload, "content": "   "}).status_code == 422
 
             first = pool.submit(client.post, url, json=payload)
-            second = pool.submit(client.post, url, json={**payload, "content": "Use TypeScript"})
+            second = pool.submit(client.post, url, json=payload)
             accepted, rejected = sorted(
                 [first.result(timeout=5), second.result(timeout=5)],
                 key=lambda response: response.status_code,
@@ -85,6 +101,29 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch):
         response = stream.result(timeout=5)
         assert response.status_code == 200
         assert "event: done" in response.text
+        events = app.state.sessions.open_transcript(session_id).read_events()
+        done = next(event for event in events if event.type == SessionEventType.DONE)
+        if has_tool_batch:
+            assert len(histories) == 2
+            assert [(message.role, message.content) for message in histories[1]] == [
+                (RoleEnum.USER, "Start"),
+                (RoleEnum.ASSISTANT, ""),
+                (RoleEnum.TOOL, "first result"),
+                (RoleEnum.TOOL, "second result"),
+                (RoleEnum.USER, "Use Python"),
+            ]
+            assert [event.tool_call_id for event in events if event.type == SessionEventType.TOOL_RESULT] == [
+                "call-1", "call-2",
+            ]
+            assert response.text.rindex("event: tool_result") < response.text.index("event: user_message")
+            assert "unapplied_steer" not in done.payload
+            assert [message["content"] for message in client.get(path).json()["messages"]] == [
+                "Start", "", "first result", "second result", "Use Python", "Finished",
+            ]
+        else:
+            assert len(histories) == 1
+            assert done.payload["unapplied_steer"] == "Use Python"
+            assert '"unapplied_steer": "Use Python"' in response.text
         rejected = client.post(url, json={**payload, "content": "Too late"})
         assert rejected.status_code == 409
         assert rejected.json()["detail"]["error"] == "run_not_active"

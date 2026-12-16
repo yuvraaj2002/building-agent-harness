@@ -106,6 +106,8 @@ class SessionEventHandler:
 
     @staticmethod
     def to_ui_event(event: RuntimeEvent) -> RuntimeEvent | None:
+        if event.type == SessionEventType.USER_MESSAGE and event.data.get("source") == "steer":
+            return event
         if event.type in {
             SessionEventType.SESSION_STARTED,
             SessionEventType.SESSION_IMPORTED,
