@@ -38,10 +38,10 @@
 .mascot-scene::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -22% -12% -18%;
   z-index: -1;
   pointer-events: none;
-  background: radial-gradient(ellipse at 50% 64%, #d47a382b 0%, #b75b2318 35%, transparent 72%);
+  background: radial-gradient(ellipse at 50% 52%, #d47a382b 0%, #b75b2318 32%, #a6532510 48%, transparent 68%);
 }
 
 .mascot-scene .landscape {
@@ -258,4 +258,15 @@
 @keyframes mascot-talk {
   0%, 100% { scale: 1 .55; }
   55% { scale: 1 1; }
+}
+
+/* Feather the night scene into the app surface on every edge. */
+:root[data-theme="dark"] .mascot-scene .landscape {
+  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent),
+    linear-gradient(to bottom, transparent, #000 12%, #000 76%, transparent);
+  mask-composite: intersect;
+}
+:root[data-theme="dark"] .mascot-scene::before {
+  background: radial-gradient(ellipse at 50% 53%, #dc85362e 0%, #bd652322 24%,
+    #9b4d1712 43%, #83401608 55%, transparent 72%);
 }

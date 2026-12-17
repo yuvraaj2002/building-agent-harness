@@ -387,7 +387,7 @@ export default function App() {
     void commands[name]();
     setDraft("");
   };
-  const submit = (skillName?: string) => {
+  const submit = (skillNames?: string[]) => {
     const text = draft.trim();
     if (!text || !session) return;
     if (busy) {
@@ -400,7 +400,7 @@ export default function App() {
       return;
     }
     if (!session.workspace) return;
-    void send(draft, skillName);
+    void send(draft, skillNames);
     setDraft("");
   };
   const chooseWorkspace = async () => {

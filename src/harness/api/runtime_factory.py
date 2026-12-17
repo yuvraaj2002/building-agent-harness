@@ -23,6 +23,7 @@ def build_runtime_for_session(
     session: Session, *, max_steps: int = DEFAULT_MAX_STEPS,
     max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
     skill_name: str | None = None,
+    skill_names: list[str] | None = None,
 ) -> tuple[AgentRuntime, Model, ToolRegistry]:
     """Construct model + registry + runtime for an API session."""
     workspace = Path(session.workspace) if session.workspace else None
@@ -41,17 +42,23 @@ def build_runtime_for_session(
             raise ValueError("HARNESS_RUN_CHECKS repository entry must map check names to argument arrays")
     registry = build_default_registry(workspace=workspace, allow_edits=managed, checks=checks)
 
+    names = list(dict.fromkeys(([skill_name] if skill_name else []) + (skill_names or [])))
+    if len(names) > 3:
+        raise ToolError("invalid_arguments", "select at most three skills")
     selected_skill = None
-    if skill_name is not None:
+    if names:
         skills = SkillRegistry()
         skills.discover_skills(session.workspace)
-        try:
-            instructions = skills.load_skill_instructions(skill_name)
-        except FileNotFoundError as exc:
-            raise ToolError("not_found", f"skill is no longer available: {skill_name}") from exc
-        except (OSError, UnicodeError) as exc:
-            raise ToolError("io_error", f"could not read skill: {skill_name}") from exc
-        selected_skill = (skill_name, instructions)
+        instructions_by_name = []
+        for name in names:
+            try:
+                instructions = skills.load_skill_instructions(name)
+            except FileNotFoundError as exc:
+                raise ToolError("not_found", f"skill is no longer available: {name}") from exc
+            except (OSError, UnicodeError) as exc:
+                raise ToolError("io_error", f"could not read skill: {name}") from exc
+            instructions_by_name.append((name, instructions))
+        selected_skill = instructions_by_name
     model = create_model(session.provider, model=session.model or DEFAULT_MODEL, registry=registry)
     preview_compaction = None
     if isinstance(model, PromptEstimator) and isinstance(model, StructuredModel):

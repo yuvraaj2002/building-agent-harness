@@ -490,7 +490,7 @@ export function useHarness() {
   }, []);
 
   const send = useCallback(
-    async (raw: string, skillName?: string) => {
+    async (raw: string, skillNames?: string[]) => {
       const text = raw.trim();
       const session = sessions.find((s) => s.id === activeId);
       if (!text || !session || controllers.current.has(session.id)) return;
@@ -517,7 +517,7 @@ export function useHarness() {
       try {
         await postMessageStream(sid, text, {
           signal: controller.signal,
-          skillName,
+          skillNames,
           onEvent: (event) => {
             streamed.push(event);
             if (event.event === "compaction_required") {

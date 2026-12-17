@@ -193,7 +193,7 @@ export async function postMessageStream(
   handlers: {
     onEvent: (event: SseEvent) => void;
     signal?: AbortSignal;
-    skillName?: string;
+    skillNames?: string[];
   },
 ): Promise<void> {
   const response = await fetch(`${API_BASE}/sessions/${sessionId}/messages`, {
@@ -202,7 +202,7 @@ export async function postMessageStream(
       "content-type": "application/json",
       accept: "text/event-stream",
     },
-    body: JSON.stringify({ content, skill_name: handlers.skillName }),
+    body: JSON.stringify({ content, skill_names: handlers.skillNames }),
     signal: handlers.signal,
   });
 

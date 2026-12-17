@@ -270,3 +270,28 @@ def test_missing_workspace_still_lists_user_skills(tmp_path: Path, monkeypatch: 
     )
     monkeypatch.setattr(Path, "home", lambda: home)
     assert set(SkillRegistry().discover_skills(tmp_path / "missing")) == {"personal"}
+
+
+def test_multiple_selected_skills_are_loaded_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from harness.api.runtime_factory import build_runtime_for_session
+    from harness.enums import RoleEnum
+    from harness.types import Session
+    from harness.types.message import Message
+    from harness.types.tool_result import ToolError
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setattr("harness.api.runtime_factory.create_model", lambda *args, **kwargs: object())
+    for name in ("first", "second", "third", "fourth"):
+        directory = tmp_path / ".agents" / "skills" / name
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Skill {name}.\n---\nInstructions for {name}.\n",
+            encoding="utf-8",
+        )
+    session = Session(id="multi-skill-test", workspace=str(tmp_path))
+    runtime, _, _ = build_runtime_for_session(session, skill_names=["second", "first", "second"])
+    _, _, _, messages = runtime._model_input([Message(role=RoleEnum.USER, content="Hello")])
+    assert messages[0].content.index("Instructions for second") < messages[0].content.index("Instructions for first")
+    assert "Instructions for third" not in messages[0].content
+    with pytest.raises(ToolError, match="at most three"):
+        build_runtime_for_session(session, skill_names=["first", "second", "third", "fourth"])

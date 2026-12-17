@@ -114,7 +114,11 @@ def stream_session_run(session_id: str, body: CreateMessageRequest, store: Sessi
         session = store.get(session_id)
         assert session is not None  # The run guard prevents deletion.
         turn_start = len(session.messages)
-        skill_options = {"skill_name": body.skill_name} if body.skill_name is not None else {}
+        skill_options = {}
+        if body.skill_names:
+            skill_options["skill_names"] = body.skill_names
+        if body.skill_name is not None:
+            skill_options["skill_name"] = body.skill_name
         runtime, model, _registry = build_runtime_for_session(
             session, max_steps=body.max_steps, max_run_seconds=body.max_run_seconds, **skill_options,
         )

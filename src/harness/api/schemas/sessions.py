@@ -2,7 +2,7 @@
 
 import os
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -67,6 +67,9 @@ class CreateMessageRequest(BaseModel):
         description="Overall orchestration deadline in seconds for this user turn.",
     )
     content: str = Field(min_length=1, description="User prompt to append and run.")
+    skill_names: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        default_factory=list, max_length=3, description="Up to three skills to load for this turn.",
+    )
     skill_name: str | None = Field(
         default=None, min_length=1, max_length=64, description="Optional skill to load for this user turn.",
     )
