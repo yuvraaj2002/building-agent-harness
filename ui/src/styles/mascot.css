@@ -29,8 +29,8 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: min(760px, 100%);
-  height: clamp(210px, 36cqw, 290px);
+  width: min(1180px, 100%);
+  height: clamp(185px, 32cqw, 365px);
   margin: 0 auto 14px;
   isolation: isolate;
 }
@@ -46,14 +46,13 @@
 
 .mascot-scene .landscape {
   position: absolute;
-  bottom: 2%;
+  bottom: 0;
   width: 100%;
   height: auto;
   max-height: 100%;
   object-fit: contain;
   margin: 0;
-  opacity: .88;
-  mask-image: linear-gradient(to right, transparent, #000 9%, #000 91%, transparent);
+  opacity: .82;
   image-rendering: pixelated;
   pointer-events: none;
 }
@@ -61,7 +60,7 @@
 .mascot-scene .mascot-button {
   position: relative;
   z-index: 1;
-  font-size: clamp(144px, 21cqw, 182px);
+  font-size: clamp(112px, 17cqw, 182px);
 }
 
 .mascot-scene .mascot-button::before {
@@ -260,12 +259,8 @@
   55% { scale: 1 1; }
 }
 
-/* Feather the night scene into the app surface on every edge. */
-:root[data-theme="dark"] .mascot-scene .landscape {
-  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent),
-    linear-gradient(to bottom, transparent, #000 12%, #000 76%, transparent);
-  mask-composite: intersect;
-}
+/* Keep the landscape quiet against the dark surface. */
+:root[data-theme="dark"] .mascot-scene .landscape { opacity: .78; }
 :root[data-theme="dark"] .mascot-scene::before {
   background: radial-gradient(ellipse at 50% 53%, #dc85362e 0%, #bd652322 24%,
     #9b4d1712 43%, #83401608 55%, transparent 72%);
