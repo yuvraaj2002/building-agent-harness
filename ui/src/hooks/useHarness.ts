@@ -94,6 +94,7 @@ export function useHarness() {
   const [booting, setBooting] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const controllers = useRef(new Map<string, AbortController>());
+  const [connectedSessions, setConnectedSessions] = useState<Set<string>>(() => new Set());
   const thinking = useRef(new Map<string, string>());
 
   useEffect(() => {
@@ -497,6 +498,7 @@ export function useHarness() {
       const sid = session.id;
       const controller = new AbortController();
       controllers.current.set(sid, controller);
+      setConnectedSessions(current => new Set(current).add(sid));
       thinking.current.delete(sid);
       setError(null);
       if (!session.messages.length)
@@ -577,6 +579,11 @@ export function useHarness() {
         });
       } finally {
         controllers.current.delete(sid);
+        setConnectedSessions(current => {
+          const next = new Set(current);
+          next.delete(sid);
+          return next;
+        });
         const submission = steeringRuns.current.get(sid)?.submission;
         steeringRuns.current.delete(sid);
         if (submission) {
@@ -732,7 +739,7 @@ export function useHarness() {
     activeSession: sessions.find((s) => s.id === activeId),
     runs,
     activeRun: runs[activeId],
-    canDisconnect: controllers.current.has(activeId),
+    canDisconnect: connectedSessions.has(activeId),
     booting,
     error,
     dismissError: () => setError(null),

@@ -791,7 +791,8 @@ export default function App() {
         />
       )}
       {settingsOpen && (
-        <SettingsScreen theme={theme} setTheme={setTheme} onClose={() => setSettingsOpen(false)} />
+        <SettingsScreen theme={theme} setTheme={setTheme} access={access} accessTitle={accessTitle}
+          onClose={() => setSettingsOpen(false)} />
       )}
       {workspaceOpen && (
         <WorkspaceDialog

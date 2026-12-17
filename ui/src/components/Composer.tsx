@@ -198,9 +198,6 @@ export function Composer({
     sessionId: string;
     skills: SkillSummary[] | null;
   } | null>(null);
-  useEffect(() => {
-    setSkillNames([]);
-  }, [sessionId]);
   const currentCatalog = catalogResult?.sessionId === sessionId ? catalogResult : null;
   const catalog = currentCatalog?.skills ?? null;
   const catalogError = currentCatalog !== null && currentCatalog.skills === null;
@@ -265,11 +262,6 @@ export function Composer({
       window.removeEventListener("scroll", update, true);
     };
   }, [showSkills, inputRef]);
-  useEffect(() => {
-    if (!showSkills) {
-      setSkillFilter("all");
-    }
-  }, [showSkills]);
   const showFiles = showPicker && fileMode;
   const pickerLabel = fileMode ? "Workspace paths" : skillMode ? "Skills" : "Commands";
   const activeIndex = Math.min(selected, Math.max(0, matches.length - 1));
@@ -278,6 +270,7 @@ export function Composer({
     ? `Context: ${Math.round(context.occupancy_percent)}% of ${context.context_window.toLocaleString()} tokens used — view details`
     : "Session context";
   const chooseMatch = (index: number) => {
+    setSkillFilter("all");
     setDismissed(true);
     if (fileMode && mention) {
       const path = filePaths[index];
@@ -377,7 +370,10 @@ export function Composer({
           } : undefined}
           onBlurCapture={(event) => {
             if (showSkills && !event.currentTarget.contains(event.relatedTarget as Node | null)
-              && event.relatedTarget !== inputRef.current) setFocused(false);
+              && event.relatedTarget !== inputRef.current) {
+              setFocused(false);
+              setSkillFilter("all");
+            }
           }}
           onKeyDown={(event) => {
             if (!showSkills) return;
@@ -388,6 +384,7 @@ export function Composer({
             } else if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
+              setSkillFilter("all");
               setDismissed(true);
               if (skillMention) {
                 const start = (skillMention.index ?? 0) + (skillMention[0].startsWith("$") ? 0 : 1);
@@ -564,9 +561,13 @@ export function Composer({
             setCaret(caretOffset(e.currentTarget));
           }}
           onBlur={(event) => {
-            if (!skillPickerRef.current?.contains(event.relatedTarget as Node | null)) setFocused(false);
+            if (!skillPickerRef.current?.contains(event.relatedTarget as Node | null)) {
+              setFocused(false);
+              setSkillFilter("all");
+            }
           }}
           onInput={(e) => {
+            if (!skillMode) setSkillFilter("all");
             const editor = e.currentTarget;
             const text = editor.textContent ?? "";
             if (!text) editor.replaceChildren();
@@ -593,6 +594,7 @@ export function Composer({
               if (e.key === "Escape") {
                 e.preventDefault();
                 e.stopPropagation();
+                setSkillFilter("all");
                 setDismissed(true);
                 return;
               }
@@ -608,6 +610,7 @@ export function Composer({
                 if (fileMode || skillMode) chooseMatch(activeIndex);
                 else {
                   setDraft(matches[activeIndex].name);
+                  setSkillFilter("all");
                   setDismissed(true);
                 }
                 return;

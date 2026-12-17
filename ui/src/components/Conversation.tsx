@@ -288,6 +288,17 @@ export function Conversation({
     () => session.messages.filter((message) => message.role === "user"),
     [session.messages],
   );
+  const responses = useMemo(() => {
+    const result: Record<string, string> = {};
+    let current: string | undefined;
+    for (const message of session.messages) {
+      if (message.role === "user") current = message.id;
+      else if (current && message.role === "assistant" && message.content && !message.stop_reason) {
+        result[current] = result[current] ? result[current] + " " + message.content : message.content;
+      }
+    }
+    return result;
+  }, [session.messages]);
   const messageTarget = (id: string) => `${messagePrefix}-${id}`;
   const turns = groupTurns(session.messages);
   // Keep the header mounted when the first streamed message arrives.
@@ -342,7 +353,7 @@ export function Conversation({
   return (
     <div className="conversation-pane" data-message-navigation={userMessages.length > 0 || undefined}>
       {userMessages.length > 0 && (
-        <MessageNavigator messages={userMessages} onJump={jumpToMessage}
+        <MessageNavigator messages={userMessages} responses={responses} onJump={jumpToMessage}
           activeId={userMessages.some((message) => message.id === activeMessageId)
             ? activeMessageId : userMessages.at(-1)?.id} />
       )}

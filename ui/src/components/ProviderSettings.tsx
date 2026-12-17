@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, Check, Eye, EyeOff, KeyRound, Minus, Plus, Zap } from "lucide-react";
+import { AlertCircle, Check, Eye, EyeOff, KeyRound, ChevronDown, Zap } from "lucide-react";
 import { getProviderKeyStatuses, saveProviderKey, type KeyProvider, type ProviderKeyStatus } from "../api/client";
 
 const providers = [
@@ -154,7 +154,7 @@ function ProviderKeyPanel({ provider, credential, onSaved, onRefresh }: {
 }
 
 export function ProviderSettings() {
-  const [expanded, setExpanded] = useState<KeyProvider | null>("openrouter");
+  const [expanded, setExpanded] = useState<KeyProvider | null>(null);
   const [statuses, setStatuses] = useState<ProviderKeyStatus[] | "error" | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -174,7 +174,9 @@ export function ProviderSettings() {
 
   return (
     <>
-      <p>Save or replace keys for your cloud providers.</p>
+      <section className="preferences-section">
+      <h3>Cloud providers</h3>
+      <p>Keys saved in Harness are stored in your operating system’s keyring.</p>
       {statuses === null && <p role="status">Checking provider keys…</p>}
       {statuses === "error" && <div className="provider-notice provider-status-error" data-tone="error">
         <span className="provider-notice-icon"><AlertCircle size={17} aria-hidden="true" /></span>
@@ -203,10 +205,7 @@ export function ProviderSettings() {
                   </span>
                   <small>{detail}</small>
                 </span>
-                <span className="provider-action">{open ? <Minus size={14} /> : <Plus size={14} />}
-                  {open ? "Close" : credential?.status === "not_configured" ? "Set up"
-                    : credential ? "Manage" : Array.isArray(statuses) ? "Backend update needed" : ""}
-                </span>
+                <ChevronDown className="provider-chevron" size={17} aria-hidden="true" />
               </button>
               {open && <ProviderKeyPanel provider={provider} credential={credential}
                 onRefresh={refresh}
@@ -217,6 +216,7 @@ export function ProviderSettings() {
           );
         })}
       </div>
+      </section>
     </>
   );
 }
