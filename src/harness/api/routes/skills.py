@@ -23,6 +23,6 @@ def list_skills(
     registry = SkillRegistry()
     skills = registry.discover_skills(session.workspace)
     return [
-        {"name": skill.name, "description": skill.description, "scope": skill.scope}
+        {"name": skill.name, "description": skill.description, "scope": skill.scope, "source": skill.source}
         for skill in skills.values()
     ]

@@ -139,6 +139,8 @@ export async function deleteSession(sessionId: string): Promise<void> {
 export interface SkillSummary {
   name: string;
   description: string;
+  scope: "user" | "workspace";
+  source: "agents" | "claude" | "codex";
 }
 
 export async function listSkills(sessionId: string, signal?: AbortSignal): Promise<SkillSummary[]> {

@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
-  ArrowUp, AtSign, ChevronDown, CornerUpRight, Pencil, Plus, ShieldCheck, Sparkles, Square, Trash2, X,
+  ArrowUp, AtSign, ChevronDown, CornerUpRight, Folder, Pencil, Plus, Search, ShieldCheck,
+  Sparkles, Square, Trash2, UserRound, UsersRound, X,
 } from "lucide-react";
 import { listSkills, searchWorkspacePaths, type SkillSummary } from "../api/client";
 import { MODEL_OPTIONS } from "../config";
@@ -10,6 +12,91 @@ import { pathIconSource } from "./pathIconSource";
 import { WorkspacePathIcon } from "./WorkspacePathIcon";
 
 const WORKSPACE_SEARCH_DEBOUNCE_MS = 120;
+type SkillFilterValue = "all" | "user" | "workspace" | "agents" | "claude" | "codex";
+const SKILL_FILTERS: { value: SkillFilterValue; label: string }[] = [
+  { value: "all", label: "All skills" },
+  { value: "user", label: "User" },
+  { value: "workspace", label: "Workspace" },
+  { value: "agents", label: "Agents" },
+  { value: "claude", label: "Claude" },
+  { value: "codex", label: "Codex" },
+];
+
+function SkillFilter({ value, onChange }: {
+  value: SkillFilterValue; onChange: (value: SkillFilterValue) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [highlight, setHighlight] = useState(0);
+  const container = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  const selected = SKILL_FILTERS.findIndex((item) => item.value === value);
+  const openMenu = () => {
+    setHighlight(selected);
+    setOpen(true);
+  };
+  const select = (index: number) => {
+    onChange(SKILL_FILTERS[index].value);
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!container.current?.contains(event.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [open]);
+  return (
+    <div className="skill-filter" ref={container}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+      }}>
+      <button type="button" ref={trigger} className="skill-filter-trigger" role="combobox"
+        aria-label="Filter skills" aria-expanded={open} aria-controls={open ? listId : undefined}
+        aria-activedescendant={open ? `${listId}-${highlight}` : undefined}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => {
+          trigger.current?.focus();
+          if (open) setOpen(false);
+          else openMenu();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(false);
+          } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!open) openMenu();
+            else setHighlight((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + SKILL_FILTERS.length) % SKILL_FILTERS.length);
+          } else if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (open) select(highlight);
+            else openMenu();
+          }
+        }}>
+        {SKILL_FILTERS[selected].label}<ChevronDown size={14} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="skill-filter-menu" id={listId} role="listbox" aria-label="Skill filters">
+          {SKILL_FILTERS.map((item, index) => (
+            <button type="button" role="option" key={item.value} id={`${listId}-${index}`}
+              aria-selected={value === item.value} tabIndex={-1}
+              className={highlight === index ? "highlighted" : undefined}
+              onMouseDown={(event) => event.preventDefault()}
+              onMouseEnter={() => setHighlight(index)} onClick={() => select(index)}>
+              {item.label}<span aria-hidden="true">{value === item.value ? "✓" : ""}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function caretOffset(editor: HTMLElement) {
   const selection = window.getSelection();
@@ -97,13 +184,24 @@ export function Composer({
   const composing = useRef(false);
   const listId = useId();
   const addMenuRef = useRef<HTMLDivElement>(null);
+  const skillPickerRef = useRef<HTMLDivElement>(null);
+  const skillSearchRef = useRef<HTMLInputElement>(null);
+  const [skillPickerPosition, setSkillPickerPosition] = useState<{
+    left: number; top?: number; bottom?: number; width: number; maxHeight: number;
+  }>();
   const [focused, setFocused] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [selected, setSelected] = useState(0);
+  const [skillFilter, setSkillFilter] = useState<SkillFilterValue>("all");
   const [skillName, setSkillName] = useState<string>();
-  const [catalog, setCatalog] = useState<SkillSummary[] | null>(null);
-  const [catalogError, setCatalogError] = useState(false);
+  const [catalogResult, setCatalogResult] = useState<{
+    sessionId: string;
+    skills: SkillSummary[] | null;
+  } | null>(null);
+  const currentCatalog = catalogResult?.sessionId === sessionId ? catalogResult : null;
+  const catalog = currentCatalog?.skills ?? null;
+  const catalogError = currentCatalog !== null && currentCatalog.skills === null;
   const [caret, setCaret] = useState(0);
   const [pathResult, setPathResult] = useState<{
     sessionId: string;
@@ -112,7 +210,7 @@ export function Composer({
     error?: boolean;
   }>();
   const query = draft.trimStart().toLowerCase();
-  const skillMode = /^\$[\w-]*$/.test(query);
+  const skillMode = /^\$[^\n]*$/.test(query);
   const mention = draft.slice(0, caret).match(/(?:^|\s)@(?:"([^"\n]*)|([^"\s]*))$/);
   const pathInput = mention?.[1] ?? mention?.[2] ?? "";
   const pathQuery = pathInput.trim();
@@ -125,11 +223,49 @@ export function Composer({
   const matches = fileMode
     ? filePaths.map((path) => ({ name: path, description: "" }))
     : skillMode
-      ? (catalog ?? []).filter((skill) => skill.name.startsWith(query.slice(1)))
+      ? (catalog ?? []).filter((skill) =>
+          (skill.name.toLowerCase().includes(query.slice(1)) ||
+            skill.description.toLowerCase().includes(query.slice(1))) &&
+          (skillFilter === "all" || skill.scope === skillFilter || skill.source === skillFilter))
       : slashMatches;
   const pickerActive = !dismissed && !busy && !disabled && (fileMode || skillMode || /^\/\S*$/.test(query));
   const showPicker = focused && pickerActive;
   const showSkills = showPicker && skillMode;
+  useLayoutEffect(() => {
+    if (!showSkills) return;
+    const anchor = inputRef.current?.closest(".composer");
+    if (!anchor) return;
+    const update = () => {
+      const rect = anchor.getBoundingClientRect();
+      const margin = 12;
+      const gap = 8;
+      const above = Math.max(0, rect.top - gap - margin);
+      const below = Math.max(0, window.innerHeight - rect.bottom - gap - margin);
+      const useAbove = above >= Math.min(300, below);
+      const maxHeight = Math.min(480, useAbove ? above : below);
+      setSkillPickerPosition({
+        left: Math.max(margin, rect.left),
+        width: Math.max(0, Math.min(rect.width, window.innerWidth - Math.max(margin, rect.left) - margin)),
+        ...(useAbove ? { bottom: window.innerHeight - rect.top + gap } : { top: rect.bottom + gap }),
+        maxHeight,
+      });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(anchor);
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [showSkills, inputRef]);
+  useEffect(() => {
+    if (!showSkills) {
+      setSkillFilter("all");
+    }
+  }, [showSkills]);
   const showFiles = showPicker && fileMode;
   const pickerLabel = fileMode ? "Workspace paths" : skillMode ? "Skills" : "Commands";
   const activeIndex = Math.min(selected, Math.max(0, matches.length - 1));
@@ -189,13 +325,11 @@ export function Composer({
     listSkills(sessionId, controller.signal).then(
       (skills) => {
         if (controller.signal.aborted) return;
-        setCatalog(skills);
-        setCatalogError(false);
+        setCatalogResult({ sessionId, skills });
       },
       () => {
         if (controller.signal.aborted) return;
-        setCatalog(null);
-        setCatalogError(true);
+        setCatalogResult({ sessionId, skills: null });
       },
     );
     return () => controller.abort();
@@ -264,27 +398,102 @@ export function Composer({
     };
   }, [addMenuOpen]);
 
-  return (
-    <div className="composer-wrap">
-      {showPicker && (
-        <div className="slash-command-menu">
-          <div className="slash-command-heading">
-            {pickerLabel}
-            {matches.length > 0 && <span>↑ ↓ to navigate · Enter to {fileMode || skillMode ? "select" : "run"} · Esc to dismiss</span>}
-          </div>
-          <div id={listId} role="listbox" aria-label={pickerLabel}>
-            {matches.map((command, index) => (
+  const picker = showPicker && (
+        <div className={`slash-command-menu${showSkills ? " skill-picker" : ""}`} ref={skillPickerRef}
+          style={showSkills ? {
+            position: "fixed", top: "auto", bottom: "auto", right: "auto",
+            ...skillPickerPosition, zIndex: 1000,
+            visibility: skillPickerPosition ? "visible" : "hidden",
+          } : undefined}
+          onBlurCapture={(event) => {
+            if (showSkills && !event.currentTarget.contains(event.relatedTarget as Node | null)
+              && event.relatedTarget !== inputRef.current) setFocused(false);
+          }}
+          onKeyDown={(event) => {
+            if (!showSkills) return;
+            if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+              event.preventDefault();
+              event.stopPropagation();
+              skillSearchRef.current?.focus();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setDismissed(true);
+              inputRef.current?.focus();
+            } else if (event.target === skillSearchRef.current && matches.length) {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const next = (activeIndex + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length;
+                setSelected(next);
+                document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: "nearest" });
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                chooseMatch(activeIndex);
+              }
+            }
+          }}>
+          {showSkills ? (
+            <>
+              <div className="skill-picker-header">
+                <strong>Skills</strong><span className="skill-count">{catalog?.length ?? 0} available</span>
+                <span className="skill-picker-hints">↑ ↓ navigate · Enter select · Esc dismiss</span>
+              </div>
+              <div className="skill-picker-toolbar">
+                <label className="skill-search">
+                  <Search size={16} aria-hidden="true" />
+                  <input ref={skillSearchRef} aria-label="Search skills" placeholder="Search skills…"
+                    value={draft.trimStart().slice(1)}
+                    onChange={(event) => { setDraft("$" + event.target.value.replace(/[\r\n]/g, "")); setSelected(0); }} />
+                </label>
+                <SkillFilter value={skillFilter} onChange={(value) => {
+                  setSkillFilter(value);
+                  setSelected(0);
+                }} />
+              </div>
+            </>
+          ) : (
+            <div className="slash-command-heading">
+              {pickerLabel}
+              {matches.length > 0 && <span>↑ ↓ to navigate · Enter to {fileMode ? "select" : "run"} · Esc to dismiss</span>}
+            </div>
+          )}
+          <div id={listId} role="listbox" aria-label={pickerLabel} className={showSkills ? "skill-picker-list" : undefined}>
+            {matches.map((command, index) => {
+              const skill = skillMode && !fileMode ? catalog?.find((item) => item.name === command.name) : undefined;
+              return (
               <button key={command.name} id={`${listId}-${index}`} type="button" role="option"
                 tabIndex={-1}
                 aria-selected={index === activeIndex}
-                className={`slash-command-option${fileMode ? " workspace-path-option" : ""}${index === activeIndex ? " active" : ""}`}
+                className={`slash-command-option${fileMode ? " workspace-path-option" : ""}${skill ? " skill-option" : ""}${index === activeIndex ? " active" : ""}`}
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setSelected(index)}
                 onClick={() => chooseMatch(index)}>
                 {fileMode && <WorkspacePathIcon path={command.name} />}
-                <strong>{command.name}</strong>{command.description && <span>{command.description}</span>}
+                {skill ? (
+                  <>
+                    <span className="skill-option-heading">
+                      <strong>{skill.name}</strong>
+                      <span className="skill-option-badges">
+                        <small className="skill-badge">
+                          {skill.scope === "workspace" ? <Folder size={13} /> : <UserRound size={13} />}
+                          {skill.scope === "workspace" ? "Workspace" : "User"}
+                        </small>
+                        <small className="skill-badge" data-source={skill.source}>
+                          {skill.source === "agents" ? <UsersRound size={13} /> :
+                            skill.source === "claude" ? <img className="skill-source-logo" src="/providers/claude.svg" alt="" aria-hidden="true" /> :
+                              <span className="skill-source-logo skill-source-openai" aria-hidden="true" />}
+                          {skill.source === "agents" ? "Agents" : skill.source === "claude" ? "Claude" : "Codex"}
+                        </small>
+                      </span>
+                    </span>
+                    <span className="skill-option-description">{skill.description}</span>
+                  </>
+                ) : (
+                  <><strong>{command.name}</strong>{command.description && <span>{command.description}</span>}</>
+                )}
               </button>
-            ))}
+              );
+            })}
           </div>
           {!matches.length && (
             <p className="slash-command-empty" role="status">
@@ -297,7 +506,10 @@ export function Composer({
             </p>
           )}
         </div>
-      )}
+  );
+  return (
+    <div className="composer-wrap">
+      {showSkills && picker ? createPortal(picker, document.body) : picker}
       {pendingSteer && (
         <div className="pending-steer" data-active={pendingSteer.active} data-editing={Boolean(pendingSteer.edit)}>
           <span className="pending-steer-icon"><CornerUpRight size={15} aria-hidden="true" /></span>
@@ -359,7 +571,9 @@ export function Composer({
             setFocused(true);
             setCaret(caretOffset(e.currentTarget));
           }}
-          onBlur={() => setFocused(false)}
+          onBlur={(event) => {
+            if (!skillPickerRef.current?.contains(event.relatedTarget as Node | null)) setFocused(false);
+          }}
           onInput={(e) => {
             const editor = e.currentTarget;
             const text = editor.textContent ?? "";
@@ -377,6 +591,12 @@ export function Composer({
           }}
           onKeyDown={(e) => {
             if (composing.current || e.nativeEvent.isComposing) return;
+            if (showSkills && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+              e.preventDefault();
+              e.stopPropagation();
+              skillSearchRef.current?.focus();
+              return;
+            }
             if (showPicker) {
               if (e.key === "Escape") {
                 e.preventDefault();

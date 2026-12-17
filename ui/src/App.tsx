@@ -451,7 +451,7 @@ export default function App() {
       <aside className="sidebar" aria-label="Workspace navigation">
         <div className="sidebar-brand">
           <div className="brand">
-            <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
+            <img className="brand-mark" src="/mascot-icon.png" alt="" aria-hidden="true" />
             <span>
               Harness
             </span>

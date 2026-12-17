@@ -192,3 +192,81 @@ def test_user_skills_recheck_their_own_root(tmp_path: Path, monkeypatch: pytest.
     path.symlink_to(outside)
     with pytest.raises(ToolError, match="escapes the skills root"):
         registry.load_skill_instructions("personal")
+
+
+def test_skill_sources_follow_scope_and_source_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    locations = [
+        (workspace, ".agents", "workspace", "agents"),
+        (workspace, ".claude", "workspace", "claude"),
+        (workspace, ".codex", "workspace", "codex"),
+        (home, ".agents", "user", "agents"),
+        (home, ".claude", "user", "claude"),
+        (home, ".codex", "user", "codex"),
+    ]
+    for index, (root, folder, _, _) in enumerate(locations):
+        # Each name occurs at this location and every lower-priority location.
+        for name in ["shared", *(f"skill-{n}" for n in range(index + 1))]:
+            directory = root / folder / "skills" / name
+            directory.mkdir(parents=True)
+            (directory / "SKILL.md").write_text(
+                f"---\nname: {name}\ndescription: Example\n---\nLocation {index}.\n",
+                encoding="utf-8",
+            )
+    registry = SkillRegistry()
+    skills = registry.discover_skills(workspace)
+    assert registry.load_skill_instructions("shared") == "Location 0."
+    for index, (_, _, scope, source) in enumerate(locations):
+        skill = skills[f"skill-{index}"]
+        assert (skill.scope, skill.source) == (scope, source)
+        assert registry.load_skill_instructions(skill.name) == f"Location {index}."
+
+
+@pytest.mark.parametrize("folder", [".agents", ".claude", ".codex"])
+def test_user_skill_directory_cannot_escape_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str,
+) -> None:
+    home = tmp_path / "home"
+    directory = home / folder
+    directory.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (directory / "skills").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    with pytest.raises(ValueError, match="escapes the user home"):
+        SkillRegistry().discover_skills(None)
+
+
+def test_discovery_accepts_claude_fields_and_skips_invalid_skills(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    root = home / ".agents" / "skills"
+    for name, extra in [("valid", "disable-model-invocation: true"), ("invalid", "unknown-field: x")]:
+        directory = root / name
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Example\n{extra}\n---\nInstructions.\n",
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(Path, "home", lambda: home)
+    registry = SkillRegistry()
+    assert set(registry.discover_skills(None)) == {"valid"}
+    assert registry.load_skill_instructions("valid") == "Instructions."
+
+
+def test_missing_workspace_still_lists_user_skills(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    directory = home / ".agents" / "skills" / "personal"
+    directory.mkdir(parents=True)
+    (directory / "SKILL.md").write_text(
+        "---\nname: personal\ndescription: Personal\n---\nInstructions.\n", encoding="utf-8",
+    )
+    monkeypatch.setattr(Path, "home", lambda: home)
+    assert set(SkillRegistry().discover_skills(tmp_path / "missing")) == {"personal"}
