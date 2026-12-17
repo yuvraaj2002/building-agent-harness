@@ -1,0 +1,61 @@
+.workspace-agents-dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(620px, calc(100vh - 48px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 20px 70px #0004;
+}
+.workspace-agents-dialog::backdrop { background: #0006; }
+.agent-panel { padding: 20px; }
+.agent-panel header { display: flex; align-items: flex-start; justify-content: space-between; }
+.agent-eyebrow { color: var(--accent); font-size: 11px; font-weight: 600; }
+.agent-panel h2 { margin: 3px 0 0; font-size: 22px; letter-spacing: -.03em; }
+.agent-panel header p, .agent-details p { margin: 4px 0 0; color: var(--secondary); font-size: 13px; }
+.agent-panel-content { margin-top: 18px; }
+.agent-notice {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--sidebar);
+  color: var(--secondary);
+  font-size: 12px;
+}
+.agent-panel ul { margin: 10px 0 0; padding: 0; list-style: none; }
+.agent-panel li { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.agent-panel li:last-child { border-bottom: 0; }
+.agent-portrait {
+  width: 48px;
+  height: 48px;
+  position: relative;
+  flex: none;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  overflow: hidden;
+  color: #30202b;
+}
+.agent-portrait .harness-mascot { width: 100%; height: 100%; font-size: 48px; }
+.agent-portrait .agent-accessory { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.agent-portrait[data-variant="cap"] { background: #7778a433; }
+.agent-portrait[data-variant="wink"] { background: #a76e4833; }
+.agent-details { flex: 1; min-width: 0; }
+.agent-name-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px; }
+.agent-details strong { font-size: 14px; }
+.agent-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  color: var(--secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  text-transform: capitalize;
+}
+.agent-status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.agent-status[data-status="running"] { color: #36a77c; }
+.agent-status[data-status="in progress"] { color: var(--accent); }

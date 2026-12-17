@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Bot,
   GitCommitHorizontal,
   ArrowRight,
   ChevronRight,
@@ -26,6 +27,7 @@ import { SLASH_COMMANDS, type SlashCommandName } from "./lib/commands";
 import { ContextDialog } from "./components/ContextDialog";
 import { ModelDialog } from "./components/ModelDialog";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { WorkspaceAgents } from "./components/WorkspaceAgents";
 import { WorkspaceFiles } from "./components/WorkspaceFiles";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { readCollapsedWorkspaces, saveCollapsedWorkspaces } from "./lib/workspaceCollapse";
@@ -236,6 +238,7 @@ export default function App() {
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [agentsOpen, setAgentsOpen] = useState(false);
   const filesToggle = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState<"setup" | "chat" | null>(null);
@@ -579,6 +582,10 @@ export default function App() {
           <div className="topbar-right">
             {session?.workspace && (
               <>
+                <button className="workspace-files-toggle" aria-haspopup="dialog" aria-label="Workspace agents"
+                  title="Workspace agents" onClick={() => setAgentsOpen(true)}>
+                  <Bot size={16} /><span>Agents</span>
+                </button>
                 <button
                   ref={filesToggle}
                   className="workspace-files-toggle"
@@ -605,6 +612,10 @@ export default function App() {
             </div>
           </div>
         </header>
+        {agentsOpen && session?.workspace && (
+          <WorkspaceAgents key={session.id} workspace={currentRepo ?? session.workspace}
+            onClose={() => setAgentsOpen(false)} />
+        )}
         {error && (
           <div className="connection-banner" role="alert">
             <CircleAlert size={16} />

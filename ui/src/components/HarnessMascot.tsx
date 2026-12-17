@@ -4,7 +4,7 @@ import "../styles/mascot.css";
 
 const reactions = ["delighted", "wink", "surprised"] as const;
 
-function MascotFace() {
+export function MascotFace() {
   return (
     <span className="mascot-body" aria-hidden="true">
       <img className="mascot-shell" src="/harness-mascot.webp" alt="" draggable={false} />
