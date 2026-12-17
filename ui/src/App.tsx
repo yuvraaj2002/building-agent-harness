@@ -66,7 +66,7 @@ function WorkspaceDialog({
 }: {
   newChat: boolean;
   preferences: Preferences;
-  onSave: (prefs: Preferences, baseline: string, excludeChanges: boolean, groqModel: string) => Promise<void>;
+  onSave: (prefs: Preferences, groqModel: string) => Promise<void>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -82,13 +82,11 @@ function WorkspaceDialog({
   const [inspecting, setInspecting] = useState(false);
   const [inspectionPath, setInspectionPath] = useState("");
   const [recheck, setRecheck] = useState(0);
-  const [excludeChanges, setExcludeChanges] = useState(false);
   const currentInspection = inspectionPath === values.repo.trim() ? inspection : null;
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
       setInspection(null);
-      setExcludeChanges(false);
       setInspectionError("");
       if (!values.repo.trim()) {
         setInspecting(false);
@@ -137,10 +135,10 @@ function WorkspaceDialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (saving || !currentInspection?.head || inspecting || (currentInspection.dirty && !excludeChanges)) return;
+          if (saving || !currentInspection || inspecting) return;
           setSaving(true);
           setError("");
-          void onSave({ ...values, repo: currentInspection.repository_root }, currentInspection.head, excludeChanges, groqModel)
+          void onSave({ ...values, repo: currentInspection.path }, groqModel)
             .catch((err: unknown) =>
               setError(err instanceof Error ? err.message : String(err)),
             )
@@ -201,22 +199,20 @@ function WorkspaceDialog({
           {groqModel && <small>Groq uses the API key configured in Settings → Providers.</small>}
         </div>
         <div className="inspection" aria-live="polite">
-          {inspecting && <p>Inspecting repository…</p>}
+          {inspecting && <p>Inspecting folder…</p>}
           {inspectionError && <p className="field-error" role="alert">{inspectionError}</p>}
           {currentInspection && <div className="settings-field">
-            <strong>{currentInspection.repository_root}</strong>
-            <p>{currentInspection.head ? `Latest commit: ${currentInspection.head.slice(0, 12)}` : "No commits yet. Create an initial commit, then recheck."}</p>
-            <p>{currentInspection.dirty ? "Local changes detected" : "Working tree is clean"}: {currentInspection.staged.length} staged, {currentInspection.unstaged.length} unstaged, {currentInspection.untracked.length} untracked.</p>
+            <strong>{currentInspection.path}</strong>
+            <p>{currentInspection.is_git_repo
+              ? `Git repository · ${currentInspection.branch ?? "Detached HEAD"}`
+              : currentInspection.git_available ? "Folder without Git" : "Git unavailable"}</p>
+            {currentInspection.is_git_repo && <p>{currentInspection.dirty ? "Local changes detected" : "Working tree is clean"}: {currentInspection.staged.length} staged, {currentInspection.unstaged.length} unstaged, {currentInspection.untracked.length} untracked.</p>}
             {currentInspection.dirty && <details><summary>Changed files</summary>
               {(["staged", "unstaged", "untracked"] as const).map((kind) => <div key={kind}><strong>{kind}</strong><ul>{currentInspection[kind].map((path) => <li key={path}>{path}</li>)}</ul></div>)}
             </details>}
-            <p>Harness starts a separate working copy from this commit. It excludes ignored files and skips dependency installation.</p>
-            {currentInspection.dirty && <label className="snapshot-confirmation">
-              <input type="checkbox" checked={excludeChanges} disabled={saving} onChange={(event) => setExcludeChanges(event.target.checked)} />
-              Start from commit {currentInspection.head?.slice(0, 12)} and exclude my staged, unstaged and untracked changes.
-            </label>}
+            <p>Harness works directly in this folder.{currentInspection.dirty && " Existing changes may be edited by the agent."}</p>
           </div>}
-          <button type="button" className="secondary-button" disabled={saving || inspecting || !values.repo.trim()} onClick={() => { setInspection(null); setExcludeChanges(false); setRecheck((value) => value + 1); }}>Recheck repository</button>
+          <button type="button" className="secondary-button" disabled={saving || inspecting || !values.repo.trim()} onClick={() => { setInspection(null); setRecheck((value) => value + 1); }}>Recheck folder</button>
         </div>
         {error && (
           <p className="field-error" role="alert">
@@ -227,8 +223,8 @@ function WorkspaceDialog({
           <button type="button" className="secondary-button" disabled={saving} onClick={onClose}>
             Cancel
           </button>
-          <button className="primary-button" disabled={saving || inspecting || !currentInspection?.head || (currentInspection.dirty && !excludeChanges)}>
-            {saving ? "Creating workspace…" : "Start from this commit"}
+          <button className="primary-button" disabled={saving || inspecting || !currentInspection}>
+            {saving ? "Starting…" : "Start in this folder"}
             <ArrowRight size={14} />
           </button>
         </div>
@@ -419,11 +415,10 @@ export default function App() {
       setPickingWorkspace(false);
     }
   };
-  const createWorkspace = async (values: Preferences, baseline: string, excludeChanges: boolean, groqModel: string) => {
+  const createWorkspace = async (values: Preferences, groqModel: string) => {
     if (!(await newSession({
       repo: values.repo,
       ...(groqModel ? { provider: "groq", model: groqModel } : {}),
-      baseline_sha: baseline, exclude_local_changes: excludeChanges,
     }))) throw new Error("Could not create the session. Check the connection and recheck the repository before retrying.");
     expandWorkspace(values.repo);
     setDraft("");

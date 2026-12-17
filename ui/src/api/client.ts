@@ -239,7 +239,10 @@ export async function getModelContext(model: string): Promise<ModelContext> {
 
 export interface WorkspaceInspection {
   path: string;
-  repository_root: string;
+  git_available: boolean;
+  is_git_repo: boolean;
+  repository_root: string | null;
+  branch: string | null;
   head: string | null;
   staged: string[];
   unstaged: string[];

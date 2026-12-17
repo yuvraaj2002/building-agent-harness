@@ -1,4 +1,4 @@
-"""Watched native FFF path indexes for session worktrees."""
+"""Watched native FFF path indexes for session workspaces."""
 
 from collections import OrderedDict
 from dataclasses import dataclass, field

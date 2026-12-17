@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from harness.tools.registry import ToolRegistry
 from harness.types.tool_result import ToolError
-from harness.workspaces.repository import git
+from harness.workspaces.repository import GitRepository
 
 MAX_ENTRIES = 100
 MAX_PATH_BYTES = 16_384
@@ -29,6 +29,7 @@ GIT_STATUS_PARAMETERS: dict[str, object] = {
 def make_git_status(workspace: Path) -> Callable[..., dict[str, object]]:
     """Report bounded, workspace-relative working tree changes."""
     root = workspace.resolve()
+    git = GitRepository(root).run
 
     def git_status(path: str = ".") -> dict[str, object]:
         target = ToolRegistry.resolve_in_workspace(root, path)
@@ -36,12 +37,12 @@ def make_git_status(workspace: Path) -> Callable[..., dict[str, object]]:
             raise ToolError("dependency_missing", "git executable not found on PATH")
 
         try:
-            if git(root, "rev-parse", "--is-inside-work-tree", allow_failure=True).strip() != b"true":
+            if git("rev-parse", "--is-inside-work-tree", allow_failure=True).strip() != b"true":
                 raise ToolError("not_git_repository", "workspace is not a Git work tree")
-            prefix = git(root, "rev-parse", "--show-prefix").removesuffix(b"\n")
+            prefix = git("rev-parse", "--show-prefix").removesuffix(b"\n")
             # Porcelain paths are repository-relative even when invoked from a subdirectory.
             output = git(
-                root, "--literal-pathspecs", "status", "--porcelain=v1", "-z",
+                "--literal-pathspecs", "status", "--porcelain=v1", "-z",
                 "--untracked-files=all", "--ignore-submodules=dirty", "--",
                 target.relative_to(root).as_posix(),
             )

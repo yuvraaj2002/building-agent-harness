@@ -17,6 +17,7 @@ from harness.types import Session
 from harness.types.context import ContextSnapshot
 from harness.types.message import Message
 from harness.types.tool_result import ToolError
+from harness.workspaces.repository import GitRepository
 
 
 def build_runtime_for_session(
@@ -39,7 +40,10 @@ def build_runtime_for_session(
         checks = configured.get(str(source), {})
         if not isinstance(checks, dict):
             raise ValueError("HARNESS_RUN_CHECKS repository entry must map check names to argument arrays")
-    registry = build_default_registry(workspace=workspace, allow_edits=managed, checks=checks)
+    registry = build_default_registry(
+        workspace=workspace, allow_edits=workspace is not None, checks=checks,
+        git_enabled=workspace is not None and GitRepository(workspace).is_work_tree(),
+    )
 
     names = list(dict.fromkeys(skill_names or []))
     if len(names) > 3:

@@ -32,9 +32,10 @@ Use the same tool_call_id for each request and its result. Appends lock the file
 flush and fsync before returning. Partial trailing records require explicit
 recovery; the module never truncates them. Read operations validate stored events.
 
-The API uses one transcript per session as its durable store. Repository sessions
-use the source repository for workspace identity. Sessions without a repository
-use `<data-root>/unbound/sessions/<session-id>/transcript.jsonl`.
+The API uses one transcript per session as its durable store. Direct sessions
+use the selected directory for workspace identity, with or without Git.
+Isolated sessions use the source repository. Sessions without a workspace use
+`<data-root>/unbound/sessions/<session-id>/transcript.jsonl`.
 
 On reopen, the session store replays the transcript to restore metadata,
 messages, context, and usage. Replay reads recorded tool outcomes without

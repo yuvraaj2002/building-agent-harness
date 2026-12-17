@@ -97,7 +97,7 @@ class ToolRegistry:
 
     @classmethod
     def build_default_registry(
-        cls, workspace: Path | None = None, *, allow_edits: bool = False,
+        cls, workspace: Path | None = None, *, allow_edits: bool = False, git_enabled: bool = True,
         checks: Mapping[str, Sequence[str]] | None = None,
     ) -> Self:
         """Build workspace tools with optional edits and trusted checks."""
@@ -151,36 +151,41 @@ class ToolRegistry:
                 parameters=SEARCH_FILES_PARAMETERS,
                 handler=make_search_files(root),
             ),
-            ToolSpec(
-                name="git_diff",
-                description=(
-                    "Show git diff for the workspace (unstaged by default, or staged). "
-                    "Requires the workspace to be inside a git work tree. "
-                    "Gather change evidence for code review and bug investigation."
-                ),
-                parameters=GIT_DIFF_PARAMETERS,
-                handler=make_git_diff(root),
-            ),
-            ToolSpec(
-                name="git_status",
-                description=(
-                    "List staged, unstaged, and untracked paths in the workspace. "
-                    "Narrow path if the result is truncated."
-                ),
-                parameters=GIT_STATUS_PARAMETERS,
-                handler=make_git_status(root),
-            ),
-            ToolSpec(
-                name="git_show",
-                description=(
-                    "Inspect a commit and its workspace-scoped patch, or read a tracked text file "
-                    "at HEAD or a commit ID. Use git_diff for current uncommitted changes."
-                ),
-                parameters=GIT_SHOW_PARAMETERS,
-                handler=make_git_show(root),
-            ),
         ):
             registry.register(spec)
+
+        if git_enabled:
+            for spec in (
+                ToolSpec(
+                    name="git_diff",
+                    description=(
+                        "Show git diff for the workspace (unstaged by default, or staged). "
+                        "Requires the workspace to be inside a git work tree. "
+                        "Gather change evidence for code review and bug investigation."
+                    ),
+                    parameters=GIT_DIFF_PARAMETERS,
+                    handler=make_git_diff(root),
+                ),
+                ToolSpec(
+                    name="git_status",
+                    description=(
+                        "List staged, unstaged, and untracked paths in the workspace. "
+                        "Narrow path if the result is truncated."
+                    ),
+                    parameters=GIT_STATUS_PARAMETERS,
+                    handler=make_git_status(root),
+                ),
+                ToolSpec(
+                    name="git_show",
+                    description=(
+                        "Inspect a commit and its workspace-scoped patch, or read a tracked text file "
+                        "at HEAD or a commit ID. Use git_diff for current uncommitted changes."
+                    ),
+                    parameters=GIT_SHOW_PARAMETERS,
+                    handler=make_git_show(root),
+                ),
+            ):
+                registry.register(spec)
 
         if allow_edits:
             from harness.tools.apply_patch import APPLY_PATCH_PARAMETERS, make_apply_patch

@@ -3,7 +3,7 @@ import subprocess
 import pytest
 from fastapi import HTTPException
 
-from harness.workspaces.repository import inspect_workspace
+from harness.workspaces.inspection import WorkspaceInspector
 
 
 def git(repo, *args):
@@ -19,11 +19,11 @@ def repo(tmp_path):
 
 
 def test_unborn_and_clean(repo):
-    assert inspect_workspace(str(repo)).head is None
+    assert WorkspaceInspector(repo).inspect().head is None
     (repo / "a").write_text("initial")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "initial")
-    result = inspect_workspace(str(repo))
+    result = WorkspaceInspector(repo).inspect()
     assert result.head == git(repo, "rev-parse", "HEAD").stdout.decode().strip()
     assert not result.dirty
 
@@ -36,7 +36,7 @@ def test_staged_unstaged_untracked_rename_and_nested_selection(repo):
     (repo / "renamed").write_text("edited")
     (repo / "new\nfile").write_text("untracked")
     (repo / "nested").mkdir()
-    result = inspect_workspace(str(repo / "nested"))
+    result = WorkspaceInspector(repo / "nested").inspect()
     assert result.repository_root == str(repo.resolve())
     assert result.staged == ["renamed"]
     assert result.unstaged == ["renamed"]
@@ -46,8 +46,24 @@ def test_staged_unstaged_untracked_rename_and_nested_selection(repo):
 
 def test_invalid_directory(tmp_path):
     with pytest.raises(HTTPException) as error:
-        inspect_workspace(str(tmp_path))
+        WorkspaceInspector(tmp_path / "missing").inspect()
     assert error.value.status_code == 400
+
+
+def test_plain_folder(tmp_path):
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    plain = WorkspaceInspector(folder).inspect()
+    assert not plain.is_git_repo
+    assert plain.repository_root is None
+    assert plain.path == str(folder.resolve())
+
+
+def test_git_branch(repo):
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/example")
+    inspection = WorkspaceInspector(repo).inspect()
+    assert inspection.is_git_repo
+    assert inspection.branch == "example"
 
 
 def test_endpoint_contract(repo):

@@ -105,7 +105,7 @@ def test_quick_open_searches_only_files_in_the_session_worktree(setup):
     assert client.get(url, params={"path": "nested/code-helper.py", "preview": "true"}).json() == {"content": "helper"}
 
 
-def test_edit_and_check_tools_are_scoped_to_managed_sessions(setup, monkeypatch):
+def test_edit_tools_work_directly_and_checks_remain_managed(setup, monkeypatch):
     from harness.api.runtime_factory import build_runtime_for_session
 
     repo, sha, app, client = setup
@@ -123,7 +123,8 @@ def test_edit_and_check_tools_are_scoped_to_managed_sessions(setup, monkeypatch)
     )
     _, model, registry = build_runtime_for_session(session)
     try:
-        assert legacy.get("apply_patch") is None
+        assert legacy.get("apply_patch") is not None
+        assert legacy.get("git_status") is not None
         assert legacy.get("run_check") is None
         patch = (
             "diff --git a/code.py b/code.py\n"
@@ -154,9 +155,47 @@ def test_edit_and_check_tools_are_scoped_to_managed_sessions(setup, monkeypatch)
         model.close()
 
 
+def test_direct_sessions_edit_selected_folders_without_worktrees(setup, tmp_path):
+    from harness.api.runtime_factory import build_runtime_for_session
+
+    repo, _, app, client = setup
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    (plain / "code.py").write_text("committed\n")
+    (repo / "code.py").write_text("local change\n")
+    for folder, has_git in ((plain, False), (repo, True)):
+        response = client.post("/sessions", json={"repo": str(folder)})
+        assert response.status_code == 201
+        session = app.state.sessions.get(response.json()["id"])
+        assert session.workspace == str(folder)
+        assert session.source_repo is None
+        assert session.baseline_sha is None
+        _, model, registry = build_runtime_for_session(session)
+        try:
+            assert registry.get("apply_patch") is not None
+            assert (registry.get("git_status") is not None) == has_git
+            assert registry.get("run_check") is None
+            if not has_git:
+                patch = (
+                    "diff --git a/code.py b/code.py\n"
+                    "--- a/code.py\n+++ b/code.py\n"
+                    "@@ -1 +1 @@\n-committed\n+updated\n"
+                )
+                result = registry.execute(ToolCall(id="edit", name="apply_patch", arguments={"patch": patch}))
+                assert result.error is None, result
+                assert (folder / "code.py").read_text() == "updated\n"
+        finally:
+            model.close()
+    assert (repo / "code.py").read_text() == "local change\n"
+    assert not (app.state.transcripts.data_root / "worktrees").exists()
+
+
 def test_invalid_requests_and_missing_commits(setup, tmp_path):
     repo, sha, _, client = setup
-    assert client.post("/sessions", json={"repo": str(repo)}).status_code == 422
+    direct = client.post("/sessions", json={"repo": str(repo)})
+    assert direct.status_code == 201
+    assert direct.json()["workspace"] == str(repo)
+    assert direct.json()["baseline_sha"] is None
     assert client.post("/sessions", json={"repo": str(repo), "baseline_sha": "HEAD"}).status_code == 422
     assert client.post("/sessions", json={"baseline_sha": sha}).status_code == 422
     assert client.post("/sessions", json={"repo": str(repo), "baseline_sha": "0" * 40}).status_code == 400
@@ -184,14 +223,14 @@ def test_save_failure_removes_worktree_and_registration(setup, monkeypatch):
 def test_checkout_failure_cleans_partial_worktree(setup, monkeypatch):
     from harness.workspaces import manager
     repo, sha, _, client = setup
-    original = manager.git
+    original = manager.GitRepository.run
     before = git(repo, "worktree", "list", "--porcelain")
-    def fail_after_checkout(directory, *args, **kwargs):
-        result = original(directory, *args, **kwargs)
+    def fail_after_checkout(repository, *args, **kwargs):
+        result = original(repository, *args, **kwargs)
         if "add" in args and "worktree" in args:
             raise RuntimeError("simulated checkout failure")
         return result
-    monkeypatch.setattr(manager, "git", fail_after_checkout)
+    monkeypatch.setattr(manager.GitRepository, "run", fail_after_checkout)
     assert client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha}).status_code == 500
     assert git(repo, "worktree", "list", "--porcelain") == before
 

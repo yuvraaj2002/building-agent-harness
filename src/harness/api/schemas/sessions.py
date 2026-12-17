@@ -20,7 +20,7 @@ class CreateSessionRequest(BaseModel):
     )
     repo: str | None = Field(
         default=None, min_length=1, max_length=4096,
-        description="Optional source repository path. A detached worktree is created from baseline_sha.",
+        description="Optional workspace directory. Supplying baseline_sha requests an isolated worktree.",
     )
     model: str | None = Field(
         default=None, max_length=200,
@@ -29,7 +29,7 @@ class CreateSessionRequest(BaseModel):
 
     baseline_sha: str | None = Field(
         default=None, pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
-        description="Full inspected commit SHA; required when repo is supplied.",
+        description="Optional full commit SHA for an isolated Git worktree.",
     )
     exclude_local_changes: bool = Field(
         default=False, strict=True,
@@ -50,10 +50,10 @@ class CreateSessionRequest(BaseModel):
                 if self.model is None:
                     raise ValueError("Set HARNESS_MODEL to the model ID for the configured cloud provider.")
         self.model = normalize_model_id(self.provider, self.model)
-        if self.repo is not None and self.baseline_sha is None:
-            raise ValueError("baseline_sha is required with repo; inspect the workspace first")
         if self.repo is None and (self.baseline_sha is not None or self.exclude_local_changes):
             raise ValueError("baseline_sha and exclusion approval require repo")
+        if self.exclude_local_changes and self.baseline_sha is None:
+            raise ValueError("exclusion approval requires baseline_sha")
         return self
 
 
