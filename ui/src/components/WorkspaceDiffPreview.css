@@ -1,0 +1,100 @@
+.workspace-diff {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.workspace-diff pre {
+  margin: 0;
+  min-width: max-content;
+  color: var(--text);
+  font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.workspace-diff-line {
+  display: flex;
+  min-height: 1.65em;
+}
+
+.workspace-diff-number {
+  flex: 0 0 3.5em;
+  padding-right: .65em;
+  color: var(--secondary);
+  text-align: right;
+  user-select: none;
+}
+
+.workspace-diff-text { padding-right: 12px; }
+.workspace-diff-add { background: color-mix(in srgb, #29945b 17%, transparent); }
+.workspace-diff-remove { background: color-mix(in srgb, #d35454 17%, transparent); }
+.workspace-diff-hunk { background: color-mix(in srgb, #648bc7 13%, transparent); color: var(--secondary); }
+.workspace-diff-meta { color: var(--secondary); }
+
+.workspace-diff-modes {
+  display: flex;
+  justify-content: flex-end;
+  gap: 3px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.workspace-diff-modes button {
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 9px;
+  color: var(--secondary);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+
+.workspace-diff-modes button:hover { background: var(--hover); }
+.workspace-diff-modes button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.workspace-split-diff {
+  min-width: 560px;
+  color: var(--text);
+  font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace;
+  tab-size: 4;
+}
+
+.workspace-split-heading, .workspace-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.workspace-split-heading {
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+}
+
+.workspace-split-heading > span { padding: 6px 12px; }
+.workspace-split-heading > span + span,
+.workspace-split-cell + .workspace-split-cell { border-left: 1px solid var(--border); }
+
+.workspace-split-cell {
+  display: flex;
+  min-width: 0;
+  min-height: 1.65em;
+}
+
+.workspace-split-text {
+  min-width: 0;
+  padding-right: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.workspace-split-remove { background: color-mix(in srgb, #d35454 17%, transparent); }
+.workspace-split-add { background: color-mix(in srgb, #29945b 17%, transparent); }
+.workspace-split-empty { background: color-mix(in srgb, var(--secondary) 5%, transparent); }
+.workspace-split-header { padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }

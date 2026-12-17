@@ -286,6 +286,40 @@ export function workspaceImageUrl(sessionId: string, path: string): string {
   return `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/image?${params}`;
 }
 
+export interface WorkspaceChanges {
+  is_git_repo: boolean;
+  changes: { path: string; status: string }[];
+  truncated: boolean;
+}
+
+export interface WorkspaceDiff {
+  path: string;
+  is_git_repo: boolean;
+  kind: "text" | "binary" | "unavailable";
+  diff: string | null;
+  truncated: boolean;
+  reason: string | null;
+}
+
+export async function getWorkspaceChanges(sessionId: string, signal: AbortSignal): Promise<WorkspaceChanges> {
+  const response = await fetch(
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/changes`,
+    { signal, cache: "no-store" },
+  );
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<WorkspaceChanges>;
+}
+
+export async function getWorkspaceDiff(sessionId: string, path: string, signal: AbortSignal): Promise<WorkspaceDiff> {
+  const params = new URLSearchParams({ path });
+  const response = await fetch(
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/diff?${params}`,
+    { signal, cache: "no-store" },
+  );
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<WorkspaceDiff>;
+}
+
 export async function searchWorkspacePaths(
   sessionId: string, query: string, signal: AbortSignal,
   options?: { limit: number; includeDirectories: boolean },

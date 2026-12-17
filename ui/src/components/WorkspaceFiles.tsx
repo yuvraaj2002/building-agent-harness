@@ -5,10 +5,12 @@ import {
 import {
   ArrowLeft, ChevronRight, Maximize2, Minimize2, RefreshCw, Search, X,
 } from "lucide-react";
-import { inspectSessionFiles, searchWorkspacePaths, workspaceImageUrl } from "../api/client";
+import { getWorkspaceChanges, inspectSessionFiles, searchWorkspacePaths, workspaceImageUrl } from "../api/client";
 import { isImagePath } from "../lib/fileTypes";
 import { sourceLines } from "./sourceHighlight";
 import { WorkspacePathIcon } from "./WorkspacePathIcon";
+import { WorkspaceDiffPreview } from "./WorkspaceDiffPreview";
+import "./workspaceChanges.css";
 
 const WorkspaceMarkdown = lazy(() => import("./WorkspaceMarkdown"));
 
@@ -29,6 +31,8 @@ function fileName(path: string) {
 export function WorkspaceFiles({ sessionId, onClose }: Props) {
   const [folders, setFolders] = useState<Location[]>([{ path: ".", offset: 0 }]);
   const [file, setFile] = useState<string>();
+  const [browserMode, setBrowserMode] = useState<"files" | "changes">("files");
+  const [change, setChange] = useState<string>();
   const [tabs, setTabs] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(true);
   const [autoOpenFirstFile, setAutoOpenFirstFile] = useState(true);
@@ -51,6 +55,7 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
 
   const openFile = useCallback((path: string) => {
     setAutoOpenFirstFile(false);
+    setChange(undefined);
     setTabs((current) => current.includes(path) ? current : [...current, path]);
     setFile(path);
   }, []);
@@ -154,7 +159,7 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
           <RefreshCw size={15} />
         </button>
         <button ref={modeButton} className="icon-button" onClick={() => {
-          setAutoOpenFirstFile(!expanded && !file);
+          setAutoOpenFirstFile(!expanded && !file && !change);
           setExpanded(!expanded);
         }}
           aria-label={expanded ? "Restore side panel" : "Expand file viewer"}
@@ -169,7 +174,15 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
         </button>
       </div>
       <div className="workspace-files-body">
-        <div className="workspace-file-browser" hidden={!expanded && Boolean(file)}>
+        <div className="workspace-file-browser" hidden={!expanded && Boolean(file || change) && (Boolean(change) || browserMode === "files")}>
+          <div className="workspace-browser-modes" role="group" aria-label="Workspace browser">
+            <button type="button" aria-pressed={browserMode === "files"} onClick={() => setBrowserMode("files")}>Files</button>
+            <button type="button" aria-pressed={browserMode === "changes"} onClick={() => setBrowserMode("changes")}>Changes</button>
+          </div>
+          {browserMode === "changes" ? (
+            <ChangesListing key={JSON.stringify([sessionId, revision])} sessionId={sessionId}
+              selected={change} onOpen={(path) => { setAutoOpenFirstFile(false); setChange(path); }} />
+          ) : <>
           {expanded && (
             <QuickOpen key={revision} sessionId={sessionId} input={searchInput} onOpen={openFile} />
           )}
@@ -185,16 +198,17 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
           <FolderListing key={JSON.stringify([sessionId, folder.path, folder.offset, revision])}
             sessionId={sessionId} {...folder} selected={file} onOpen={openEntry}
             onFileMenu={openFileMenu}
-            onAutoOpen={expanded && autoOpenFirstFile && !file ? openFile : undefined}
+            onAutoOpen={expanded && autoOpenFirstFile && !file && !change ? openFile : undefined}
             onPage={(offset) => setFolders((stack) => [...stack.slice(0, -1), { ...folder, offset }])} />
+          </>}
         </div>
-        <div className="workspace-editor" hidden={!expanded && !file}>
+        <div className="workspace-editor" hidden={!expanded && !file && !change || !expanded && browserMode === "changes" && !change}>
           {expanded && tabs.length > 0 && (
             <nav className="workspace-editor-tabs" aria-label="Open files">
               {tabs.map((path, index) => (
-                <div key={path} className="workspace-editor-tab" data-active={file === path}
+                <div key={path} className="workspace-editor-tab" data-active={file === path && !change}
                   onContextMenu={(event) => openFileMenu(path, event)}>
-                  <button type="button" title={path} aria-pressed={file === path} onClick={() => setFile(path)}>
+                  <button type="button" title={path} aria-pressed={file === path && !change} onClick={() => openFile(path)}>
                     <WorkspacePathIcon path={path} size={14} /> {fileName(path)}
                   </button>
                   <button type="button" className="icon-button" aria-label={`Close ${path}`} onClick={() => closeTab(path, index)}>
@@ -204,7 +218,17 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
               ))}
             </nav>
           )}
-          {preview ?? <p className="workspace-editor-empty">Open a file to preview it.</p>}
+          {change ? (
+            <>
+              <div className="workspace-files-toolbar">
+                {!expanded && <button className="icon-button" aria-label="Back to changes" onClick={() => setChange(undefined)}><ArrowLeft size={15} /></button>}
+                <WorkspacePathIcon path={change} />
+                <code title={change}>{change}</code>
+                <span className="workspace-read-only">Diff</span>
+              </div>
+              <WorkspaceDiffPreview sessionId={sessionId} path={change} revision={revision} expanded={expanded} />
+            </>
+          ) : preview ?? <p className="workspace-editor-empty">Open a file to preview it.</p>}
         </div>
       </div>
       {tabMenu && (
@@ -217,6 +241,40 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
         </div>
       )}
     </dialog>
+  );
+}
+
+function ChangesListing({ sessionId, selected, onOpen }: {
+  sessionId: string;
+  selected?: string;
+  onOpen: (path: string) => void;
+}) {
+  const [result, setResult] = useState<Awaited<ReturnType<typeof getWorkspaceChanges>>>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void getWorkspaceChanges(sessionId, controller.signal).then(
+      (data) => { if (!controller.signal.aborted) setResult(data); },
+      (failure) => { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure)); },
+    );
+    return () => controller.abort();
+  }, [sessionId]);
+  return (
+    <div className="workspace-changes-list" aria-label="Changed files">
+      {error ? <p role="alert">{error}</p>
+        : !result ? <p role="status">Loading changes…</p>
+        : !result.is_git_repo ? <p>Git changes are unavailable in this workspace.</p>
+        : !result.changes.length ? <p>No changes against HEAD.</p>
+        : result.changes.map(({ path, status }) => (
+          <button type="button" key={path} aria-current={selected === path ? "true" : undefined}
+            title={path} onClick={() => onOpen(path)}>
+            <WorkspacePathIcon path={path} />
+            <span className="workspace-change-path">{path}</span>
+            <span className="workspace-change-status" data-status={status}>{status}</span>
+          </button>
+        ))}
+      {result?.truncated && <p>Some changes are not shown. Refresh to check again.</p>}
+    </div>
   );
 }
 

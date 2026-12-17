@@ -5,10 +5,31 @@ from fastapi.responses import FileResponse
 
 from harness.api.deps import get_session_store, get_workspace_path_search
 from harness.api.services import files
+from harness.api.services.workspace_changes import workspace_changes
+from harness.api.services.workspace_diff import workspace_file_diff
 from harness.api.store import SessionStore
 from harness.workspaces.path_search import WorkspacePathSearch
 
 router = APIRouter(prefix="/sessions", tags=["files"])
+
+
+@router.get("/{session_id}/files/changes")
+def list_workspace_changes(
+    session_id: str,
+    store: SessionStore = Depends(get_session_store),
+) -> dict:
+    """List changed workspace files relative to Git HEAD."""
+    return workspace_changes(session_id, store)
+
+
+@router.get("/{session_id}/files/diff")
+def get_workspace_file_diff(
+    session_id: str,
+    path: str = Query(min_length=1, max_length=4096),
+    store: SessionStore = Depends(get_session_store),
+) -> dict:
+    """Return the diff for one workspace file."""
+    return workspace_file_diff(session_id, store, path)
 
 
 @router.get("/{session_id}/files")
