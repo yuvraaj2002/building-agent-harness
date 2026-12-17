@@ -28,10 +28,10 @@ class SkillRegistry:
         if workspace is not None:
             root = Path(workspace).expanduser().resolve()
             if root.is_dir():
-                scopes.append((root, "workspace"))
-        scopes.append((Path.home().resolve(), "user"))
+                scopes.append((root, SkillScope.WORKSPACE))
+        scopes.append((Path.home().resolve(), SkillScope.USER))
         sources: tuple[tuple[str, SkillSource], ...] = (
-            (".agents", "agents"), (".claude", "claude"), (".codex", "codex"),
+            (".agents", SkillSource.AGENTS), (".claude", SkillSource.CLAUDE), (".codex", SkillSource.CODEX),
         )
         for root, scope in scopes:
             for folder, source in sources:
@@ -49,7 +49,7 @@ class SkillRegistry:
         return skills
 
     def _scan_directory(
-        self, root: Path, *, scope: SkillScope, source: SkillSource = "agents",
+        self, root: Path, *, scope: SkillScope, source: SkillSource = SkillSource.AGENTS,
         skip_invalid: bool = False,
     ) -> dict[str, Skill]:
         root = root.resolve(strict=True)

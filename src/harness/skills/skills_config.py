@@ -2,11 +2,9 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from harness.enums import SkillScope, SkillSource
 
 MAX_SKILL_BYTES = 50_000
-SkillScope = Literal["user", "workspace"]
-SkillSource = Literal["agents", "claude", "codex"]
 
 
 @dataclass(frozen=True)
@@ -16,4 +14,4 @@ class Skill:
     path: Path
     scope: SkillScope
     root: Path
-    source: SkillSource = "agents"
+    source: SkillSource = SkillSource.AGENTS

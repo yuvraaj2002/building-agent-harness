@@ -1,8 +1,9 @@
 """HTTP models for provider credential setup."""
 
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
+
+from harness.enums import ProviderKeySource, ProviderKeyState
 
 
 class SaveProviderKeyRequest(BaseModel):
@@ -27,6 +28,6 @@ class SaveProviderKeyResponse(BaseModel):
 
 class ProviderKeyStatus(BaseModel):
     provider: str
-    status: Literal["configured", "not_configured", "unavailable"]
-    source: Literal["keyring", "environment"] | None = None
+    status: ProviderKeyState
+    source: ProviderKeySource | None = None
     base_url: str | None = Field(default=None, serialization_alias="baseUrl")

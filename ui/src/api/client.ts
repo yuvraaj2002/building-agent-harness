@@ -150,7 +150,7 @@ export async function listSkills(sessionId: string, signal?: AbortSignal): Promi
 }
 
 function steerUrl(sessionId: string, runId: string, steerId?: string) {
-  const path = `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/steer`;
+  const path = `${API_BASE}/steering/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}`;
   return steerId ? `${path}/${encodeURIComponent(steerId)}` : path;
 }
 

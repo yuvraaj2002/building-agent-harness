@@ -12,6 +12,7 @@ from harness.api.routes.health import router as health_router
 from harness.api.routes.providers import router as providers_router
 from harness.api.routes.sessions import router as sessions_router
 from harness.api.routes.settings import router as settings_router
+from harness.api.routes.steering import router as steering_router
 from harness.api.routes.skills import router as skills_router
 from harness.api.routes.workspaces import router as workspaces_router
 from harness.api.store import SessionStore
@@ -53,6 +54,7 @@ def create_app() -> FastAPI:
     application.include_router(health_router)
     application.include_router(providers_router)
     application.include_router(sessions_router)
+    application.include_router(steering_router)
     application.include_router(context_router)
     application.include_router(skills_router)
     application.include_router(settings_router)

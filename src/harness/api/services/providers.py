@@ -6,6 +6,7 @@ import httpx
 from fastapi import HTTPException
 
 from harness.api.local import is_loopback
+from harness.enums import ProviderKeySource, ProviderKeyState
 from harness.api.schemas.providers import ProviderKeyStatus, SaveProviderKeyRequest, SaveProviderKeyResponse
 from harness.providers.credentials import CredentialStorageError, load_provider_credentials, save_provider_credentials
 from harness.providers.registry import CLOUD_PROVIDERS
@@ -23,17 +24,17 @@ def list_provider_key_statuses() -> list[ProviderKeyStatus]:
             if saved is not None:
                 _, endpoint = saved
                 statuses.append(ProviderKeyStatus(
-                    provider=provider, status="configured", source="keyring",
+                    provider=provider, status=ProviderKeyState.CONFIGURED, source=ProviderKeySource.KEYRING,
                     base_url=endpoint if endpoint != adapter.base_url else None,
                 ))
                 continue
         except (CredentialStorageError, OSError):
-            statuses.append(ProviderKeyStatus(provider=provider, status="unavailable"))
+            statuses.append(ProviderKeyStatus(provider=provider, status=ProviderKeyState.UNAVAILABLE))
             continue
         if os.getenv(adapter.api_key_env):
-            statuses.append(ProviderKeyStatus(provider=provider, status="configured", source="environment"))
+            statuses.append(ProviderKeyStatus(provider=provider, status=ProviderKeyState.CONFIGURED, source=ProviderKeySource.ENVIRONMENT))
         else:
-            statuses.append(ProviderKeyStatus(provider=provider, status="not_configured"))
+            statuses.append(ProviderKeyStatus(provider=provider, status=ProviderKeyState.NOT_CONFIGURED))
     return statuses
 
 

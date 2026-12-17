@@ -65,14 +65,14 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_
             assert running.wait(timeout=5)
             events = app.state.sessions.open_transcript(session_id).read_events()
             run_id = next(event.run_id for event in events if event.type == SessionEventType.RUN_STARTED)
-            url = f"{path}/runs/{run_id}/steer"
+            url = f"/steering/sessions/{session_id}/runs/{run_id}"
             payload = {"session_id": session_id, "run_id": run_id, "content": "Use Python"}
             for wrong_session, wrong_run in (
                 (session_id, "wrong-run"),
                 (other_id, run_id),
             ):
                 rejected = client.post(
-                    f"/sessions/{wrong_session}/runs/{wrong_run}/steer",
+                    f"/steering/sessions/{wrong_session}/runs/{wrong_run}",
                     json={**payload, "session_id": wrong_session, "run_id": wrong_run},
                 )
                 assert rejected.status_code == 409
