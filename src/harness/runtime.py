@@ -83,7 +83,7 @@ class AgentRuntime:
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
         preflight: ContextPreflight | None = None,
         preview_compaction: CompactionPreview | None = None,
-        selected_skill: list[tuple[str, str]] | tuple[str, str] | None = None,
+        selected_skills: list[tuple[str, str]] | None = None,
     ) -> None:
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
             raise ValueError("max_steps must be a positive integer")
@@ -95,7 +95,7 @@ class AgentRuntime:
         self.max_run_seconds = max_run_seconds
         self.preflight = preflight
         self.preview_compaction = preview_compaction
-        self.selected_skill = selected_skill
+        self.selected_skills = selected_skills or []
         self.model = model
         self.registry = registry
         self._workers: list[threading.Thread] = []
@@ -119,10 +119,8 @@ class AgentRuntime:
         tail = _model_history(messages[start:])
         history = [message for message in tail if message.stop_reason != "compaction_required"]
         system_context = [prior_summary.content] if prior_summary is not None else []
-        if self.selected_skill is not None:
-            skills = [self.selected_skill] if isinstance(self.selected_skill, tuple) else self.selected_skill
-            for name, instructions in skills:
-                system_context.append(f"User-selected skill ({name}) for this turn:\n{instructions}")
+        for name, instructions in self.selected_skills:
+            system_context.append(f"User-selected skill ({name}) for this turn:\n{instructions}")
         if system_context:
             history.insert(0, Message(role=RoleEnum.SYSTEM, content="\n\n".join(system_context)))
         return start, prior_summary, tail, history

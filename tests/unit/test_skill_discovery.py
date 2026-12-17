@@ -272,6 +272,18 @@ def test_missing_workspace_still_lists_user_skills(tmp_path: Path, monkeypatch: 
     assert set(SkillRegistry().discover_skills(tmp_path / "missing")) == {"personal"}
 
 
+def test_message_request_accepts_only_skill_names_list() -> None:
+    from pydantic import ValidationError
+    from harness.api.schemas.sessions import CreateMessageRequest
+
+    assert CreateMessageRequest(content="Hello").skill_names == []
+    assert CreateMessageRequest(content="Hello", skill_names=["first", "second"]).skill_names == ["first", "second"]
+    with pytest.raises(ValidationError):
+        CreateMessageRequest(content="Hello", skill_name="first")
+    with pytest.raises(ValidationError):
+        CreateMessageRequest(content="Hello", skill_names=["a", "b", "c", "d"])
+
+
 def test_multiple_selected_skills_are_loaded_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from harness.api.runtime_factory import build_runtime_for_session
     from harness.enums import RoleEnum

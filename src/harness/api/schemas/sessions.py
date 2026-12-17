@@ -66,9 +66,6 @@ class CreateMessageRequest(BaseModel):
     skill_names: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=3, description="Up to three skills to load for this turn.",
     )
-    skill_name: str | None = Field(
-        default=None, min_length=1, max_length=64, description="Optional skill to load for this user turn.",
-    )
 
 
 class SteerRunRequest(BaseModel):

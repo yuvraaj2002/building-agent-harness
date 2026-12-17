@@ -115,14 +115,10 @@ def stream_session_run(session_id: str, body: CreateMessageRequest, store: Sessi
         session = store.get(session_id)
         assert session is not None  # The run guard prevents deletion.
         turn_start = len(session.messages)
-        skill_options = {}
-        if body.skill_names:
-            skill_options["skill_names"] = body.skill_names
-        if body.skill_name is not None:
-            skill_options["skill_name"] = body.skill_name
         limits = SettingsStore().load().agent
         runtime, model, _registry = build_runtime_for_session(
-            session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds, **skill_options,
+            session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds,
+            skill_names=body.skill_names,
         )
         transcript = store.open_transcript(session_id)
         handler = SessionEventHandler(transcript, session_id=session_id, run_id=run_id, forward=forward)
