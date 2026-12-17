@@ -43,11 +43,10 @@ def build_runtime_for_session(
 
     selected_skill = None
     if skill_name is not None:
-        skills = SkillRegistry.from_project(session.source_repo or session.workspace)
-        if skills is None:
-            raise ToolError("not_found", f"unknown skill: {skill_name}")
+        skills = SkillRegistry()
+        skills.discover_skills(session.workspace)
         try:
-            instructions = skills.load(skill_name)
+            instructions = skills.load_skill_instructions(skill_name)
         except FileNotFoundError as exc:
             raise ToolError("not_found", f"skill is no longer available: {skill_name}") from exc
         except (OSError, UnicodeError) as exc:

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.skills import Skill, SkillRegistry, discover_skills
+from harness.skills import Skill, SkillRegistry
 from harness.types.tool_result import ToolError
 
 
@@ -16,8 +16,8 @@ def test_discovers_skill_metadata_from_yaml(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    assert discover_skills(tmp_path) == {
-        "review-changes": Skill("review-changes", "Review a diff for regressions.", path)
+    assert SkillRegistry()._scan_directory(tmp_path, scope="workspace") == {
+        "review-changes": Skill("review-changes", "Review a diff for regressions.", path, "workspace", tmp_path.resolve())
     }
 
 
@@ -35,7 +35,7 @@ def test_reports_invalid_skill_path(tmp_path: Path, contents: str) -> None:
     (directory / "SKILL.md").write_text(contents, encoding="utf-8")
 
     with pytest.raises(ValueError, match=r"review-changes/SKILL\.md"):
-        discover_skills(tmp_path)
+        SkillRegistry()._scan_directory(tmp_path, scope="workspace")
 
 
 @pytest.mark.parametrize(
@@ -54,7 +54,7 @@ def test_discovery_applies_reference_validation(tmp_path: Path, field: str, erro
     )
 
     with pytest.raises(ValueError, match=error):
-        discover_skills(tmp_path)
+        SkillRegistry()._scan_directory(tmp_path, scope="workspace")
 
 
 def test_rejects_skill_file_outside_root(tmp_path: Path) -> None:
@@ -66,7 +66,7 @@ def test_rejects_skill_file_outside_root(tmp_path: Path) -> None:
     (directory / "SKILL.md").symlink_to(outside)
 
     with pytest.raises(ValueError, match="escapes the skills root"):
-        discover_skills(root)
+        SkillRegistry()._scan_directory(root, scope="workspace")
 
 
 def test_runtime_keeps_unselected_skills_out_of_model_request(
@@ -97,8 +97,9 @@ def test_runtime_keeps_unselected_skills_out_of_model_request(
         model.close()
 
 
-def test_load_rechecks_skill_path_after_discovery(tmp_path: Path) -> None:
-    root = tmp_path / "skills"
+def test_load_rechecks_skill_path_after_discovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    root = tmp_path / ".agents" / "skills"
     directory = root / "review-changes"
     directory.mkdir(parents=True)
     path = directory / "SKILL.md"
@@ -106,37 +107,88 @@ def test_load_rechecks_skill_path_after_discovery(tmp_path: Path) -> None:
         "---\nname: review-changes\ndescription: Review changes.\n---\nDetailed instructions.\n",
         encoding="utf-8",
     )
-    registry = SkillRegistry(root)
+    registry = SkillRegistry()
+    registry.discover_skills(tmp_path)
     outside = tmp_path / "outside.md"
     path.rename(outside)
     path.symlink_to(outside)
 
     with pytest.raises(ToolError, match="escapes the skills root") as exc:
-        registry.load("review-changes")
+        registry.load_skill_instructions("review-changes")
     assert exc.value.code == "path_outside_workspace"
 
 
-def test_project_skills_are_discovered_from_agents_directory(tmp_path: Path) -> None:
+def test_project_skills_are_discovered_from_agents_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     top_level_skill = tmp_path / "skills" / "demo"
     top_level_skill.mkdir(parents=True)
     (top_level_skill / "SKILL.md").write_text(
         "---\nname: demo\ndescription: Demo\n---\nInstructions.\n", encoding="utf-8",
     )
 
-    assert SkillRegistry.from_project(tmp_path) is None
+    registry = SkillRegistry()
+    assert registry.discover_skills(tmp_path) == {}
 
     agents_skills = tmp_path / ".agents" / "skills"
     agents_skills.parent.mkdir()
     top_level_skill.parent.rename(agents_skills)
-    registry = SkillRegistry.from_project(tmp_path)
-    assert registry is not None
-    assert registry.load("demo") == "Instructions."
+    registry.discover_skills(tmp_path)
+    assert registry.load_skill_instructions("demo") == "Instructions."
 
 
-def test_project_skills_must_stay_in_project(tmp_path: Path) -> None:
+def test_project_skills_must_stay_in_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     project = tmp_path / "project"
     agents = project / ".agents"
     agents.mkdir(parents=True)
     (agents / "skills").symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(ValueError, match="escapes the project root"):
-        SkillRegistry.from_project(project)
+        SkillRegistry().discover_skills(project)
+
+
+def test_user_and_project_skills_are_combined(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    home.mkdir()
+    project.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+
+    def write_skill(root: Path, name: str, body: str) -> None:
+        directory = root / ".agents" / "skills" / name
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: {body}\n---\n{body}\n", encoding="utf-8",
+        )
+
+    write_skill(home, "personal", "Personal instructions")
+    write_skill(home, "review", "User review")
+    write_skill(project, "review", "Project review")
+    write_skill(project, "local", "Local instructions")
+    global_registry = SkillRegistry()
+    global_registry.discover_skills(None)
+    assert global_registry.load_skill_instructions("review") == "User review"
+    registry = SkillRegistry()
+    skills = registry.discover_skills(project)
+    assert set(skills) == {"personal", "review", "local"}
+    assert {name: skill.scope for name, skill in skills.items()} == {
+        "personal": "user", "review": "workspace", "local": "workspace",
+    }
+    assert registry.load_skill_instructions("personal") == "Personal instructions"
+    assert registry.load_skill_instructions("review") == "Project review"
+    assert registry.load_skill_instructions("local") == "Local instructions"
+
+
+def test_user_skills_recheck_their_own_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    directory = home / ".agents" / "skills" / "personal"
+    directory.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    path = directory / "SKILL.md"
+    path.write_text("---\nname: personal\ndescription: Personal\n---\nInstructions.\n", encoding="utf-8")
+    registry = SkillRegistry()
+    registry.discover_skills(None)
+    outside = tmp_path / "outside.md"
+    path.rename(outside)
+    path.symlink_to(outside)
+    with pytest.raises(ToolError, match="escapes the skills root"):
+        registry.load_skill_instructions("personal")

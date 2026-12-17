@@ -1,4 +1,4 @@
-"""List skills from the original project associated with a session."""
+"""List user and active workspace skills associated with a session."""
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -14,9 +14,15 @@ def list_skills(
     session_id: str,
     store: SessionStore = Depends(get_session_store),
 ) -> list[dict[str, str]]:
-    """List the skills in the session's original project, or return an empty list."""
+    """List user and active workspace skills."""
+    # Find the session given the session id
     session = store.get(session_id)
     if session is None:
         raise HTTPException(404, "session not found")
-    registry = SkillRegistry.from_project(session.source_repo or session.workspace)
-    return registry.list_metadata() if registry is not None else []
+
+    registry = SkillRegistry()
+    skills = registry.discover_skills(session.workspace)
+    return [
+        {"name": skill.name, "description": skill.description, "scope": skill.scope}
+        for skill in skills.values()
+    ]
