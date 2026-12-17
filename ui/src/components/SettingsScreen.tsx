@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Keyboard, Laptop, Moon, Palette, ShieldCheck, Sun, Boxes } from "lucide-react";
 import { ProviderSettings } from "./ProviderSettings";
+import { AgentSettings } from "./AgentSettings";
 import "../styles/settings.css";
 
 const sections = [
@@ -58,7 +59,7 @@ export function SettingsScreen({ theme, setTheme, access, accessTitle, onClose }
               <h2>{page}</h2>
               <p>{page === "General" ? "Personalize your Harness workspace."
                 : page === "Providers" ? "Manage connections to your model providers."
-                  : "Review the capabilities available in your active workspace."}</p>
+                  : "Configure run limits and review workspace access."}</p>
             </header>
             {page === "General" && <>
               <section className="preferences-section" aria-labelledby="appearance-heading">
@@ -83,6 +84,7 @@ export function SettingsScreen({ theme, setTheme, access, accessTitle, onClose }
             </>}
             {page === "Providers" && <ProviderSettings />}
             {page === "Agent & access" && <>
+              <AgentSettings />
               <section className="preferences-section">
                 <h3>Workspace access</h3>
                 <div className="preference-group">

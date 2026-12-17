@@ -6,8 +6,9 @@ from harness.api.app import create_app
 
 
 def test_skills_returns_only_configured_metadata_and_tracks_removals(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch,
 ) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     project = tmp_path / "project"
     directory = project / ".agents" / "skills" / "summarize-notes"
     directory.mkdir(parents=True)
@@ -21,6 +22,9 @@ def test_skills_returns_only_configured_metadata_and_tracks_removals(
         params = {"session_id": session.id}
         response = client.get("/skills", params=params)
         assert response.status_code == 200
-        assert response.json() == [{"name": "summarize-notes", "description": "Summarize notes."}]
+        assert response.json() == [{
+            "name": "summarize-notes", "description": "Summarize notes.",
+            "scope": "workspace", "source": "agents",
+        }]
         skill_file.unlink()
         assert client.get("/skills", params=params).json() == []

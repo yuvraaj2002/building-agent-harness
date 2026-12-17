@@ -4,11 +4,10 @@ import os
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from harness.memory.context_compaction import ContextCompaction
 from harness.providers.registry import CLOUD_PROVIDERS, DEFAULT_MODEL, DEFAULT_PROVIDER, normalize_model_id
-from harness.runtime import DEFAULT_MAX_RUN_SECONDS, DEFAULT_MAX_STEPS
 from harness.types import Session
 from harness.types.context import ContextSnapshot
 
@@ -61,11 +60,8 @@ class CreateSessionRequest(BaseModel):
 class CreateMessageRequest(BaseModel):
     """Body for POST /sessions/{id}/messages."""
 
-    max_steps: int = Field(default=DEFAULT_MAX_STEPS, ge=1, strict=True, description="Maximum model calls for this user turn.")
-    max_run_seconds: float = Field(
-        default=DEFAULT_MAX_RUN_SECONDS, gt=0, allow_inf_nan=False, strict=True,
-        description="Overall orchestration deadline in seconds for this user turn.",
-    )
+    model_config = ConfigDict(extra="forbid")
+
     content: str = Field(min_length=1, description="User prompt to append and run.")
     skill_names: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=3, description="Up to three skills to load for this turn.",

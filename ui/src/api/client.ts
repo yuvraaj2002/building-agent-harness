@@ -292,3 +292,26 @@ export async function searchWorkspacePaths(
   if (!response.ok) throw new Error(await parseError(response));
   return response.json();
 }
+
+export interface HarnessSettings {
+  agent: {
+    max_steps: number;
+    max_run_seconds: number;
+  };
+}
+
+export async function getHarnessSettings(signal?: AbortSignal): Promise<HarnessSettings> {
+  const response = await fetch(`${API_BASE}/settings`, { signal, cache: "no-store" });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<HarnessSettings>;
+}
+
+export async function saveHarnessSettings(settings: HarnessSettings): Promise<HarnessSettings> {
+  const response = await fetch(`${API_BASE}/settings`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(settings),
+  });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<HarnessSettings>;
+}

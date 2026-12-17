@@ -11,6 +11,7 @@ from harness.api.routes.files import router as files_router
 from harness.api.routes.health import router as health_router
 from harness.api.routes.providers import router as providers_router
 from harness.api.routes.sessions import router as sessions_router
+from harness.api.routes.settings import router as settings_router
 from harness.api.routes.skills import router as skills_router
 from harness.api.routes.workspaces import router as workspaces_router
 from harness.api.store import SessionStore
@@ -54,6 +55,7 @@ def create_app() -> FastAPI:
     application.include_router(sessions_router)
     application.include_router(context_router)
     application.include_router(skills_router)
+    application.include_router(settings_router)
     add_scalar_reference(application, route="/scalar", agent=AgentScalarConfig(disabled=True), telemetry=False)
 
     @application.get("/docs", include_in_schema=False)

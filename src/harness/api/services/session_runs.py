@@ -18,6 +18,7 @@ from harness.enums import RoleEnum
 from harness.providers.chat_completion import ChatCompletionModel
 from harness.providers.credentials import CredentialStorageError
 from harness.runtime import ContextCountingUnavailable
+from harness.settings import SettingsError, SettingsStore
 from harness.session_events.events import (
     RuntimeEvent,
     SessionEventHandler,
@@ -119,8 +120,9 @@ def stream_session_run(session_id: str, body: CreateMessageRequest, store: Sessi
             skill_options["skill_names"] = body.skill_names
         if body.skill_name is not None:
             skill_options["skill_name"] = body.skill_name
+        limits = SettingsStore().load().agent
         runtime, model, _registry = build_runtime_for_session(
-            session, max_steps=body.max_steps, max_run_seconds=body.max_run_seconds, **skill_options,
+            session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds, **skill_options,
         )
         transcript = store.open_transcript(session_id)
         handler = SessionEventHandler(transcript, session_id=session_id, run_id=run_id, forward=forward)
@@ -139,6 +141,8 @@ def stream_session_run(session_id: str, body: CreateMessageRequest, store: Sessi
                     model.close()
             finally:
                 store.end_run(session_id)
+        if isinstance(exc, SettingsError):
+            raise HTTPException(500, detail=str(exc)) from exc
         if isinstance(exc, ToolError):
             status_code = 404 if exc.code == "not_found" else 422
             raise HTTPException(status_code, detail=str(exc)) from exc

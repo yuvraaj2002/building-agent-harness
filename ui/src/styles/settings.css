@@ -220,3 +220,23 @@ button.preference-row:focus-visible { outline-offset: -3px; }
 @media (prefers-reduced-motion: reduce) {
   .provider-chevron { transition: none; }
 }
+.agent-limits .preference-row { justify-content: space-between; }
+.agent-limits input {
+  width: 100px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.agent-limits-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+}
+.agent-limits-footer span { margin-right: auto; color: var(--secondary); font-size: var(--text-control); }
+.agent-limits-footer .primary-button { padding: 7px 12px; border-radius: 8px; }
