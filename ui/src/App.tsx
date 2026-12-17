@@ -81,7 +81,6 @@ function WorkspaceDialog({
   const [inspectionError, setInspectionError] = useState("");
   const [inspecting, setInspecting] = useState(false);
   const [inspectionPath, setInspectionPath] = useState("");
-  const [recheck, setRecheck] = useState(0);
   const currentInspection = inspectionPath === values.repo.trim() ? inspection : null;
   useEffect(() => {
     let active = true;
@@ -103,7 +102,7 @@ function WorkspaceDialog({
       }).finally(() => { if (active) setInspecting(false); });
     }, 300);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [values.repo, recheck]);
+  }, [values.repo]);
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
@@ -167,8 +166,16 @@ function WorkspaceDialog({
                   setPicking(true);
                   setError("");
                   void pickWorkspaceDirectory()
-                    .then((folder) => {
-                      if (folder) setValues((current) => ({ ...current, repo: folder }));
+                    .then(async (folder) => {
+                      if (!folder) return;
+                      setValues((current) => ({ ...current, repo: folder }));
+                      const result = await inspectWorkspace(folder);
+                      setSaving(true);
+                      try {
+                        await onSave({ ...values, repo: result.path }, groqModel);
+                      } finally {
+                        setSaving(false);
+                      }
                     })
                     .catch((err: unknown) =>
                       setError(err instanceof Error ? err.message : String(err)),
@@ -201,14 +208,6 @@ function WorkspaceDialog({
         <div className="inspection" aria-live="polite">
           {inspecting && <p>Inspecting folder…</p>}
           {inspectionError && <p className="field-error" role="alert">{inspectionError}</p>}
-          {currentInspection && <div className="settings-field">
-            <strong>{currentInspection.path}</strong>
-            <p>{currentInspection.is_git_repo
-              ? currentInspection.branch ? `Git · ${currentInspection.branch}` : "Git · Detached HEAD"
-              : currentInspection.git_available ? "Folder without Git" : "Git unavailable"}</p>
-            <p>Harness works directly in this folder. Existing files may be edited.</p>
-          </div>}
-          <button type="button" className="secondary-button" disabled={saving || inspecting || !values.repo.trim()} onClick={() => { setInspection(null); setRecheck((value) => value + 1); }}>Recheck folder</button>
         </div>
         {error && (
           <p className="field-error" role="alert">
@@ -406,8 +405,13 @@ export default function App() {
     try {
       const folder = await pickWorkspaceDirectory();
       if (!folder) return;
-      setSelectedWorkspace(folder);
-      setWorkspaceOpen("setup");
+      try {
+        const inspection = await inspectWorkspace(folder);
+        await createWorkspace({ ...preferences, repo: inspection.path }, "");
+      } catch {
+        setSelectedWorkspace(folder);
+        setWorkspaceOpen("setup");
+      }
     } finally {
       setPickingWorkspace(false);
     }

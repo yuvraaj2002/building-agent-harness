@@ -384,6 +384,7 @@ def test_delete_session_removes_persisted_history_only(tmp_path: Path) -> None:
         assert client.get(f"/sessions/{sid}").status_code == 404
         assert client.get(f"/sessions/{survivor}").status_code == 200
         assert not transcript.path.exists()
+        assert not transcript.path.parent.exists()
         assert source.read_text() == "print('keep me')\n"
     # A process restart must not restore the deleted transcript.
     with TestClient(create_app()) as client:

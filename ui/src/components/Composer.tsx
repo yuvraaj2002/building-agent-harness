@@ -13,31 +13,35 @@ import { WorkspacePathIcon } from "./WorkspacePathIcon";
 
 const WORKSPACE_SEARCH_DEBOUNCE_MS = 120;
 const MAX_SELECTED_SKILLS = 3;
-type SkillFilterValue = "all" | "user" | "workspace" | "agents" | "claude" | "codex";
-const SKILL_FILTERS: { value: SkillFilterValue; label: string }[] = [
-  { value: "all", label: "All skills" },
+type SkillScopeFilter = "all" | SkillSummary["scope"];
+type SkillSourceFilter = "all" | SkillSummary["source"];
+const SKILL_SCOPES: { value: SkillScopeFilter; label: string }[] = [
+  { value: "all", label: "All scopes" },
   { value: "user", label: "User" },
   { value: "workspace", label: "Workspace" },
+];
+const SKILL_SOURCES: { value: SkillSourceFilter; label: string }[] = [
+  { value: "all", label: "All sources" },
   { value: "agents", label: "Agents" },
   { value: "claude", label: "Claude" },
   { value: "codex", label: "Codex" },
 ];
 
-function SkillFilter({ value, onChange }: {
-  value: SkillFilterValue; onChange: (value: SkillFilterValue) => void;
+function SkillFilter<T extends string>({ value, onChange, options, label }: {
+  value: T; onChange: (value: T) => void; options: { value: T; label: string }[]; label: string;
 }) {
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const listId = useId();
-  const selected = SKILL_FILTERS.findIndex((item) => item.value === value);
+  const selected = options.findIndex((item) => item.value === value);
   const openMenu = () => {
     setHighlight(selected);
     setOpen(true);
   };
   const select = (index: number) => {
-    onChange(SKILL_FILTERS[index].value);
+    onChange(options[index].value);
     setOpen(false);
     trigger.current?.focus();
   };
@@ -55,7 +59,7 @@ function SkillFilter({ value, onChange }: {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
       }}>
       <button type="button" ref={trigger} className="skill-filter-trigger" role="combobox"
-        aria-label="Filter skills" aria-expanded={open} aria-controls={open ? listId : undefined}
+        aria-label={label} aria-expanded={open} aria-controls={open ? listId : undefined}
         aria-activedescendant={open ? `${listId}-${highlight}` : undefined}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
@@ -72,7 +76,7 @@ function SkillFilter({ value, onChange }: {
             event.preventDefault();
             event.stopPropagation();
             if (!open) openMenu();
-            else setHighlight((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + SKILL_FILTERS.length) % SKILL_FILTERS.length);
+            else setHighlight((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length);
           } else if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             event.stopPropagation();
@@ -80,11 +84,11 @@ function SkillFilter({ value, onChange }: {
             else openMenu();
           }
         }}>
-        {SKILL_FILTERS[selected].label}<ChevronDown size={14} aria-hidden="true" />
+        {options[selected].label}<ChevronDown size={14} aria-hidden="true" />
       </button>
       {open && (
-        <div className="skill-filter-menu" id={listId} role="listbox" aria-label="Skill filters">
-          {SKILL_FILTERS.map((item, index) => (
+        <div className="skill-filter-menu" id={listId} role="listbox" aria-label={label}>
+          {options.map((item, index) => (
             <button type="button" role="option" key={item.value} id={`${listId}-${index}`}
               aria-selected={value === item.value} tabIndex={-1}
               className={highlight === index ? "highlighted" : undefined}
@@ -192,7 +196,12 @@ export function Composer({
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [selected, setSelected] = useState(0);
-  const [skillFilter, setSkillFilter] = useState<SkillFilterValue>("all");
+  const [skillScope, setSkillScope] = useState<SkillScopeFilter>("all");
+  const [skillSource, setSkillSource] = useState<SkillSourceFilter>("all");
+  const resetSkillFilters = () => {
+    setSkillScope("all");
+    setSkillSource("all");
+  };
   const [skillNames, setSkillNames] = useState<string[]>([]);
   const [catalogResult, setCatalogResult] = useState<{
     sessionId: string;
@@ -227,7 +236,8 @@ export function Composer({
       ? (catalog ?? []).filter((skill) =>
           (skill.name.toLowerCase().includes(skillQuery.toLowerCase()) ||
             skill.description.toLowerCase().includes(skillQuery.toLowerCase())) &&
-          (skillFilter === "all" || skill.scope === skillFilter || skill.source === skillFilter))
+          (skillScope === "all" || skill.scope === skillScope) &&
+          (skillSource === "all" || skill.source === skillSource))
       : slashMatches;
   const pickerActive = !dismissed && !busy && !disabled && (fileMode || skillMode || /^\/\S*$/.test(query));
   const showPicker = focused && pickerActive;
@@ -270,7 +280,7 @@ export function Composer({
     ? `Context: ${Math.round(context.occupancy_percent)}% of ${context.context_window.toLocaleString()} tokens used — view details`
     : "Session context";
   const chooseMatch = (index: number) => {
-    setSkillFilter("all");
+    resetSkillFilters();
     setDismissed(true);
     if (fileMode && mention) {
       const path = filePaths[index];
@@ -372,7 +382,7 @@ export function Composer({
             if (showSkills && !event.currentTarget.contains(event.relatedTarget as Node | null)
               && event.relatedTarget !== inputRef.current) {
               setFocused(false);
-              setSkillFilter("all");
+              resetSkillFilters();
             }
           }}
           onKeyDown={(event) => {
@@ -384,7 +394,7 @@ export function Composer({
             } else if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
-              setSkillFilter("all");
+              resetSkillFilters();
               setDismissed(true);
               if (skillMention) {
                 const start = (skillMention.index ?? 0) + (skillMention[0].startsWith("$") ? 0 : 1);
@@ -422,10 +432,16 @@ export function Composer({
                       setSelected(0);
                     }} />
                 </label>
-                <SkillFilter value={skillFilter} onChange={(value) => {
-                  setSkillFilter(value);
-                  setSelected(0);
-                }} />
+                <div className="skill-filter-group">
+                  <SkillFilter label="Filter by scope" options={SKILL_SCOPES} value={skillScope} onChange={(value) => {
+                    setSkillScope(value);
+                    setSelected(0);
+                  }} />
+                  <SkillFilter label="Filter by source" options={SKILL_SOURCES} value={skillSource} onChange={(value) => {
+                    setSkillSource(value);
+                    setSelected(0);
+                  }} />
+                </div>
               </div>
             </>
           ) : (
@@ -563,11 +579,11 @@ export function Composer({
           onBlur={(event) => {
             if (!skillPickerRef.current?.contains(event.relatedTarget as Node | null)) {
               setFocused(false);
-              setSkillFilter("all");
+              resetSkillFilters();
             }
           }}
           onInput={(e) => {
-            if (!skillMode) setSkillFilter("all");
+            if (!skillMode) resetSkillFilters();
             const editor = e.currentTarget;
             const text = editor.textContent ?? "";
             if (!text) editor.replaceChildren();
@@ -594,7 +610,7 @@ export function Composer({
               if (e.key === "Escape") {
                 e.preventDefault();
                 e.stopPropagation();
-                setSkillFilter("all");
+                resetSkillFilters();
                 setDismissed(true);
                 return;
               }
@@ -610,7 +626,7 @@ export function Composer({
                 if (fileMode || skillMode) chooseMatch(activeIndex);
                 else {
                   setDraft(matches[activeIndex].name);
-                  setSkillFilter("all");
+                  resetSkillFilters();
                   setDismissed(true);
                 }
                 return;

@@ -1291,6 +1291,7 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   outline: none;
 }
 .skill-search:focus-within { color: var(--accent); }
+.skill-filter-group { display: flex; align-items: center; gap: 6px; }
 .skill-filter { position: relative; }
 .skill-filter-trigger {
   display: inline-flex;

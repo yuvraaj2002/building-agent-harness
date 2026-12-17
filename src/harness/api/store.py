@@ -161,7 +161,7 @@ class SessionStore:
             transcript = self.transcripts.find_session(session_id)
             if transcript is None:
                 return False
-            transcript.path.unlink()
+            transcript.delete()
             return True
 
     def delete_workspace(self, path: str) -> list[str]:
@@ -171,7 +171,7 @@ class SessionStore:
             for session_id in transcripts:
                 self._ensure_idle(session_id)
             for transcript in transcripts.values():
-                transcript.path.unlink()
+                transcript.delete()
             return list(transcripts)
 
     def clear_history(self, session_id: str) -> Session | None:

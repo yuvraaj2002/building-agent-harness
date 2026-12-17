@@ -15,6 +15,7 @@ repaired or discarded. Explicit resets atomically replace the transcript.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
@@ -122,6 +123,15 @@ class Transcript:
             content = stream.read()
         self._validate_tail(content)
         return [TranscriptEvent.model_validate_json(line) for line in content.splitlines()]
+
+    def delete(self) -> None:
+        """Remove the transcript and its session directory if empty."""
+        self.path.unlink()
+        try:
+            self.path.parent.rmdir()
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
+                raise
 
 
 class TranscriptStore:

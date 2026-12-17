@@ -15,11 +15,15 @@ def test_delete_workspace_preserves_files_and_other_chats(tmp_path):
         first = client.post("/sessions", json={"repo": str(workspace)}).json()["id"]
         second = client.post("/sessions", json={"repo": str(workspace)}).json()["id"]
         unrelated = client.post("/sessions", json={"repo": str(other)}).json()["id"]
+        first_directory = app.state.sessions.open_transcript(first).path.parent
+        second_directory = app.state.sessions.open_transcript(second).path.parent
         response = client.delete("/workspaces", params={"path": str(workspace)})
         assert response.status_code == 200
         assert set(response.json()["deleted_session_ids"]) == {first, second}
         assert client.get(f"/sessions/{first}").status_code == 404
         assert client.get(f"/sessions/{unrelated}").status_code == 200
+        assert not first_directory.exists()
+        assert not second_directory.exists()
         assert file.read_text() == "keep me"
 
 
