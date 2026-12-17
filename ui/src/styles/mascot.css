@@ -29,23 +29,38 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: min(490px, 96%);
-  height: clamp(176px, 27cqw, 232px);
-  margin: 0 auto 9px;
+  width: min(760px, 100%);
+  height: clamp(210px, 36cqw, 290px);
+  margin: 0 auto 14px;
+  isolation: isolate;
+}
+
+.mascot-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 64%, #d47a382b 0%, #b75b2318 35%, transparent 72%);
 }
 
 .mascot-scene .landscape {
   position: absolute;
-  bottom: 0;
+  bottom: 2%;
   width: 100%;
+  height: auto;
+  max-height: 100%;
+  object-fit: contain;
   margin: 0;
-  opacity: .36;
-  mask-image: radial-gradient(ellipse at center, #000 26%, #000b 52%, transparent 74%);
+  opacity: .88;
+  mask-image: linear-gradient(to right, transparent, #000 9%, #000 91%, transparent);
+  image-rendering: pixelated;
   pointer-events: none;
 }
 
 .mascot-scene .mascot-button {
   position: relative;
+  z-index: 1;
   font-size: clamp(144px, 21cqw, 182px);
 }
 
@@ -176,10 +191,8 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .mascot-face { transition: transform 140ms ease-out; }
-  .mascot-button .mascot-body { transition: transform 200ms cubic-bezier(.2,.75,.3,1); }
-  .mascot-button[data-phase="idle"]:is(:hover, :focus-visible) .mascot-body {
-    transform: translateY(-.018em) rotateX(var(--pitch, 0deg)) rotateY(var(--yaw, 0deg));
+  .mascot-button[data-phase="idle"] .mascot-body {
+    transform: rotateX(var(--pitch, 0deg)) rotateY(var(--yaw, 0deg));
   }
   .mascot-button[data-phase="idle"]:active .mascot-body {
     transform: translateY(.025em) scale(.94) rotateX(var(--pitch, 0deg)) rotateY(var(--yaw, 0deg));

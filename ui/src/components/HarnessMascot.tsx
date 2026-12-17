@@ -1,4 +1,4 @@
-import { useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RunPhase } from "../types";
 import "../styles/mascot.css";
 
@@ -17,22 +17,72 @@ function MascotFace() {
   );
 }
 
-function followPointer(event: PointerEvent<HTMLButtonElement>) {
-  if (event.pointerType !== "mouse" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
-  const x = (event.clientX - left) / width - .5;
-  const y = (event.clientY - top) / height - .5;
-  const { style } = event.currentTarget;
-  style.setProperty("--gaze-x", `${x * .095}em`);
-  style.setProperty("--gaze-y", `${y * .065}em`);
-  style.setProperty("--pitch", `${y * -22}deg`);
-  style.setProperty("--yaw", `${x * 28}deg`);
-}
-
 export function MascotButton({ phase }: { phase?: RunPhase }) {
   const [reaction, setReaction] = useState(-1);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const element = button.current;
+    if (!element || phase) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let frame = 0;
+    let pointer: { x: number; y: number } | undefined;
+    let x = 0;
+    let y = 0;
+    let previousTime = 0;
+    const reset = () => {
+      pointer = undefined;
+      x = y = previousTime = 0;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      for (const property of ["--gaze-x", "--gaze-y", "--pitch", "--yaw"]) {
+        element.style.removeProperty(property);
+      }
+    };
+    const animate = (time: number) => {
+      frame = 0;
+      if (!pointer || motion.matches) return;
+      const { left, top, width, height } = element.getBoundingClientRect();
+      const dx = pointer.x - (left + width / 2);
+      const dy = pointer.y - (top + height / 2);
+      const distance = Math.max(Math.hypot(dx, dy), Math.max(width, height) * 2, 1);
+      const targetX = dx / distance;
+      const targetY = dy / distance;
+      const elapsed = previousTime ? Math.min(time - previousTime, 50) : 16;
+      previousTime = time;
+      const blend = 1 - Math.exp(-elapsed / 85);
+      x += (targetX - x) * blend;
+      y += (targetY - y) * blend;
+      const { style } = element;
+      style.setProperty("--gaze-x", `${x * .0475}em`);
+      style.setProperty("--gaze-y", `${y * .0325}em`);
+      style.setProperty("--pitch", `${y * -11}deg`);
+      style.setProperty("--yaw", `${x * 14}deg`);
+      if (Math.abs(targetX - x) + Math.abs(targetY - y) > .001) {
+        frame = requestAnimationFrame(animate);
+      } else {
+        previousTime = 0;
+      }
+    };
+    const move = (event: globalThis.PointerEvent) => {
+      if (event.pointerType !== "mouse" || motion.matches) return;
+      pointer = { x: event.clientX, y: event.clientY };
+      if (!frame) frame = requestAnimationFrame(animate);
+    };
+    window.addEventListener("pointermove", move, { passive: true });
+    document.documentElement.addEventListener("pointerleave", reset);
+    window.addEventListener("blur", reset);
+    motion.addEventListener("change", reset);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      document.documentElement.removeEventListener("pointerleave", reset);
+      window.removeEventListener("blur", reset);
+      motion.removeEventListener("change", reset);
+      reset();
+    };
+  }, [phase]);
   return (
     <button
+      ref={button}
       type="button"
       className="harness-mascot mascot-button"
       data-phase={phase ?? "idle"}
@@ -41,13 +91,7 @@ export function MascotButton({ phase }: { phase?: RunPhase }) {
       aria-disabled={Boolean(phase)}
       title={phase ? "Harness is working" : "Click to say hi"}
       onClick={() => { if (!phase) setReaction(index => (index + 1) % reactions.length); }}
-      onPointerMove={phase ? undefined : followPointer}
-      onPointerLeave={(event) => {
-        for (const property of ["--gaze-x", "--gaze-y", "--pitch", "--yaw"]) {
-          event.currentTarget.style.removeProperty(property);
-        }
-        setReaction(-1);
-      }}
+      onPointerLeave={() => setReaction(-1)}
       onBlur={() => setReaction(-1)}
     >
       <MascotFace />

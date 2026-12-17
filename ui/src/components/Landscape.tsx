@@ -17,15 +17,22 @@ export function Landscape({ night }: { night: boolean }) {
       seed = (seed * 16807) % 2147483647;
       return seed / 2147483647;
     }
-    const far = night ? "#545667" : "#e8c09c";
+    const far = night ? "#77778a" : "#e8c09c";
     const snow = night ? "#dfcdb5" : "#fff0d9";
-    const shade = night ? "#404354" : "#cb8862";
-    const middle = night ? "#343644" : "#a45836";
-    const pine = night ? "#121923" : "#51342b";
+    const shade = night ? "#535569" : "#cb8862";
+    const middle = night ? "#414354" : "#a45836";
+    const pine = night ? "#252c38" : "#51342b";
     const grass = night ? "#80736b" : "#be8554";
     const water = night ? "#3b414e" : "#f2bd87";
     const light = night ? "#ffdb99" : "#f69542";
     const cloud = night ? "#555565" : "#edd1b7";
+    if (night) {
+      for (let i = 0; i < 48; i++) {
+        const x = 10 + Math.floor(random() * 220);
+        const y = 2 + Math.floor(random() * 38);
+        rect(x, y, 1, 1, i % 3 ? "#b3a0a0" : "#f6c991");
+      }
+    }
     for (let y = -13; y <= 13; y++) {
       const radius = Math.round(Math.sqrt(170 - y * y));
       const end = night && y < 10 ? 150 - Math.round(Math.sqrt(169 - (y + 4) ** 2)) : 144 + radius;
