@@ -223,14 +223,14 @@ def test_save_failure_removes_worktree_and_registration(setup, monkeypatch):
 def test_checkout_failure_cleans_partial_worktree(setup, monkeypatch):
     from harness.workspaces import manager
     repo, sha, _, client = setup
-    original = manager.GitRepository.run
+    original = manager.GitClient.run
     before = git(repo, "worktree", "list", "--porcelain")
     def fail_after_checkout(repository, *args, **kwargs):
         result = original(repository, *args, **kwargs)
         if "add" in args and "worktree" in args:
             raise RuntimeError("simulated checkout failure")
         return result
-    monkeypatch.setattr(manager.GitRepository, "run", fail_after_checkout)
+    monkeypatch.setattr(manager.GitClient, "run", fail_after_checkout)
     assert client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha}).status_code == 500
     assert git(repo, "worktree", "list", "--porcelain") == before
 

@@ -204,13 +204,9 @@ function WorkspaceDialog({
           {currentInspection && <div className="settings-field">
             <strong>{currentInspection.path}</strong>
             <p>{currentInspection.is_git_repo
-              ? `Git repository · ${currentInspection.branch ?? "Detached HEAD"}`
+              ? currentInspection.branch ? `Git · ${currentInspection.branch}` : "Git · Detached HEAD"
               : currentInspection.git_available ? "Folder without Git" : "Git unavailable"}</p>
-            {currentInspection.is_git_repo && <p>{currentInspection.dirty ? "Local changes detected" : "Working tree is clean"}: {currentInspection.staged.length} staged, {currentInspection.unstaged.length} unstaged, {currentInspection.untracked.length} untracked.</p>}
-            {currentInspection.dirty && <details><summary>Changed files</summary>
-              {(["staged", "unstaged", "untracked"] as const).map((kind) => <div key={kind}><strong>{kind}</strong><ul>{currentInspection[kind].map((path) => <li key={path}>{path}</li>)}</ul></div>)}
-            </details>}
-            <p>Harness works directly in this folder.{currentInspection.dirty && " Existing changes may be edited by the agent."}</p>
+            <p>Harness works directly in this folder. Existing files may be edited.</p>
           </div>}
           <button type="button" className="secondary-button" disabled={saving || inspecting || !values.repo.trim()} onClick={() => { setInspection(null); setRecheck((value) => value + 1); }}>Recheck folder</button>
         </div>

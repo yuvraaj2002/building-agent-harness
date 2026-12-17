@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from harness.workspaces.inspection import WorkspaceInspector
-from harness.workspaces.repository import GitRepository
+from harness.workspaces.git import GitClient
 
 
 class WorktreeManager:
@@ -17,16 +17,17 @@ class WorktreeManager:
         return self.root / session_id
 
     def create(self, repo: str, sha: str, exclude_local_changes: bool, destination: Path) -> str:
-        inspection = WorkspaceInspector(repo).inspect()
-        if not inspection.is_git_repo or inspection.repository_root is None:
+        inspector = WorkspaceInspector(repo)
+        inspection = inspector.inspect()
+        if not inspection.is_git_repo:
             raise HTTPException(400, "An isolated worktree requires a Git repository.")
-        source = Path(inspection.repository_root)
-        git = GitRepository(source)
-        if inspection.head is None:
+        source = Path(inspector.git.run("rev-parse", "--show-toplevel").decode(errors="replace").rstrip("\n"))
+        git = GitClient(source)
+        if not git.run("rev-parse", "--verify", "HEAD", allow_failure=True).strip():
             raise HTTPException(409, "Repository has no commits. Create an initial commit first.")
         if git.run("cat-file", "-t", sha, allow_failure=True).strip() != b"commit":
             raise HTTPException(400, "baseline_sha must identify a commit available in this repository.")
-        if inspection.dirty and not exclude_local_changes:
+        if not exclude_local_changes and git.run("status", "--porcelain=v1", "--untracked-files=all").strip():
             raise HTTPException(409, {
                 "error": "local_changes_require_confirmation",
                 "message": "Local changes exist. Inspect again and confirm their exclusion before starting.",
@@ -51,4 +52,4 @@ class WorktreeManager:
     @staticmethod
     def remove(source: Path, workspace: Path) -> None:
         """Roll back a newly created, unpublished worktree."""
-        GitRepository(source).run("worktree", "remove", "--force", str(workspace))
+        GitClient(source).run("worktree", "remove", "--force", str(workspace))

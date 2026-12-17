@@ -241,13 +241,7 @@ export interface WorkspaceInspection {
   path: string;
   git_available: boolean;
   is_git_repo: boolean;
-  repository_root: string | null;
   branch: string | null;
-  head: string | null;
-  staged: string[];
-  unstaged: string[];
-  untracked: string[];
-  dirty: boolean;
 }
 
 export async function inspectWorkspace(path: string): Promise<WorkspaceInspection> {

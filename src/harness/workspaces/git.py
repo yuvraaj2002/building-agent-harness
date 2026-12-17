@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from harness.process import capture_bounded
 
 
-class GitRepository:
+class GitClient:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
 
@@ -22,6 +22,12 @@ class GitRepository:
         return self.available() and self._run(
             "rev-parse", "--is-inside-work-tree", allow_failure=True,
         ).strip() == b"true"
+
+    def current_branch(self) -> str | None:
+        """Return the branch name, or None for a detached HEAD."""
+        return self._run("symbolic-ref", "--quiet", "--short", "HEAD", allow_failure=True).decode(
+            errors="replace",
+        ).strip() or None
 
     def _run(self, *args: str, allow_failure: bool = False) -> bytes:
         # Ignore inherited Git overrides and disable hooks and filesystem monitors.

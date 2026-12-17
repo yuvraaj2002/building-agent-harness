@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from harness.tools.registry import ToolRegistry
 from harness.types.tool_result import ToolError
-from harness.workspaces.repository import GitRepository
+from harness.workspaces.git import GitClient
 
 MAX_ENTRIES = 100
 MAX_PATH_BYTES = 16_384
@@ -29,7 +29,7 @@ GIT_STATUS_PARAMETERS: dict[str, object] = {
 def make_git_status(workspace: Path) -> Callable[..., dict[str, object]]:
     """Report bounded, workspace-relative working tree changes."""
     root = workspace.resolve()
-    git = GitRepository(root).run
+    git = GitClient(root).run
 
     def git_status(path: str = ".") -> dict[str, object]:
         target = ToolRegistry.resolve_in_workspace(root, path)
