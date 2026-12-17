@@ -164,6 +164,16 @@ class SessionStore:
             transcript.path.unlink()
             return True
 
+    def delete_workspace(self, path: str) -> list[str]:
+        """Delete workspace chat history, preserving all files in the workspace."""
+        with self._lock:
+            transcripts = self.transcripts.workspace_transcripts(path)
+            for session_id in transcripts:
+                self._ensure_idle(session_id)
+            for transcript in transcripts.values():
+                transcript.path.unlink()
+            return list(transcripts)
+
     def clear_history(self, session_id: str) -> Session | None:
         """Clear conversation and context while retaining the session header."""
         with self._lock:

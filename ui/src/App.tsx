@@ -243,6 +243,7 @@ export default function App() {
   const [selectedWorkspace, setSelectedWorkspace] = useState<string | null>(null);
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(readCollapsedWorkspaces);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
+  const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] = useState<string | null>(null);
   const [pickingWorkspace, setPickingWorkspace] = useState(false);
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -339,7 +340,7 @@ export default function App() {
   const startNew = () => openNewChat();
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
-      if (settingsOpen || workspaceOpen || deleteTarget || modelDialogOpen || contextSessionId) return;
+      if (settingsOpen || workspaceOpen || deleteTarget || deleteWorkspaceTarget || modelDialogOpen || contextSessionId) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen(true);
@@ -362,7 +363,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [openNewChat, settingsOpen, workspaceOpen, deleteTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
+  }, [openNewChat, settingsOpen, workspaceOpen, deleteTarget, deleteWorkspaceTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
   const executeCommand = (name: SlashCommandName) => {
     if (!session || busy) return;
     const commands: Record<SlashCommandName, () => void | Promise<void>> = {
@@ -527,6 +528,7 @@ export default function App() {
               setNavOpen(false);
             }}
             onDelete={setDeleteTarget}
+            onDeleteWorkspace={setDeleteWorkspaceTarget}
             onNewChat={(workspace) => openNewChat(workspace)}
             onToggle={toggleWorkspace}
           />
@@ -777,6 +779,23 @@ export default function App() {
           onDelete={async () => {
             const deleted = await harness.removeSession(deleteTarget.id);
             if (deleted && deleteTarget.id === session?.id) setDraftInput("");
+            return deleted;
+          }}
+        />
+      )}
+      {deleteWorkspaceTarget && (
+        <DeleteChatDialog
+          kind="workspace"
+          title={deleteWorkspaceTarget}
+          onClose={() => setDeleteWorkspaceTarget(null)}
+          onDelete={async () => {
+            const deleted = await harness.removeWorkspace(deleteWorkspaceTarget);
+            if (deleted && (session?.source_repo || session?.workspace) === deleteWorkspaceTarget) setDraftInput("");
+            if (deleted && preferences.repo === deleteWorkspaceTarget) {
+              const updated = { ...preferences, repo: "" };
+              setPreferences(updated);
+              try { localStorage.setItem("harness.preferences", JSON.stringify(updated)); } catch { /* optional */ }
+            }
             return deleted;
           }}
         />

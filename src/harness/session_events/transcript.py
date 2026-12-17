@@ -162,3 +162,12 @@ class TranscriptStore:
         if len(paths) > 1:
             raise ValueError(f"Multiple transcripts for session {session_id}")
         return Transcript(paths[0]) if paths else None
+
+    def workspace_transcripts(self, workspace_root: str | Path) -> dict[str, Transcript]:
+        """Find session transcripts for a workspace, even if its folder moved or disappeared."""
+        sessions = self.session_path(workspace_root=workspace_root, session_id="placeholder").parent.parent
+        return {
+            path.parent.name: Transcript(path)
+            for path in sessions.glob("*/transcript.jsonl")
+            if path.is_file() and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", path.parent.name)
+        }

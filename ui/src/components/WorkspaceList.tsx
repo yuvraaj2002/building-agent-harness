@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  ChevronDown, ChevronRight, CirclePlus, Copy, Ellipsis, Folder, Plus, Trash2,
+  ChevronDown, ChevronRight, CirclePlus, Folder, Trash2,
 } from "lucide-react";
 import { repoName } from "../config";
 import type { RunState, Session } from "../types";
@@ -16,6 +16,7 @@ interface Props {
   deleteDisabled?: boolean;
   onSelect: (id: string) => void;
   onDelete: (session: Session) => void;
+  onDeleteWorkspace: (path: string) => void;
   onNewChat: (workspace: string) => void;
   onToggle: (workspace: string) => void;
 }
@@ -47,11 +48,9 @@ function relativeTime(updatedAt: number, now: number) {
 
 export function WorkspaceList({
   sessions, activeSessionId, runs, search, collapsed, deleteDisabled,
-  onSelect, onDelete, onNewChat, onToggle,
+  onSelect, onDelete, onDeleteWorkspace, onNewChat, onToggle,
 }: Props) {
-  const [menu, setMenu] = useState<{ key: string; name: string; x: number; y: number }>();
   const [now, setNow] = useState(() => Date.now());
-  const menuRef = useRef<HTMLDivElement>(null);
   const needle = search.trim().toLowerCase();
   const searching = Boolean(needle);
 
@@ -91,50 +90,9 @@ export function WorkspaceList({
     return () => window.clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(undefined);
-    const onPointerDown = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) close();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("resize", close);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("resize", close);
-    };
-  }, [menu]);
-
   function toggleGroup(key: string) {
     if (searching) return;
     onToggle(key);
-  }
-
-  function openMenu(key: string, name: string, event: ReactMouseEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    const bounds = event.currentTarget.getBoundingClientRect();
-    setMenu({
-      key,
-      name,
-      x: Math.max(8, Math.min(bounds.right - 180, window.innerWidth - 200)),
-      y: Math.max(8, Math.min(bounds.bottom + 4, window.innerHeight - 120)),
-    });
-  }
-
-  function copyPath(key: string) {
-    setMenu(undefined);
-    void navigator.clipboard?.writeText(key).catch(() => {
-      /* Clipboard may be unavailable; nothing to recover. */
-    });
   }
 
   function renderSession(chat: Session) {
@@ -193,24 +151,25 @@ export function WorkspaceList({
               <button
                 type="button"
                 className="icon-button workspace-group-action"
-                aria-label={`Actions for ${group.name}`}
-                title="Workspace actions"
-                onClick={(event) => openMenu(group.key, group.name, event)}
-              >
-                <Ellipsis size={15} />
-              </button>
-              <button
-                type="button"
-                className="icon-button workspace-group-action"
                 aria-label={`New chat in ${group.name}`}
                 title={`New chat in ${group.name}`}
                 onClick={() => onNewChat(group.key)}
               >
                 <CirclePlus size={16} />
               </button>
+              <button
+                type="button"
+                className="icon-button workspace-group-action"
+                aria-label={`Delete workspace: ${group.name}`}
+                title={`Delete workspace: ${group.name}`}
+                disabled={Boolean(deleteDisabled) || group.sessions.some((chat) => Boolean(runs[chat.id]))}
+                onClick={() => onDeleteWorkspace(group.key)}
+              >
+                <Trash2 size={15} />
+              </button>
             </div>
             {open && (
-              <div className="workspace-session-list">
+              <div className="workspace-session-list workspace-session-thread">
                 {group.sessions.map(renderSession)}
               </div>
             )}
@@ -227,29 +186,6 @@ export function WorkspaceList({
             {ungrouped.map(renderSession)}
           </div>
         </section>
-      )}
-      {menu && (
-        <div
-          ref={menuRef}
-          className="workspace-menu"
-          role="menu"
-          aria-label={`Actions for ${menu.name}`}
-          style={{ left: menu.x, top: menu.y }}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenu(undefined);
-              onNewChat(menu.key);
-            }}
-          >
-            <Plus size={14} /> New chat
-          </button>
-          <button type="button" role="menuitem" onClick={() => copyPath(menu.key)}>
-            <Copy size={14} /> Copy path
-          </button>
-        </div>
       )}
     </div>
   );

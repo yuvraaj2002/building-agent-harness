@@ -3,10 +3,12 @@ import { Trash2, X } from "lucide-react";
 
 export function DeleteChatDialog({
   title,
+  kind = "chat",
   onDelete,
   onClose,
 }: {
   title: string;
+  kind?: "chat" | "workspace";
   onDelete: () => Promise<boolean>;
   onClose: () => void;
 }) {
@@ -30,8 +32,8 @@ export function DeleteChatDialog({
     >
       <div className="dialog-heading">
         <div>
-          <span className="eyebrow">CONVERSATION</span>
-          <h2 id="delete-chat-title">Delete this chat?</h2>
+          <span className="eyebrow">{kind === "workspace" ? "WORKSPACE" : "CONVERSATION"}</span>
+          <h2 id="delete-chat-title">Delete this {kind}?</h2>
         </div>
         <button
           className="icon-button"
@@ -43,12 +45,13 @@ export function DeleteChatDialog({
         </button>
       </div>
       <p className="delete-chat-description">
-        “{title}” and its messages will be permanently deleted. Files in your
-        workspace will stay untouched.
+        {kind === "workspace"
+          ? `All chats for “${title}” will be permanently deleted. The workspace folder and its files will stay untouched.`
+          : `“${title}” and its messages will be permanently deleted. Files in your workspace will stay untouched.`}
       </p>
       {failed && (
         <p className="field-error" role="alert">
-          Could not delete this chat. A run may still be finishing; wait and try
+          Could not delete this {kind}. A run may still be finishing; wait and try
           again.
         </p>
       )}
@@ -82,7 +85,7 @@ export function DeleteChatDialog({
           }}
         >
           <Trash2 size={14} />
-          {deleting ? "Deleting…" : "Delete chat"}
+          {deleting ? "Deleting…" : `Delete ${kind}`}
         </button>
       </div>
     </dialog>

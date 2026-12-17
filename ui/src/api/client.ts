@@ -136,6 +136,16 @@ export async function deleteSession(sessionId: string): Promise<void> {
   if (!response.ok) throw new Error(await parseError(response));
 }
 
+export async function deleteWorkspace(path: string): Promise<string[]> {
+  const params = new URLSearchParams({ path });
+  const response = await fetch(`${API_BASE}/workspaces?${params}`, { method: "DELETE" });
+  if (response.status === 404) return [];
+  if (response.status === 409) throw new Error("Wait for workspace runs to finish before deleting.");
+  if (!response.ok) throw new Error(await parseError(response));
+  const body = await response.json() as { deleted_session_ids: string[] };
+  return body.deleted_session_ids;
+}
+
 export interface SkillSummary {
   name: string;
   description: string;

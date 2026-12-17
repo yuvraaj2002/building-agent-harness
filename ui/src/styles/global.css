@@ -214,6 +214,29 @@ a { color: var(--accent); }
 .workspace-group-action:hover:enabled { opacity: 1; }
 .workspace-session-list { display: flex; flex-direction: column; gap: 2px; padding-left: 24px; margin-bottom: 2px; }
 .workspace-session-row { position: relative; }
+.workspace-session-thread .workspace-session-row::before,
+.workspace-session-thread .workspace-session-row:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+.workspace-session-thread .workspace-session-row::before {
+  left: -9px;
+  top: -2px;
+  width: 9px;
+  height: calc(50% + 2px);
+  border-left: 1px solid color-mix(in srgb, var(--accent) 48%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 48%, transparent);
+  border-bottom-left-radius: 6px;
+}
+.workspace-session-thread .workspace-session-row:first-child::before { top: -5px; height: calc(50% + 5px); }
+.workspace-session-thread .workspace-session-row:not(:last-child)::after {
+  left: -9px;
+  top: calc(50% + 1px);
+  bottom: -2px;
+  border-left: 1px solid color-mix(in srgb, var(--accent) 48%, transparent);
+}
 .workspace-session-item {
   display: flex;
   align-items: center;
@@ -1602,7 +1625,7 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   gap: 8px;
 }
 .workspace-image-error .workspace-file-status { padding: 0; }
-.workspace-tab-menu, .workspace-menu {
+.workspace-tab-menu {
   position: fixed;
   z-index: 20;
   display: flex;
@@ -1614,7 +1637,7 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   background: var(--panel);
   box-shadow: var(--shadow);
 }
-.workspace-tab-menu button, .workspace-menu button {
+.workspace-tab-menu button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1627,8 +1650,8 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   text-align: left;
   cursor: pointer;
 }
-.workspace-tab-menu button:hover:not(:disabled), .workspace-menu button:hover:not(:disabled) { background: var(--hover); }
-.workspace-tab-menu button:disabled, .workspace-menu button:disabled { color: var(--muted); cursor: default; }
+.workspace-tab-menu button:hover:not(:disabled) { background: var(--hover); }
+.workspace-tab-menu button:disabled { color: var(--muted); cursor: default; }
 .workspace-preview-mode {
   display: flex;
   gap: 2px;

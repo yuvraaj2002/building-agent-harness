@@ -4,6 +4,7 @@ import {
   clearSessionHistory,
   compactSession,
   deleteSession,
+  deleteWorkspace,
   getSession,
   postMessageStream,
   postSteer,
@@ -734,6 +735,31 @@ export function useHarness() {
   const disconnect = useCallback(() => {
     controllers.current.get(activeId)?.abort();
   }, [activeId]);
+  const removeWorkspace = useCallback(async (path: string): Promise<boolean> => {
+    const localIds = sessions.filter((item) => (item.source_repo || item.workspace) === path).map((item) => item.id);
+    if (localIds.some((id) => controllers.current.has(id))) {
+      setError("Wait for workspace runs to finish before deleting.");
+      return false;
+    }
+    try {
+      const deleted = new Set([...localIds, ...await deleteWorkspace(path)]);
+      const remaining = sessions.filter((item) => !deleted.has(item.id));
+      setSessions((previous) => previous.filter((item) => !deleted.has(item.id)));
+      for (const id of deleted) thinking.current.delete(id);
+      setSteers((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !deleted.has(id))));
+      setRuns((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !deleted.has(id))));
+      setError(null);
+      if (deleted.has(activeId)) {
+        setActiveId(remaining[0]?.id ?? "");
+        if (!remaining.length) await newSession({});
+      }
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }, [activeId, sessions, newSession]);
+
   return {
     sessions,
     activeSession: sessions.find((s) => s.id === activeId),
@@ -751,6 +777,7 @@ export function useHarness() {
     compactionResult,
     dismissCompaction: () => setCompactionResult(null),
     removeSession,
+    removeWorkspace,
     send,
     steer,
     editSteer,
