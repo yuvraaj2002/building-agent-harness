@@ -137,7 +137,7 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
             replayed = [item for item in requests[2]["messages"] if item["role"] == "assistant"]
             assert len(replayed) == 2
             assert all(all(item[key] == value for key, value in reasoning.items()) for item in replayed)
-    assert "visible thinking" in next(tmp_path.rglob("transcript.jsonl")).read_text()
+    assert "visible thinking" in next(tmp_path.rglob("events.jsonl")).read_text()
 
 
 def test_explicit_cloud_key_overrides_process_environment(monkeypatch):

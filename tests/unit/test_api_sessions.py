@@ -169,7 +169,10 @@ def test_create_session_reopens_from_only_jsonl(sample_workspace) -> None:
         assert body["output_tokens"] == 0
         assert body["total_tokens"] == 0
         files = [path for path in app.state.transcripts.data_root.rglob("*") if path.is_file()]
-        assert len(files) == 1 and files[0].name == "transcript.jsonl"
+        assert {path.name for path in files} == {"events.jsonl", "workspace.json", "meta.json"}
+        events = next(path for path in files if path.name == "events.jsonl")
+        assert (events.parent / "blobs").is_dir()
+        (events.parent / "meta.json").unlink()  # Replay depends only on events.
 
     with TestClient(create_app()) as client:
         fetched = client.get(f"/sessions/{body['id']}")
@@ -424,14 +427,14 @@ def test_session_transcripts_use_selected_workspace_and_delete_with_session(tmp_
         first = client.post("/sessions", json=body).json()
         second = client.post("/sessions", json=body).json()
         directory = app.state.transcripts.data_root / "workspaces" / workspace_id(repo) / "sessions"
-        path = directory / first["id"] / "transcript.jsonl"
+        path = directory / first["id"] / "events.jsonl"
         events = Transcript(path).read_events()
         assert len(events) == 1
         assert events[0].type == "session_started"
         assert events[0].payload["session_id"] == first["id"]
         assert events[0].payload["workspace"] == first["workspace"]
         assert not path.is_relative_to(repo)
-        second_path = directory / second["id"] / "transcript.jsonl"
+        second_path = directory / second["id"] / "events.jsonl"
         assert second_path.exists()
         assert app.state.sessions.begin_run(first["id"])
         assert client.delete(f"/sessions/{first['id']}").status_code == 409
@@ -457,5 +460,5 @@ def test_transcript_write_failure_does_not_create_session_or_change_workspace(tm
     with TestClient(app, raise_server_exceptions=False) as client:
         response = client.post("/sessions", json=session_payload(repo))
         assert response.status_code == 500
-        assert not list(app.state.transcripts.data_root.rglob("transcript.jsonl"))
+        assert not list(app.state.transcripts.data_root.rglob("events.jsonl"))
         assert source.read_text() == "keep me"

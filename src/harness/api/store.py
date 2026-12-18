@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 import threading
 from dataclasses import dataclass
 from typing import Literal
-from uuid import uuid4
+from uuid import uuid4, uuid7
 
 from harness.providers.registry import normalize_model_id
 from harness.session_events.events import RuntimeEvent, SessionEvent, SessionEventHandler, SessionEventType
@@ -117,7 +118,7 @@ class SessionStore:
         session_id: str | None = None,
     ) -> Session:
         session = Session(
-            id=session_id or str(uuid4()),
+            id=session_id or str(uuid7()),
             model=model,
             provider=provider,
             workspace=workspace,
@@ -133,8 +134,11 @@ class SessionStore:
                 handler.emit(RuntimeEvent(
                     type=SessionEventType.SESSION_STARTED, data=self._header(session),
                 ))
+                (transcript.path.parent / "blobs").mkdir(mode=0o700, exist_ok=True)
+                metadata = json.dumps(self._header(session), indent=2) + "\n"
+                (transcript.path.parent / "meta.json").write_text(metadata, encoding="utf-8")
             except Exception:
-                transcript.path.unlink(missing_ok=True)
+                transcript.delete()
                 raise
         return session
 
