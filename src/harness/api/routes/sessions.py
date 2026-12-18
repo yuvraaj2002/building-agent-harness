@@ -20,7 +20,12 @@ session_service = SessionService()
 session_run_service = SessionRunService()
 
 
-@router.post("", response_model=Session, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=Session,
+    response_model_exclude={"context"},
+    status_code=status.HTTP_201_CREATED,
+)
 def create_session(
     body: CreateSessionRequest,
     store: SessionStore = Depends(get_session_store),

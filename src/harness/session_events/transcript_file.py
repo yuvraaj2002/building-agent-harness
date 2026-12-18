@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import errno
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from shutil import rmtree
 from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 
@@ -85,16 +85,5 @@ class Transcript:
         return [TranscriptEvent.model_validate_json(line) for line in content.splitlines()]
 
     def delete(self) -> None:
-        """Remove the transcript and its session directory if empty."""
-        self.path.unlink()
-        (self.path.parent / "meta.json").unlink(missing_ok=True)
-        try:
-            (self.path.parent / "blobs").rmdir()
-        except OSError as exc:
-            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
-                raise
-        try:
-            self.path.parent.rmdir()
-        except OSError as exc:
-            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
-                raise
+        """Remove the session directory and all its stored artifacts."""
+        rmtree(self.path.parent)

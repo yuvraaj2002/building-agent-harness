@@ -27,7 +27,13 @@ def test_missing_sessions_and_busy_session_guards(tmp_path):
     assert store.get("missing") is None
     assert store.clear_history("missing") is None
     assert store.update_model("missing", "deepseek-flash") is None
-    session = store.create(model="deepseek-flash")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    session = store.create(model="deepseek-flash", workspace=str(workspace))
+    session_dir = store.open_transcript(session.id).path.parent
+    blob = session_dir / "blobs" / "result.txt"
+    blob.write_text("tool output")
+    (session_dir / "blobs" / "workspace-link").symlink_to(workspace, target_is_directory=True)
     assert store.begin_run(session.id)
     for operation in (
         lambda: store.clear_history(session.id),
@@ -36,5 +42,9 @@ def test_missing_sessions_and_busy_session_guards(tmp_path):
     ):
         with pytest.raises(SessionInUseError):
             operation()
+    assert blob.read_text() == "tool output"
     store.end_run(session.id)
     assert store.delete(session.id)
+    assert not session_dir.exists()
+    assert workspace.is_dir()
+    assert (session_dir.parents[1] / "workspace.json").is_file()

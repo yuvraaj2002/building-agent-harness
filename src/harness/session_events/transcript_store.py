@@ -9,6 +9,7 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from shutil import rmtree
 from tempfile import NamedTemporaryFile
 
 from harness.session_events.transcript_file import Transcript
@@ -126,3 +127,14 @@ class TranscriptStore:
             if path.is_file() and _SESSION_ID.fullmatch(session_id):
                 transcripts[session_id] = Transcript(path)
         return transcripts
+
+    def delete_workspace(self, workspace_root: str | Path) -> None:
+        """Remove only the hashed app-data directory for this workspace."""
+        directory = self._sessions_directory(workspace_root).parent
+        if directory.parent.is_symlink():
+            raise ValueError("workspace storage root must not be a symlink")
+        try:
+            rmtree(directory)
+        except FileNotFoundError:
+            if directory.exists():
+                raise

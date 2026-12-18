@@ -164,6 +164,8 @@ def test_create_session_reopens_from_only_jsonl(sample_workspace) -> None:
         assert body["id"]
         assert body["model"] == DEFAULT_MODEL
         assert body["provider"] == "deepseek"
+        assert body["workspace"] == str(sample_workspace.resolve())
+        assert {"source_repo", "baseline_sha", "context"}.isdisjoint(body)
         assert body["messages"] == []
         assert body["input_tokens"] == 0
         assert body["output_tokens"] == 0
@@ -177,7 +179,7 @@ def test_create_session_reopens_from_only_jsonl(sample_workspace) -> None:
     with TestClient(create_app()) as client:
         fetched = client.get(f"/sessions/{body['id']}")
         assert fetched.status_code == 200
-        assert fetched.json() == body
+        assert fetched.json() == {**body, "context": None}
 
 
 def test_session_context_reports_saved_measurement_and_totals(sample_workspace) -> None:
@@ -237,7 +239,7 @@ def test_explicit_session_selections_survive_other_session_creation(sample_works
         second = client.post("/sessions", json=session_payload(sample_workspace))
         assert second.status_code == 201
         assert (second.json()["provider"], second.json()["model"]) == ("deepseek", DEFAULT_MODEL)
-        assert client.get(f"/sessions/{saved['id']}").json() == saved
+        assert client.get(f"/sessions/{saved['id']}").json() == {**saved, "context": None}
 
         unsupported = client.post("/sessions", json={"provider": "local", "model": DEFAULT_MODEL, "workspace_path": str(sample_workspace)})
         assert unsupported.status_code == 422

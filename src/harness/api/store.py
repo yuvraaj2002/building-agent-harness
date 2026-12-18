@@ -177,8 +177,7 @@ class SessionStore:
             transcripts = self.transcripts.workspace_transcripts(path)
             for session_id in transcripts:
                 self._ensure_idle(session_id)
-            for transcript in transcripts.values():
-                transcript.delete()
+            self.transcripts.delete_workspace(path)
             return list(transcripts)
 
     def clear_history(self, session_id: str) -> Session | None:
