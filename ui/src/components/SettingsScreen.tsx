@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Keyboard, Laptop, Moon, Palette, ShieldCheck, Sun, Boxes } from "lucide-react";
+import { ArrowLeft, Keyboard, Laptop, Palette, ShieldCheck, Boxes } from "lucide-react";
 import { ProviderSettings } from "./ProviderSettings";
 import { AgentSettings } from "./AgentSettings";
 import "../styles/settings.css";
@@ -19,9 +19,7 @@ const shortcuts = [
   ["Close settings", "Esc"],
 ];
 
-export function SettingsScreen({ theme, setTheme, access, accessTitle, onClose }: {
-  theme: string;
-  setTheme: (theme: string) => void;
+export function SettingsScreen({ access, accessTitle, onClose }: {
   access: string;
   accessTitle: string;
   onClose: () => void;
@@ -62,18 +60,6 @@ export function SettingsScreen({ theme, setTheme, access, accessTitle, onClose }
                   : "Configure run limits and review workspace access."}</p>
             </header>
             {page === "General" && <>
-              <section className="preferences-section" aria-labelledby="appearance-heading">
-                <h3 id="appearance-heading">Appearance</h3>
-                <p>Choose a theme for this device.</p>
-                <div className="theme-samples">
-                  {([["light", "Day", Sun], ["dark", "Night", Moon]] as const).map(([mode, label, Icon]) => (
-                    <button key={mode} data-mode={mode} aria-pressed={theme === mode} onClick={() => setTheme(mode)}>
-                      <div className="theme-sample" aria-hidden="true"><i /><i /><i /></div>
-                      <span><Icon size={16} />{label}{theme === mode && <Check size={16} />}</span>
-                    </button>
-                  ))}
-                </div>
-              </section>
               <section className="preferences-section" aria-labelledby="shortcuts-heading">
                 <h3 id="shortcuts-heading"><Keyboard size={17} />Keyboard shortcuts</h3>
                 <div className="preference-group">

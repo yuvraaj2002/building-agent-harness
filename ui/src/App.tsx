@@ -9,13 +9,11 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
-  Moon,
   PanelLeft,
   PanelRight,
   Plus,
   Search,
   Settings2,
-  Sun,
   X,
 } from "lucide-react";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -216,9 +214,6 @@ export default function App() {
   const [pickingWorkspace, setPickingWorkspace] = useState(false);
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [theme, setTheme] = useState(
-    () => document.documentElement.dataset.theme || "light",
-  );
   const input = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const harness = useHarness();
@@ -280,17 +275,6 @@ export default function App() {
     });
   }, []);
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem("harness.theme", theme);
-    } catch {
-      /* optional */
-    }
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
-  }, [theme]);
   useEffect(() => {
     if (searchOpen) searchInput.current?.focus();
   }, [searchOpen]);
@@ -552,16 +536,6 @@ export default function App() {
                 </button>
               </>
             )}
-            <div className="theme-picker" role="group" aria-label="Appearance">
-              {(["light", "dark"] as const).map((mode) => {
-                const Icon = mode === "light" ? Sun : Moon;
-                const name = mode === "light" ? "Day" : "Night";
-                return <button key={mode} aria-label={name + " theme"} title={name + " theme"}
-                  aria-pressed={theme === mode} onClick={() => setTheme(mode)}>
-                  <Icon size={15} />
-                </button>;
-              })}
-            </div>
           </div>
         </header>
         {agentsOpen && session?.workspace && (
@@ -649,10 +623,10 @@ export default function App() {
           >
             <div ref={texture} className="stage-grid" data-working={busy} aria-hidden="true" />
             {empty && !session?.workspace ? (
-              <WelcomeScreen night={theme === "dark"} booting={booting} onStart={chooseWorkspace} />
+              <WelcomeScreen booting={booting} onStart={chooseWorkspace} />
             ) : empty ? (
               <div className="welcome">
-                <Landscape night={theme === "dark"} />
+                <Landscape />
                 <h1>What are we building?</h1>
               </div>
             ) : (
@@ -768,7 +742,7 @@ export default function App() {
         />
       )}
       {settingsOpen && (
-        <SettingsScreen theme={theme} setTheme={setTheme} access={access} accessTitle={accessTitle}
+        <SettingsScreen access={access} accessTitle={accessTitle}
           onClose={() => setSettingsOpen(false)} />
       )}
       {workspaceOpen && (

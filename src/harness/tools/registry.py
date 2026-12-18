@@ -114,6 +114,19 @@ class ToolRegistry:
         from harness.tools.list_files import LIST_FILES_PARAMETERS, make_list_files
         from harness.tools.read_file import READ_FILE_PARAMETERS, make_read_file
         from harness.tools.search_files import SEARCH_FILES_PARAMETERS, make_search_files
+        from harness.tools.glob_files import GLOB_FILES_PARAMETERS, make_glob_files
+        from harness.tools.read_files import READ_FILES_PARAMETERS, make_read_files
+
+        registry.register(ToolSpec(
+            name="glob_files",
+            description="Find files by filename or relative-path glob without reading their content. Skips generated trees and symlinks; reports scan limits. Use before reading unfamiliar paths.",
+            parameters=GLOB_FILES_PARAMETERS, handler=make_glob_files(root),
+        ))
+        registry.register(ToolSpec(
+            name="read_files",
+            description="Read up to ten known UTF-8 files or line ranges in one call, with per-file errors and bounded output. Use read_file for larger individual reads.",
+            parameters=READ_FILES_PARAMETERS, handler=make_read_files(root),
+        ))
 
         for spec in (
             ToolSpec(
@@ -153,6 +166,12 @@ class ToolRegistry:
             registry.register(spec)
 
         if git_enabled:
+            from harness.tools.git_log import GIT_LOG_PARAMETERS, make_git_log
+            registry.register(ToolSpec(
+                name="git_log",
+                description="Browse recent workspace commits or history for a relative path. Returns commit IDs for git_show. Paginate with next_offset.",
+                parameters=GIT_LOG_PARAMETERS, handler=make_git_log(root),
+            ))
             for spec in (
                 ToolSpec(
                     name="git_diff",

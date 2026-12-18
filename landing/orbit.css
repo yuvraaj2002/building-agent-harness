@@ -1,0 +1,76 @@
+#models {padding:96px 0;border-top:1px solid var(--line)}
+#models h2 {margin:0 0 20px}
+#models>p {max-width:540px;font-size:18px;margin-bottom:40px}
+.observatory,.connections>div {
+  border:1px solid #ffffff20;border-radius:18px;
+  background:radial-gradient(ellipse at 50% 0%,#ffffff08,transparent 70%),var(--night)
+}
+.observatory {display:grid;grid-template-columns:56% 1fr;align-items:center;padding:20px}
+.orbit {
+  position:relative;width:100%;aspect-ratio:1;container-type:inline-size;
+  display:grid;place-items:center;background:radial-gradient(circle,#f28b5026,transparent 58%)
+}
+.orbit::before,.orbit::after {
+  content:"";position:absolute;inset:13%;border-radius:50%;border:1px solid #ffffff1c;
+  box-shadow:0 0 32px #f28b5009;pointer-events:none
+}
+.orbit::after {inset:22%;border-style:dashed;border-color:#ffffff10}
+.buddy {position:absolute;width:31%;animation:nod .55s ease-out;filter:drop-shadow(0 14px 14px #0009)}
+.buddy img {display:block;width:100%}
+.buddy svg {position:absolute;inset:0;width:100%;color:var(--ink);fill:currentColor}
+.eyes {transform-origin:50% 50%;animation:blink 5s infinite}
+@keyframes blink {0%,43%,48%,100%{transform:scaleY(1)}45%{transform:scaleY(.08)}}
+@keyframes nod {0%,100%{transform:none}45%{transform:translateY(-7%) rotate(-9deg)}}
+.satellite {
+  position:absolute;inset:13%;pointer-events:none;
+  animation:revolve 72s linear var(--phase) infinite
+}
+.satellite button {
+  position:absolute;left:50%;top:0;translate:-50% -50%;width:25cqi;
+  animation:revolve 72s linear var(--phase) infinite reverse;
+  display:grid;justify-items:center;gap:5px;pointer-events:auto;
+  padding:0;font-size:clamp(11px,3cqi,14px);font-weight:500;color:var(--secondary);
+  background:none;border-radius:12px
+}
+.satellite button[aria-pressed=true] {color:var(--peach);background:none}
+.satellite span {position:absolute;top:100%;font-size:10px;color:var(--muted)}
+@keyframes revolve {to{transform:rotate(360deg)}}
+.orbit:is(:hover,:focus-within,.stopped) :is(.satellite,.satellite button),
+.stopped .eyes {animation-play-state:paused}
+.keycap {
+  display:grid;place-items:center;width:clamp(38px,12cqi,68px);aspect-ratio:1;
+  border-radius:24%;background:linear-gradient(155deg,#ffffff30,transparent 50%),linear-gradient(var(--hover),var(--sidebar));
+  box-shadow:inset 0 1px 1px #ffffff8c,inset 0 -1px 2px #000,0 3px 0 #090806,0 4px 0 var(--soft),0 9px 15px #0009;
+  transition:translate .25s
+}
+.keycap img {width:54%;filter:brightness(0) invert(.9)}
+.satellite button:is(:hover,[aria-pressed=true]) .keycap {
+  translate:0 -3px;box-shadow:inset 0 1px 1px #fff9,0 0 0 1px var(--accent),0 3px 0 var(--soft),0 6px 30px #f28b5038
+}
+.modelDetail {padding:0 10%;min-height:260px;display:flex;flex-direction:column;align-items:start}
+.modelDetail h3 {font-size:clamp(24px,3vw,36px);margin:12px 0}
+.motion {margin-top:auto;border:1px solid var(--line);color:var(--secondary)}
+.connections {display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:16px}
+.connections>div {overflow:hidden;padding:0 24px 26px;color:var(--muted);container-type:inline-size}
+.connections strong {display:block;color:var(--text);font-size:18px;font-weight:550;margin-bottom:6px}
+.showcase {
+  display:flex;align-items:center;justify-content:center;height:clamp(155px,65cqi,220px);
+  background:radial-gradient(ellipse,#ffffff0c,transparent 68%)
+}
+.showcase .keycap {width:32%;transform:rotate(-9deg);box-shadow:inset 0 1px 2px #fff9,0 4px 0 #000,0 6px 1px #f28b5080,0 16px 28px #000}
+.showcase .keycap+i {transform:rotate(9deg) translateY(5%)}
+.connections>div:hover .keycap {translate:0 -6px}
+@media(max-width:800px){
+  #models {padding:56px 0}
+  .observatory,.connections {grid-template-columns:1fr}
+  .observatory {padding:12px 4px 24px}
+  .orbit {max-width:490px;margin:auto}
+  .modelDetail {padding:24px 6% 0;min-height:245px}
+  .showcase .keycap {max-width:110px}
+}
+@media(prefers-reduced-motion:reduce){
+  .satellite,.satellite button,.eyes {animation-play-state:paused}
+  .buddy {animation:none}
+  .motion {display:none}
+  .keycap {transition:none}
+}

@@ -5,6 +5,10 @@ import {
   CircleAlert,
   Copy,
   FileSearch,
+  FileText,
+  FilePenLine,
+  FolderOpen,
+  GitBranch,
   LoaderCircle,
   SquareTerminal,
   Timer,
@@ -31,6 +35,19 @@ function toolSubject(call: ToolCall) {
   return [path, pattern, name].find((value): value is string => typeof value === "string") ?? "";
 }
 
+function toolPresentation(name: string) {
+  switch (name) {
+    case "read_file": return { label: "Reading file", Icon: FileText };
+    case "list_files": return { label: "Browsing files", Icon: FolderOpen };
+    case "search_files": return { label: "Searching files", Icon: FileSearch };
+    case "apply_patch": return { label: "Patching files", Icon: FilePenLine };
+    case "git_diff": return { label: "Reviewing changes", Icon: GitBranch };
+    case "git_status": return { label: "Checking Git status", Icon: GitBranch };
+    case "git_show": return { label: "Inspecting commit", Icon: GitBranch };
+    default: return { label: name.replaceAll("_", " "), Icon: SquareTerminal };
+  }
+}
+
 function ToolActivity({ entries, live }: { entries: ToolEntry[]; live: boolean }) {
   const [open, setOpen] = useState(false);
   const latest = entries[entries.length - 1];
@@ -38,14 +55,16 @@ function ToolActivity({ entries, live }: { entries: ToolEntry[]; live: boolean }
   const running = live && !latest.result && !latest.skipped;
   const errors = entries.filter((entry) => entry.result?.tool_result?.error != null).length;
   const subject = toolSubject(call);
+  const { label, Icon } = toolPresentation(call.name);
   return (
     <div className="tool-activity">
       <button type="button" className="tool-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {running ? <LoaderCircle size={14} className="spin" /> : <FileSearch size={14} />}
+        <Icon size={14} />
         <span className="tool-current" key={entries.length} aria-live="polite">
-          <span className="tool-name">{call.name.replaceAll("_", " ")}</span>
+          <span className="tool-name">{label}</span>
           {subject && <span className="tool-subject" title={subject}>{subject}</span>}
         </span>
+        {running && <LoaderCircle size={12} className="spin" />}
         {latest.skipped ? "Skipped" : !live && !latest.result ? "Interrupted" : null}
         {errors > 0 && <span className="warn-text">{errors} failed</span>}
         <span className="tool-count">{entries.length} {entries.length === 1 ? "call" : "calls"}</span>
@@ -64,13 +83,13 @@ function ToolActivity({ entries, live }: { entries: ToolEntry[]; live: boolean }
 
 function ToolTrace({ call, result, live, skipped }: ToolEntry & { live: boolean }) {
   const failed = result?.tool_result?.error != null;
-  const Icon = call.name === "git_diff" ? SquareTerminal : FileSearch;
+  const { label, Icon } = toolPresentation(call.name);
   const subject = toolSubject(call);
   return (
     <details className={`tool-trace ${failed ? "failed" : ""}`}>
       <summary>
         <Icon size={14} />
-        <span className="tool-name">{call.name.replaceAll("_", " ")}</span>
+        <span className="tool-name">{label}</span>
         <span className="tool-subject">{subject}</span>
         <span className="tool-outcome">
           {skipped ? "Skipped" : failed ? (
@@ -128,6 +147,13 @@ function AssistantTurn({
   run?: RunState;
 }) {
   const results = messages.filter((m) => m.role === "tool");
+  const [activityOpen, setActivityOpen] = useState(false);
+  const activityId = useId();
+  const last = messages.at(-1);
+  const answer = last?.role === "assistant" && last.content && !last.stop_reason
+    && !last.tool_calls?.length && !last.skipped_tool_calls?.length ? last : undefined;
+  const hasActivity = messages.some(m => m.role === "tool" ||
+    m.role === "assistant" && (m !== answer || Boolean(m.thinking)));
   const timedOut = messages.some((m) => m.stop_reason === "run_timeout");
   const compaction = messages.some((m) => m.stop_reason === "compaction_required" && m.compaction_preview_status !== "completed");
   const budget = messages.some((m) => m.stop_reason === "budget_exhausted");
@@ -139,10 +165,8 @@ function AssistantTurn({
     .join("\n\n");
   const entries: ToolEntry[] = [];
   let firstToolMessage: Message | undefined;
-  let pendingIndex = 0;
   for (const message of messages) {
     if (message.role === "assistant") {
-      pendingIndex = entries.length;
       for (const call of message.tool_calls ?? []) {
         entries.push({ call, skipped: false });
       }
@@ -150,10 +174,17 @@ function AssistantTurn({
         entries.push({ call, skipped: true });
       }
       if (entries.length) firstToolMessage ??= message;
-    } else if (message.role === "tool" && entries[pendingIndex]) {
-      entries[pendingIndex++].result = message;
     }
   }
+  for (const entry of entries) {
+    entry.result = results.find(result => result.tool_result?.tool_call_id === entry.call.id);
+  }
+  // Only advertise a tool as running while it really has no result.
+  const activeEntry = run?.phase === "tool"
+    ? entries.find(entry => !entry.result && !entry.skipped) : undefined;
+  const action = activeEntry ? toolPresentation(activeEntry.call.name) : undefined;
+  const ActionIcon = action?.Icon ?? (run ? LoaderCircle : Check);
+  const actionSubject = activeEntry ? toolSubject(activeEntry.call) : "";
   const source = messages.findLast((message) => message.role === "assistant" && message.provider && message.model);
   return (
     <section className="assistant-turn">
@@ -163,8 +194,18 @@ function AssistantTurn({
         {run && <RunTimer startedAt={run.startedAt} />}
       </div>
       <div className="assistant-body">
+        {(hasActivity || run) && <div className="turn-activity">
+          <button className="activity-summary" type="button" aria-expanded={activityOpen}
+            aria-controls={activityId} onClick={() => setActivityOpen(!activityOpen)}>
+            <ActionIcon size={14} className={run && !action ? "spin" : undefined}/>
+            <span aria-live="polite">{action?.label ?? (run ? run.phase === "streaming" ? "Writing response" : run.phase === "compacting" ? "Compacting context" : "Preparing next step" : "Activity")}</span>
+            {actionSubject && <span className="tool-subject" title={actionSubject}>{actionSubject}</span>}
+            <span className="activity-meta">{entries.length ? entries.length + " tool calls" : "Thought process"}{failed ? " · tool errors" : ""}</span>
+            <ChevronRight size={13} className="detail-chevron"/>
+          </button>
+          <div id={activityId} className="activity-timeline" hidden={!activityOpen}>
         {messages
-          .filter((m) => m.role === "assistant")
+          .filter((m) => m.role === "assistant" && m !== answer)
           .flatMap((message) => [
             (message.content || message.thinking || message.compaction_preview) && <div key={message.id}>
               {message.thinking && (
@@ -218,6 +259,10 @@ function AssistantTurn({
             <span className="animated-dots">…</span>
           </div>
         )}
+            {answer?.thinking && <ThinkingTrace text={answer.thinking}/>}
+          </div>
+        </div>}
+        {answer && <div className="response-text final-response"><Markdown source={answer.content}/></div>}
         {!run && !compaction && (
           <div className="turn-footer">
             {(timedOut || budget || failed) && (

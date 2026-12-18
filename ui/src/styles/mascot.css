@@ -259,6 +259,32 @@
   55% { scale: 1 1; }
 }
 
+.mountain-scene {
+  width: 100%;
+  background: none;
+  overflow: visible;
+}
+.mountain-scene::before {
+  display: none;
+}
+.mountain-landscape {
+  position: absolute;
+  top: -80%;
+  left: 0;
+  width: 100%;
+  height: 190%;
+  z-index: -1;
+  background: radial-gradient(ellipse at 50% 73%, #ecc07155, #f28b5040 30%, #38271f55 53%, transparent 95%);
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse at 50% 50%, black 25%, #000d 45%, transparent 72%);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 50%, black 25%, #000d 45%, transparent 72%);
+}
+.mountain-scene[data-night="false"] .mountain-landscape {
+  background: radial-gradient(ellipse at 50% 65%, #ffe7cb80, #fff4e638 40%, transparent 70%);
+  opacity: .8;
+  mask-image: radial-gradient(ellipse at 50% 45%, black 18%, #0009 43%, transparent 68%);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 45%, black 18%, #0009 43%, transparent 68%);
+}
 /* Keep the landscape quiet against the dark surface. */
 :root[data-theme="dark"] .mascot-scene .landscape { opacity: .78; }
 :root[data-theme="dark"] .mascot-scene::before {
