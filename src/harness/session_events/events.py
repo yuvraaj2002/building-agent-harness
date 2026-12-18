@@ -55,13 +55,22 @@ class SessionEventHandler:
 
     def emit(self, event: RuntimeEvent) -> None:
         with self._lock:
+            # Once persistence fails, stop processing events so memory and the
+            # durable transcript cannot silently diverge further.
             if self._failure is not None:
                 raise self._failure
-            # Snapshot mutable message/tool dictionaries at emission time.
+
+            # Producers may reuse or mutate nested message/tool data after emit.
+            # Record and forward a stable snapshot from this point onward.
             event = event.model_copy(deep=True)
+
+            # Streaming deltas are temporary UI updates, not durable history.
             transient = event.type in {SessionEventType.THINKING, SessionEventType.ASSISTANT} and "delta" in event.data
             if not transient:
                 self._record(event)
+
+            # The UI receives only events selected/transformed by this adapter.
+            # During session creation there may be no forward callback at all.
             ui_event = self.to_ui_event(event)
             if self.forward is not None and ui_event is not None:
                 self.forward(ui_event)

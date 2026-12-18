@@ -1,5 +1,4 @@
 import subprocess
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Self
 
@@ -98,9 +97,8 @@ class ToolRegistry:
     @classmethod
     def build_default_registry(
         cls, workspace: Path | None = None, *, allow_edits: bool = False, git_enabled: bool = True,
-        checks: Mapping[str, Sequence[str]] | None = None,
     ) -> Self:
-        """Build workspace tools with optional edits and trusted checks."""
+        """Build workspace tools with optional edits."""
         registry = cls()
 
         if workspace is None:
@@ -195,15 +193,6 @@ class ToolRegistry:
                 description="Apply a unified diff to create, update, or delete workspace text files.",
                 parameters=APPLY_PATCH_PARAMETERS,
                 handler=make_apply_patch(root),
-            ))
-        if allow_edits and checks:
-            from harness.tools.run_check import make_run_check, run_check_parameters
-
-            registry.register(ToolSpec(
-                name="run_check",
-                description="Run a configured project check and return its exit code and bounded output.",
-                parameters=run_check_parameters(checks),
-                handler=make_run_check(root, checks),
             ))
 
         return registry

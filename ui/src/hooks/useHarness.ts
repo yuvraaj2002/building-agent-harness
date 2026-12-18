@@ -736,7 +736,7 @@ export function useHarness() {
     controllers.current.get(activeId)?.abort();
   }, [activeId]);
   const removeWorkspace = useCallback(async (path: string): Promise<boolean> => {
-    const localIds = sessions.filter((item) => (item.source_repo || item.workspace) === path).map((item) => item.id);
+    const localIds = sessions.filter((item) => item.workspace === path).map((item) => item.id);
     if (localIds.some((id) => controllers.current.has(id))) {
       setError("Wait for workspace runs to finish before deleting.");
       return false;

@@ -82,7 +82,7 @@ def session_imports(database: Path, transcripts: TranscriptStore) -> list[tuple[
     imports = []
     for session in read_legacy_sessions(database):
         path = transcripts.session_path(
-            workspace_root=session.source_repo or session.workspace,
+            workspace_root=session.workspace,
             session_id=session.id,
         )
         if existing.get(session.id, set()) - {path}:

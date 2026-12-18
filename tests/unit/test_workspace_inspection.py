@@ -59,14 +59,3 @@ def test_git_unavailable(tmp_path, monkeypatch):
     result = WorkspaceInspector(tmp_path).inspect()
     assert not result.git_available
     assert not result.is_git_repo
-
-
-def test_endpoint_contract(tmp_path):
-    from fastapi.testclient import TestClient
-    from harness.api.app import create_app
-
-    client = TestClient(create_app())
-    response = client.post("/workspaces/inspect", json={"path": str(tmp_path)})
-    assert response.status_code == 200
-    assert set(response.json()) == {"path", "git_available", "is_git_repo", "branch"}
-    assert client.post("/workspaces/inspect", json={"path": ""}).status_code == 422

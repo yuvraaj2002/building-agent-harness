@@ -59,7 +59,7 @@ export function WorkspaceList({
     const loose: Session[] = [];
     for (const session of sessions) {
       if (needle && !session.title.toLowerCase().includes(needle)) continue;
-      const key = session.source_repo || session.workspace;
+      const key = session.workspace;
       if (!key) {
         loose.push(session);
         continue;
@@ -83,7 +83,7 @@ export function WorkspaceList({
   }, [needle, sessions]);
 
   const activeSession = sessions.find((item) => item.id === activeSessionId);
-  const activeGroup = activeSession ? activeSession.source_repo || activeSession.workspace : undefined;
+  const activeGroup = activeSession?.workspace;
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);

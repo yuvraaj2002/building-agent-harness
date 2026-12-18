@@ -105,8 +105,6 @@ export function mapApiSession(api: ApiSession, titleHint?: string): Session {
     model: api.model?.trim() || "deepseek-flash",
     messages,
     workspace: api.workspace ?? undefined,
-    source_repo: api.source_repo ?? undefined,
-    baseline_sha: api.baseline_sha ?? undefined,
     context: api.context,
     input_tokens: api.input_tokens,
     output_tokens: api.output_tokens,

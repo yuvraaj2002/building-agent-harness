@@ -238,7 +238,7 @@ class SessionStore:
     def _header(session: Session) -> dict:
         return {
             **session.model_dump(
-                mode="json", include={"provider", "model", "workspace", "source_repo", "baseline_sha", "created_at", "updated_at"},
+                mode="json", include={"provider", "model", "workspace", "created_at", "updated_at"},
             ),
             "session_id": session.id,
         }

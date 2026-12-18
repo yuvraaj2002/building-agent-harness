@@ -17,14 +17,17 @@ from harness.types import Message, ToolCall, ToolSpec
 from harness.types.context import ContextSnapshot
 
 
+def session_payload(workspace):
+    return {"provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace)}
+
+
 def commit_repo(repo):
     for args in (["init"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial"]):
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
-    return subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]).decode().strip()
 
 
 @pytest.mark.parametrize("has_tool_batch", [True, False])
-def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_tool_batch):
+def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_tool_batch, sample_workspace):
     running = Event()
     finish = Event()
     histories = []
@@ -57,8 +60,8 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_
     )
     app = create_app()
     with TestClient(app) as client, ThreadPoolExecutor(max_workers=3) as pool:
-        session_id = client.post("/sessions", json={}).json()["id"]
-        other_id = client.post("/sessions", json={}).json()["id"]
+        session_id = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
+        other_id = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
         path = f"/sessions/{session_id}"
         stream = pool.submit(client.post, f"{path}/messages", json={"content": "Start"})
         try:
@@ -151,11 +154,11 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_
         assert rejected.json()["detail"]["error"] == "run_not_active"
 
 
-def test_create_session_reopens_from_only_jsonl() -> None:
+def test_create_session_reopens_from_only_jsonl(sample_workspace) -> None:
     app = create_app()
 
     with TestClient(app) as client:
-        response = client.post("/sessions", json={"model": DEFAULT_MODEL})
+        response = client.post("/sessions", json=session_payload(sample_workspace))
         assert response.status_code == 201
         body = response.json()
         assert body["id"]
@@ -174,11 +177,11 @@ def test_create_session_reopens_from_only_jsonl() -> None:
         assert fetched.json() == body
 
 
-def test_session_context_reports_saved_measurement_and_totals() -> None:
+def test_session_context_reports_saved_measurement_and_totals(sample_workspace) -> None:
     app = create_app()
 
     with TestClient(app) as client:
-        created = client.post("/sessions", json={"model": DEFAULT_MODEL}).json()
+        created = client.post("/sessions", json=session_payload(sample_workspace)).json()
         url = f"/sessions/{created['id']}/context"
         empty = client.get(url)
         assert empty.status_code == 200
@@ -221,63 +224,42 @@ def test_session_context_reports_saved_measurement_and_totals() -> None:
         assert client.get("/sessions/missing/context").status_code == 404
 
 
-def test_new_session_defaults_allow_override_and_leave_saved_selections_intact(monkeypatch):
-    monkeypatch.setenv("HARNESS_PROVIDER", "openrouter")
-    monkeypatch.setenv("HARNESS_MODEL", "example/model:free")
+def test_explicit_session_selections_survive_other_session_creation(sample_workspace):
     with TestClient(create_app()) as client:
-        first = client.post("/sessions", json={})
+        first = client.post("/sessions", json={"provider": "openrouter", "model": "example/model:free", "workspace_path": str(sample_workspace)})
         assert first.status_code == 201
         saved = first.json()
         assert (saved["provider"], saved["model"]) == ("openrouter", "example/model:free")
 
-        monkeypatch.setenv("HARNESS_PROVIDER", "deepseek")
-        monkeypatch.setenv("HARNESS_MODEL", "deepseek-flash")
-        second = client.post("/sessions", json={}).json()
-        assert (second["provider"], second["model"]) == ("deepseek", "deepseek-flash")
+        second = client.post("/sessions", json=session_payload(sample_workspace))
+        assert second.status_code == 201
+        assert (second.json()["provider"], second.json()["model"]) == ("deepseek", DEFAULT_MODEL)
         assert client.get(f"/sessions/{saved['id']}").json() == saved
 
-        unsupported = client.post("/sessions", json={"provider": "local", "model": DEFAULT_MODEL})
+        unsupported = client.post("/sessions", json={"provider": "local", "model": DEFAULT_MODEL, "workspace_path": str(sample_workspace)})
         assert unsupported.status_code == 422
 
 
-def test_default_cloud_provider_supplies_model_id():
+@pytest.mark.parametrize("missing", ["provider", "model", "workspace_path"])
+def test_session_creation_requires_explicit_setup(sample_workspace, missing):
+    body = session_payload(sample_workspace)
+    del body[missing]
     with TestClient(create_app()) as client:
-        response = client.post("/sessions", json={})
-        assert response.status_code == 201
-        assert response.json()["provider"] == "deepseek"
-        assert response.json()["model"] == DEFAULT_MODEL
+        response = client.post("/sessions", json=body)
+        assert response.status_code == 422
+        assert any(error["loc"] == ["body", missing] for error in response.json()["detail"])
 
 
-def test_create_session_with_repo(tmp_path: Path) -> None:
-    repo = tmp_path / "workspace"
-    repo.mkdir()
-    sha = commit_repo(repo)
-    app = create_app()
-
-    with TestClient(app) as client:
-        response = client.post(
-            "/sessions",
-            json={"repo": str(repo), "baseline_sha": sha, "provider": "deepseek", "model": DEFAULT_MODEL},
-        )
-        assert response.status_code == 201
-        body = response.json()
-        assert body["workspace"] != str(repo.resolve())
-        assert Path(body["workspace"]).is_dir()
-        assert body["source_repo"] == str(repo.resolve())
-        assert body["baseline_sha"] == sha
-        assert body["model"] == DEFAULT_MODEL
-
-
-def test_create_session_rejects_bad_repo(tmp_path: Path) -> None:
-    app = create_app()
-
-    with TestClient(app) as client:
-        response = client.post(
-            "/sessions",
-            json={"repo": str(tmp_path / "missing"), "baseline_sha": "0" * 40},
-        )
+@pytest.mark.parametrize(("name", "detail"), [
+    ("missing", "does not exist"),
+    ("file.txt", "must be a directory"),
+])
+def test_create_session_rejects_invalid_workspace(tmp_path: Path, name, detail) -> None:
+    (tmp_path / "file.txt").touch()
+    with TestClient(create_app()) as client:
+        response = client.post("/sessions", json=session_payload(tmp_path / name))
         assert response.status_code == 400
-        assert "does not exist" in response.json()["detail"]
+        assert detail in response.json()["detail"]
 
 
 def test_workspace_path_search_limits_matches_and_can_include_folders(tmp_path: Path) -> None:
@@ -287,18 +269,17 @@ def test_workspace_path_search_limits_matches_and_can_include_folders(tmp_path: 
     (repo / ".gitignore").write_text("runtime-ignored.py\n")
     (repo / "src" / "runtime").touch()
     (repo / "src" / "[slug].py").touch()
-    sha = commit_repo(repo)
+    commit_repo(repo)
 
     with TestClient(create_app()) as client:
-        response = client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha})
+        response = client.post("/sessions", json=session_payload(repo))
         assert response.status_code == 201
         session = response.json()
         workspace = Path(session["workspace"])
-        (repo / "runtime-source-only.py").touch()
         (workspace / "runtime-ignored.py").touch()
         for index in range(12):
             (workspace / f"runtime-{index:02}.py").touch()
-        outside = repo / "runtime-outside.py"
+        outside = tmp_path / "runtime-outside.py"
         outside.touch()
         (workspace / "runtime-link.py").symlink_to(outside)
 
@@ -316,14 +297,15 @@ def test_workspace_path_search_limits_matches_and_can_include_folders(tmp_path: 
         assert client.get(route, params={"query": "[slug"}).json()[0] == "src/[slug].py"
 
 
-def test_workspace_path_search_tracks_live_changes_in_each_worktree(tmp_path: Path) -> None:
+def test_workspace_path_search_tracks_live_changes_in_separate_workspaces(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "existing.py").touch()
-    sha = commit_repo(repo)
+    other = tmp_path / "other"
+    other.mkdir()
     with TestClient(create_app()) as client:
-        first = client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha}).json()
-        second = client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha}).json()
+        first = client.post("/sessions", json=session_payload(repo)).json()
+        second = client.post("/sessions", json=session_payload(other)).json()
         first_workspace = Path(first["workspace"])
         first_route = f"/sessions/{first['id']}/files/search"
         second_route = f"/sessions/{second['id']}/files/search"
@@ -364,13 +346,12 @@ def test_delete_session_removes_persisted_history_only(tmp_path: Path) -> None:
     workspace.mkdir()
     source = workspace / "main.py"
     source.write_text("print('keep me')\n")
-    sha = commit_repo(workspace)
     app = create_app()
     with TestClient(app) as client:
-        session = client.post("/sessions", json={"repo": str(workspace), "baseline_sha": sha}).json()
+        session = client.post("/sessions", json=session_payload(workspace)).json()
         sid = session["id"]
-        survivor = client.post("/sessions", json={}).json()["id"]
-        transcript = app.state.transcripts.open_session(workspace_root=session["source_repo"], session_id=sid)
+        survivor = client.post("/sessions", json=session_payload(workspace)).json()["id"]
+        transcript = app.state.transcripts.open_session(workspace_root=session["workspace"], session_id=sid)
         message = Message(role=RoleEnum.USER, content="Private conversation")
         transcript.append(SessionEvent(
             type=SessionEventType.USER_MESSAGE,
@@ -392,18 +373,18 @@ def test_delete_session_removes_persisted_history_only(tmp_path: Path) -> None:
         assert client.get(f"/sessions/{survivor}").status_code == 200
 
 
-def test_delete_missing_session_returns_404() -> None:
+def test_delete_missing_session_returns_404(sample_workspace) -> None:
     with TestClient(create_app()) as client:
         assert client.delete("/sessions/missing").status_code == 404
-        sid = client.post("/sessions", json={}).json()["id"]
+        sid = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
         assert client.delete(f"/sessions/{sid}").status_code == 204
         assert client.delete(f"/sessions/{sid}").status_code == 404
 
 
-def test_delete_busy_session_is_rejected_until_run_ends() -> None:
+def test_delete_busy_session_is_rejected_until_run_ends(sample_workspace) -> None:
     app = create_app()
     with TestClient(app) as client:
-        sid = client.post("/sessions", json={}).json()["id"]
+        sid = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
         assert app.state.sessions.begin_run(sid)
         response = client.delete(f"/sessions/{sid}")
         assert response.status_code == 409
@@ -413,10 +394,10 @@ def test_delete_busy_session_is_rejected_until_run_ends() -> None:
         assert client.delete(f"/sessions/{sid}").status_code == 204
 
 
-def test_delete_before_run_claim_cannot_resurrect_session(monkeypatch) -> None:
+def test_delete_before_run_claim_cannot_resurrect_session(monkeypatch, sample_workspace) -> None:
     app = create_app()
     with TestClient(app) as client:
-        sid = client.post("/sessions", json={}).json()["id"]
+        sid = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
         store = app.state.sessions
         original_begin_run = store.begin_run
 
@@ -431,16 +412,15 @@ def test_delete_before_run_claim_cannot_resurrect_session(monkeypatch) -> None:
         assert sid not in store._busy
 
 
-def test_session_transcripts_use_original_repo_and_delete_with_session(tmp_path):
+def test_session_transcripts_use_selected_workspace_and_delete_with_session(tmp_path):
     from harness.session_events import workspace_id
     from harness.session_events.transcript import Transcript
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    sha = commit_repo(repo)
     app = create_app()
     with TestClient(app) as client:
-        body = {"repo": str(repo), "baseline_sha": sha}
+        body = session_payload(repo)
         first = client.post("/sessions", json=body).json()
         second = client.post("/sessions", json=body).json()
         directory = app.state.transcripts.data_root / "workspaces" / workspace_id(repo) / "sessions"
@@ -449,9 +429,7 @@ def test_session_transcripts_use_original_repo_and_delete_with_session(tmp_path)
         assert len(events) == 1
         assert events[0].type == "session_started"
         assert events[0].payload["session_id"] == first["id"]
-        assert events[0].payload["source_repo"] == str(repo.resolve())
         assert events[0].payload["workspace"] == first["workspace"]
-        assert events[0].payload["baseline_sha"] == sha
         assert not path.is_relative_to(repo)
         second_path = directory / second["id"] / "transcript.jsonl"
         assert second_path.exists()
@@ -464,30 +442,20 @@ def test_session_transcripts_use_original_repo_and_delete_with_session(tmp_path)
         assert second_path.exists()
 
 
-def test_unbound_session_has_start_event():
-    from harness.session_events.transcript import Transcript
-
-    app = create_app()
-    with TestClient(app) as client:
-        response = client.post("/sessions", json={})
-        assert response.status_code == 201
-        sid = response.json()["id"]
-        path = app.state.transcripts.data_root / "unbound" / "sessions" / sid / "transcript.jsonl"
-        assert Transcript(path).read_events()[0].payload["source_repo"] is None
-
-
-def test_transcript_write_failure_does_not_create_session_or_leave_worktree(tmp_path, monkeypatch):
+def test_transcript_write_failure_does_not_create_session_or_change_workspace(tmp_path, monkeypatch):
     from harness.session_events.transcript import Transcript
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    sha = commit_repo(repo)
+    source = repo / "keep.txt"
+    source.write_text("keep me")
+
     def fail(*args, **kwargs):
         raise OSError("disk full")
     monkeypatch.setattr(Transcript, "append", fail)
     app = create_app()
     with TestClient(app, raise_server_exceptions=False) as client:
-        response = client.post("/sessions", json={"repo": str(repo), "baseline_sha": sha})
+        response = client.post("/sessions", json=session_payload(repo))
         assert response.status_code == 500
         assert not list(app.state.transcripts.data_root.rglob("transcript.jsonl"))
-        assert not list((app.state.transcripts.data_root / "worktrees").iterdir())
+        assert source.read_text() == "keep me"

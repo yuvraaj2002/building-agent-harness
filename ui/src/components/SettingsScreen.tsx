@@ -99,10 +99,6 @@ export function SettingsScreen({ theme, setTheme, access, accessTitle, onClose }
                 <div className="preference-group">
                   <div className="preference-row"><span className="access-copy"><strong>Workspace tools</strong>
                     <small>File and Git inspection are available when a workspace is attached.</small></span></div>
-                  <div className="preference-row"><span className="access-copy"><strong>Editing</strong>
-                    <small>Harness enables edits in managed session worktrees.</small></span></div>
-                  <div className="preference-row"><span className="access-copy"><strong>Project checks</strong>
-                    <small>Configured checks can run in managed worktrees when available.</small></span></div>
                 </div>
                 <p className="preferences-note"><Laptop size={15} />Access is determined by the current session.</p>
               </section>

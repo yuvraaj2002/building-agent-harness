@@ -1,6 +1,11 @@
 from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
+from harness.providers import DEFAULT_MODEL
+
+
+def session_payload(workspace):
+    return {"provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace)}
 
 
 def test_delete_workspace_preserves_files_and_other_chats(tmp_path):
@@ -12,9 +17,9 @@ def test_delete_workspace_preserves_files_and_other_chats(tmp_path):
     other.mkdir()
     app = create_app()
     with TestClient(app) as client:
-        first = client.post("/sessions", json={"repo": str(workspace)}).json()["id"]
-        second = client.post("/sessions", json={"repo": str(workspace)}).json()["id"]
-        unrelated = client.post("/sessions", json={"repo": str(other)}).json()["id"]
+        first = client.post("/sessions", json=session_payload(workspace)).json()["id"]
+        second = client.post("/sessions", json=session_payload(workspace)).json()["id"]
+        unrelated = client.post("/sessions", json=session_payload(other)).json()["id"]
         first_directory = app.state.sessions.open_transcript(first).path.parent
         second_directory = app.state.sessions.open_transcript(second).path.parent
         response = client.delete("/workspaces", params={"path": str(workspace)})
@@ -32,8 +37,8 @@ def test_delete_workspace_rejects_active_runs_before_deleting(tmp_path):
     workspace.mkdir()
     app = create_app()
     with TestClient(app) as client:
-        first = client.post("/sessions", json={"repo": str(workspace)}).json()["id"]
-        second = client.post("/sessions", json={"repo": str(workspace)}).json()["id"]
+        first = client.post("/sessions", json=session_payload(workspace)).json()["id"]
+        second = client.post("/sessions", json=session_payload(workspace)).json()["id"]
         assert app.state.sessions.begin_run(second)
         try:
             assert client.delete("/workspaces", params={"path": str(workspace)}).status_code == 409

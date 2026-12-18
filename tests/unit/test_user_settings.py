@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
+from harness.providers import DEFAULT_MODEL
 from harness.api.schemas.sessions import CreateMessageRequest
 from harness.enums import RoleEnum
 from harness.runtime import AgentRuntime
@@ -50,7 +51,7 @@ def test_message_payload_does_not_accept_limits():
             CreateMessageRequest.model_validate({"content": "Hello", field: 2})
 
 
-def test_turn_uses_saved_limits(settings_file, monkeypatch):
+def test_turn_uses_saved_limits(settings_file, monkeypatch, sample_workspace):
     SettingsStore().save(HarnessSettings(agent=AgentSettings(max_steps=3, max_run_seconds=45)))
     captured = []
 
@@ -66,7 +67,7 @@ def test_turn_uses_saved_limits(settings_file, monkeypatch):
 
     monkeypatch.setattr("harness.api.services.session_runs.build_runtime_for_session", build)
     with TestClient(create_app()) as client:
-        session_id = client.post("/sessions", json={}).json()["id"]
+        session_id = client.post("/sessions", json={"provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(sample_workspace)}).json()["id"]
         response = client.post(f"/sessions/{session_id}/messages", json={"content": "Hello"})
         assert response.status_code == 200
         assert captured == [(3, 45)]

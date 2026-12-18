@@ -35,8 +35,6 @@ export interface ApiSession {
   updated_at: string;
   model: string | null;
   workspace: string | null;
-  source_repo: string | null;
-  baseline_sha: string | null;
   context?: ContextSnapshot | null;
   input_tokens: number;
   output_tokens: number;

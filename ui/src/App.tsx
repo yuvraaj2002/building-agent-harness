@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bot,
-  GitCommitHorizontal,
   ArrowRight,
   ChevronRight,
   CircleAlert,
@@ -250,18 +249,13 @@ export default function App() {
     || (pendingSteer?.status === "Delivery unknown" && !canSteer);
   const texture = useRef<HTMLDivElement>(null);
   const empty = !session?.messages.length;
-  const currentRepo = session?.source_repo || session?.workspace || preferences.repo;
+  const currentRepo = session?.workspace || preferences.repo;
   const currentModel = session?.model || preferences.model;
   const chatSessions = sessions.filter((item) => item.workspace || item.messages.length);
-  const managedWorkspace = Boolean(
-    session?.source_repo && session.baseline_sha && session.workspace && session.workspace !== session.source_repo,
-  );
-  const access = !session?.workspace ? "No workspace" : managedWorkspace ? "Full access" : "Read only";
-  const accessTitle = !session?.workspace
-    ? "Choose a workspace to start."
-    : managedWorkspace
-      ? "Tools can edit files and run configured checks inside the session worktree."
-      : "Read-only tools for this workspace.";
+  const access = session?.workspace ? "Read only" : "No workspace";
+  const accessTitle = session?.workspace
+    ? "Read-only tools for this workspace."
+    : "Choose a workspace to start.";
 
   useEffect(() => {
     saveCollapsedWorkspaces(collapsedWorkspaces);
@@ -492,7 +486,7 @@ export default function App() {
             deleteDisabled={pickingWorkspace}
             onSelect={(id) => {
               const picked = sessions.find((item) => item.id === id);
-              expandWorkspace(picked?.source_repo || picked?.workspace);
+              expandWorkspace(picked?.workspace);
               harness.selectSession(id);
               setDraftInput("");
               setNavOpen(false);
@@ -534,11 +528,6 @@ export default function App() {
                 <span className="breadcrumb-workspace" title={currentRepo}>{repoName(currentRepo)}</span>
                 <ChevronRight size={13} className="muted" />
                 <span className="breadcrumb-chat">{empty ? "New chat" : session.title}</span>
-                {session.baseline_sha && (
-                  <span className="working-copy topbar-commit" title={`Base commit ${session.baseline_sha}`}>
-                    <GitCommitHorizontal size={13} /> <code>{session.baseline_sha.slice(0, 8)}</code>
-                  </span>
-                )}
               </>
             ) : <span className="breadcrumb-workspace">Workspace setup</span>}
           </div>
@@ -768,7 +757,7 @@ export default function App() {
           onClose={() => setDeleteWorkspaceTarget(null)}
           onDelete={async () => {
             const deleted = await harness.removeWorkspace(deleteWorkspaceTarget);
-            if (deleted && (session?.source_repo || session?.workspace) === deleteWorkspaceTarget) setDraftInput("");
+            if (deleted && session?.workspace === deleteWorkspaceTarget) setDraftInput("");
             if (deleted && preferences.repo === deleteWorkspaceTarget) {
               const updated = { ...preferences, repo: "" };
               setPreferences(updated);

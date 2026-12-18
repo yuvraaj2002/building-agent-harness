@@ -66,10 +66,8 @@ def test_groq_streams_a_tool_call_reasoning_and_usage():
 @pytest.mark.parametrize("adapter,model", [
     (OpenRouterModel, "example/reasoning:free"), (DeepSeekModel, "deepseek-flash"),
 ])
-def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, tmp_path, adapter, model):
+def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, tmp_path, adapter, model, sample_workspace):
     monkeypatch.setenv("HARNESS_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("HARNESS_PROVIDER", adapter.provider)
-    monkeypatch.setenv("HARNESS_MODEL", model)
     monkeypatch.setenv(adapter.api_key_env, "test-key")
     executed = []
     requests = []
@@ -117,7 +115,7 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
             original_init(self, client=upstream, **kwargs)
         monkeypatch.setattr(adapter, "__init__", use_fixture)
         with TestClient(create_app()) as client:
-            created = client.post("/sessions", json={})
+            created = client.post("/sessions", json={"provider": adapter.provider, "model": model, "workspace_path": str(sample_workspace)})
             assert created.status_code == 201, created.text
             path = "/sessions/" + created.json()["id"]
             response = client.post(f"{path}/messages", json={"content": "Echo both values."})

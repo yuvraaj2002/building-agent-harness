@@ -68,8 +68,6 @@ export interface Session {
   title: string;
   model: string;
   workspace?: string;
-  source_repo?: string;
-  baseline_sha?: string;
   context?: ContextSnapshot | null;
   input_tokens: number;
   output_tokens: number;
