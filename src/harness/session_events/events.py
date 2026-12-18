@@ -55,29 +55,34 @@ class SessionEventHandler:
 
     def emit(self, event: RuntimeEvent) -> None:
         with self._lock:
-            if self.failed:
-                assert self._failure is not None
+            if self._failure is not None:
                 raise self._failure
             # Snapshot mutable message/tool dictionaries at emission time.
             event = event.model_copy(deep=True)
             transient = event.type in {SessionEventType.THINKING, SessionEventType.ASSISTANT} and "delta" in event.data
             if not transient:
-                tool_id = event.data.get("tool_call_id")
-                if event.type == SessionEventType.TOOL_CALL:
-                    tool_id = event.data.get("id")
-                record = SessionEvent(
-                    type=event.type, session_id=self.session_id, run_id=self.run_id,
-                    turn_id=self.run_id, tool_call_id=tool_id, payload=event.data,
-                )
-                try:
-                    self.transcript.append(record)
-                except Exception as exc:
-                    self.failed = True
-                    self._failure = TranscriptRecordingError(f"Transcript recording failed: {exc}")
-                    raise self._failure from exc
+                self._record(event)
             ui_event = self.to_ui_event(event)
             if self.forward is not None and ui_event is not None:
                 self.forward(ui_event)
+
+    def _record(self, event: RuntimeEvent) -> None:
+        """Persist one event, remembering any failure to block later writes."""
+        tool_id_key = "id" if event.type == SessionEventType.TOOL_CALL else "tool_call_id"
+        record = SessionEvent(
+            type=event.type,
+            session_id=self.session_id,
+            run_id=self.run_id,
+            turn_id=self.run_id,
+            tool_call_id=event.data.get(tool_id_key),
+            payload=event.data,
+        )
+        try:
+            self.transcript.append(record)
+        except Exception as exc:
+            self.failed = True
+            self._failure = TranscriptRecordingError(f"Transcript recording failed: {exc}")
+            raise self._failure from exc
 
     @staticmethod
     def to_ui_event(event: RuntimeEvent) -> RuntimeEvent | None:
@@ -92,9 +97,12 @@ class SessionEventHandler:
         }:
             return None
         if event.type == SessionEventType.ASSISTANT_MESSAGE:
-            if event.data.get("final_response"):
-                return RuntimeEvent(type=SessionEventType.ASSISTANT, data={"content": event.data["message"]["content"]})
-            return None
+            if not event.data.get("final_response"):
+                return None
+            return RuntimeEvent(
+                type=SessionEventType.ASSISTANT,
+                data={"content": event.data["message"]["content"]},
+            )
         if event.type == SessionEventType.TOOL_RESULT:
             # Complete message snapshots are for persistence, not the SSE contract.
             return RuntimeEvent(type=event.type, data={
@@ -104,8 +112,10 @@ class SessionEventHandler:
 
     def finish_error(self, error: BaseException, done_payload: dict) -> None:
         """Record ordinary errors; bypass broken recording only for emergency delivery."""
-        events = [RuntimeEvent(type=SessionEventType.ERROR, data={"message": str(error)}),
-                  RuntimeEvent(type=SessionEventType.DONE, data=done_payload)]
+        events = [
+            RuntimeEvent(type=SessionEventType.ERROR, data={"message": str(error)}),
+            RuntimeEvent(type=SessionEventType.DONE, data=done_payload),
+        ]
         for event in events:
             try:
                 self.emit(event)

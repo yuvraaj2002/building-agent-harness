@@ -114,8 +114,6 @@ class SessionStore:
         model: str | None = None,
         provider: str = "deepseek",
         workspace: str | None = None,
-        source_repo: str | None = None,
-        baseline_sha: str | None = None,
         session_id: str | None = None,
     ) -> Session:
         session = Session(
@@ -123,14 +121,12 @@ class SessionStore:
             model=model,
             provider=provider,
             workspace=workspace,
-            source_repo=source_repo,
-            baseline_sha=baseline_sha,
         )
         with self._lock:
             if self.transcripts.find_session(session.id) is not None:
                 raise FileExistsError(f"Session already exists: {session.id}")
             transcript = self.transcripts.open_session(
-                workspace_root=source_repo or workspace, session_id=session.id,
+                workspace_root=workspace, session_id=session.id,
             )
             handler = SessionEventHandler(transcript, session_id=session.id)
             try:
@@ -145,7 +141,14 @@ class SessionStore:
     def get(self, session_id: str) -> Session | None:
         with self._lock:
             transcript = self.transcripts.find_session(session_id)
-            return replay_session(transcript, session_id) if transcript is not None else None
+            return self._replay(transcript, session_id)
+
+    @staticmethod
+    def _replay(transcript: Transcript | None, session_id: str) -> Session | None:
+        """Treat a missing transcript as a missing session."""
+        if transcript is None:
+            return None
+        return replay_session(transcript, session_id)
 
     def open_transcript(self, session_id: str) -> Transcript:
         """Access the existing event file even when its workspace was moved."""
@@ -179,11 +182,10 @@ class SessionStore:
         with self._lock:
             self._ensure_idle(session_id)
             transcript = self.transcripts.find_session(session_id)
-            if transcript is None:
-                return None
-            session = replay_session(transcript, session_id)
+            session = self._replay(transcript, session_id)
             if session is None:
                 return None
+            assert transcript is not None
             session.messages = []
             session.context = None
             session.input_tokens = 0
@@ -199,9 +201,7 @@ class SessionStore:
         with self._lock:
             self._ensure_idle(session_id)
             transcript = self.transcripts.find_session(session_id)
-            if transcript is None:
-                return None
-            session = replay_session(transcript, session_id)
+            session = self._replay(transcript, session_id)
             if session is None:
                 return None
             selected_model = normalize_model_id(session.provider, model)

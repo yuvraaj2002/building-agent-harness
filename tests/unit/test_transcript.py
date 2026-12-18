@@ -52,3 +52,27 @@ def test_reject_workspace_storage_and_session_traversal(tmp_path):
         TranscriptStore(tmp_path / "data").open_session(workspace_root=tmp_path, session_id="s")
     with pytest.raises(ValueError, match="safe identifier"):
         TranscriptStore(tmp_path).open_session(workspace_root=tmp_path, session_id="../escape")
+
+
+def test_reset_replaces_history_and_leaves_no_temporary_file(tmp_path):
+    store = TranscriptStore(tmp_path / "data")
+    transcript = store.open_session(workspace_root=None, session_id="session-1")
+    transcript.append(TranscriptEvent(type="user_message", payload={"content": "old"}))
+    header = TranscriptEvent(type="session_started", payload={"session_id": "session-1"})
+
+    transcript.reset(header)
+
+    assert transcript.read_events() == [header]
+    assert list(transcript.path.parent.glob(".transcript-*")) == []
+
+
+def test_workspace_lookup_does_not_require_existing_directory(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = TranscriptStore(tmp_path / "data")
+    transcript = store.open_session(workspace_root=workspace, session_id="session-1")
+    workspace.rmdir()
+
+    found = store.workspace_transcripts(workspace)
+
+    assert found["session-1"].path == transcript.path

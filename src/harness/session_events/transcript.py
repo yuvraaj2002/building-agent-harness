@@ -30,6 +30,7 @@ from harness.session_events.events import SessionEvent
 
 # Compatibility name for callers and existing JSONL records.
 TranscriptEvent = SessionEvent
+_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 
 def application_data_dir() -> Path:
@@ -57,7 +58,7 @@ class Transcript:
     """Append complete JSONL events; Unix file locking coordinates writers.
 
     An incomplete final line blocks appends rather than silently losing evidence.
-    No transcript content is truncated or rewritten by this module.
+    Only explicit clear/reset operations discard history.
     """
 
     def __init__(self, path: Path) -> None:
@@ -104,18 +105,18 @@ class Transcript:
 
     def reset(self, header: TranscriptEvent) -> None:
         """Replace history atomically with a fresh session header."""
-        with NamedTemporaryFile(
+        stream = NamedTemporaryFile(
             dir=self.path.parent, prefix=".transcript-", delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
-            try:
+        )
+        temporary = Path(stream.name)
+        try:
+            with stream:
                 stream.write((header.model_dump_json() + "\n").encode("utf-8"))
                 stream.flush()
                 os.fsync(stream.fileno())
-                stream.close()
-                temporary.replace(self.path)
-            finally:
-                temporary.unlink(missing_ok=True)
+            temporary.replace(self.path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def read_events(self) -> list[TranscriptEvent]:
         """Read complete events under a shared lock; never repair partial data."""
@@ -136,26 +137,35 @@ class Transcript:
 
 class TranscriptStore:
     def __init__(self, data_root: str | Path | None = None) -> None:
-        self.data_root = Path(data_root).expanduser().resolve() if data_root is not None else application_data_dir()
+        if data_root is None:
+            self.data_root = application_data_dir()
+        else:
+            self.data_root = Path(data_root).expanduser().resolve()
 
     def session_path(self, *, workspace_root: str | Path | None, session_id: str) -> Path:
         """Resolve a transcript location without creating files or requiring a live repo."""
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", session_id):
+        if not _SESSION_ID.fullmatch(session_id):
             raise ValueError("session_id must be a safe identifier of at most 128 characters")
-        namespace = self.data_root / "unbound"
-        if workspace_root is not None:
-            root = Path(workspace_root).expanduser().resolve()
-            if self.data_root.is_relative_to(root):
-                raise ValueError("transcript data directory must be outside the workspace")
-            identity = hashlib.sha256(os.fsencode(str(root))).hexdigest()
-            namespace = self.data_root / "workspaces" / identity
-        return namespace / "sessions" / session_id / "transcript.jsonl"
+        return self._sessions_directory(workspace_root) / session_id / "transcript.jsonl"
+
+    def _sessions_directory(self, workspace_root: str | Path | None) -> Path:
+        """Choose the storage namespace without requiring the workspace to exist."""
+        if workspace_root is None:
+            return self.data_root / "unbound" / "sessions"
+
+        root = Path(workspace_root).expanduser().resolve()
+        if self.data_root.is_relative_to(root):
+            raise ValueError("transcript data directory must be outside the workspace")
+        identity = hashlib.sha256(os.fsencode(str(root))).hexdigest()
+        return self.data_root / "workspaces" / identity / "sessions"
 
     def open_session(self, *, workspace_root: str | Path | None, session_id: str) -> Transcript:
         """Create or reopen a transcript. None selects the unbound-session namespace."""
         path = self.session_path(workspace_root=workspace_root, session_id=session_id)
-        if workspace_root is not None and not Path(workspace_root).expanduser().resolve(strict=True).is_dir():
-            raise ValueError("workspace_root must be a directory")
+        if workspace_root is not None:
+            workspace = Path(workspace_root).expanduser().resolve(strict=True)
+            if not workspace.is_dir():
+                raise ValueError("workspace_root must be a directory")
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         descriptor = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
         os.close(descriptor)
@@ -171,13 +181,16 @@ class TranscriptStore:
         paths = [path for path in (unbound, *bound) if path.is_file()]
         if len(paths) > 1:
             raise ValueError(f"Multiple transcripts for session {session_id}")
-        return Transcript(paths[0]) if paths else None
+        if not paths:
+            return None
+        return Transcript(paths[0])
 
     def workspace_transcripts(self, workspace_root: str | Path) -> dict[str, Transcript]:
         """Find session transcripts for a workspace, even if its folder moved or disappeared."""
-        sessions = self.session_path(workspace_root=workspace_root, session_id="placeholder").parent.parent
-        return {
-            path.parent.name: Transcript(path)
-            for path in sessions.glob("*/transcript.jsonl")
-            if path.is_file() and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", path.parent.name)
-        }
+        sessions = self._sessions_directory(workspace_root)
+        transcripts = {}
+        for path in sessions.glob("*/transcript.jsonl"):
+            session_id = path.parent.name
+            if path.is_file() and _SESSION_ID.fullmatch(session_id):
+                transcripts[session_id] = Transcript(path)
+        return transcripts
