@@ -125,7 +125,7 @@ Unmeasured, and failed requests show Retry. Close with Escape or the close contr
 Context meters no longer appear below responses or the composer.
 
 Type `/clear` and press Enter to clear the current session's messages and its
-`transcript.jsonl` contents while retaining the session and workspace. The UI
+`events.jsonl` contents while retaining the session and workspace. The UI
 asks for confirmation and calls `POST /sessions/{session_id}/clear`; a session
 with a run in progress cannot be cleared.
 

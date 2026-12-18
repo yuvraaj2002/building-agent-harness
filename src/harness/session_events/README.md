@@ -35,7 +35,7 @@ recovery; the module never truncates them. Read operations validate stored event
 The API uses one transcript per session as its durable store. Direct sessions
 use the selected directory for workspace identity, with or without Git.
 Isolated sessions use the source repository. Sessions without a workspace use
-`<data-root>/unbound/sessions/<session-id>/transcript.jsonl`.
+`<data-root>/unbound/sessions/<session-id>/events.jsonl`.
 
 On reopen, the session store replays the transcript to restore metadata,
 messages, context, and usage. Replay reads recorded tool outcomes without

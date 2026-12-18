@@ -77,9 +77,8 @@ def recover_recorded_suffix(session: Session, events: list[SessionEvent]) -> Non
 def session_imports(database: Path, transcripts: TranscriptStore) -> list[tuple[Path, Session]]:
     existing = {}
     for namespace in ("unbound", "workspaces/*"):
-        for name in ("events.jsonl", "transcript.jsonl"):
-            for path in transcripts.data_root.glob(f"{namespace}/sessions/*/{name}"):
-                existing.setdefault(path.parent.name, set()).add(path)
+        for path in transcripts.data_root.glob(f"{namespace}/sessions/*/events.jsonl"):
+            existing.setdefault(path.parent.name, set()).add(path)
     imports = []
     for session in read_legacy_sessions(database):
         path = transcripts.session_path(

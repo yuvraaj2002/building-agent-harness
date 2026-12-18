@@ -62,7 +62,7 @@ class TranscriptStore:
         """Resolve a transcript location without creating files or requiring a live repo."""
         if not _SESSION_ID.fullmatch(session_id):
             raise ValueError("session_id must be a safe identifier of at most 128 characters")
-        return _event_path(self._sessions_directory(workspace_root) / session_id)
+        return self._sessions_directory(workspace_root) / session_id / "events.jsonl"
 
     def _sessions_directory(self, workspace_root: str | Path | None) -> Path:
         """Choose the storage namespace without requiring the workspace to exist."""
@@ -109,7 +109,7 @@ class TranscriptStore:
             unbound = self.session_path(workspace_root=None, session_id=session_id)
         except ValueError:
             return None
-        bound = (_event_path(folder) for folder in self.data_root.glob(f"workspaces/*/sessions/{session_id}"))
+        bound = self.data_root.glob(f"workspaces/*/sessions/{session_id}/events.jsonl")
         paths = [path for path in (unbound, *bound) if path.is_file()]
         if len(paths) > 1:
             raise ValueError(f"Multiple transcripts for session {session_id}")
@@ -121,15 +121,8 @@ class TranscriptStore:
         """Find session transcripts for a workspace, even if its folder moved or disappeared."""
         sessions = self._sessions_directory(workspace_root)
         transcripts = {}
-        for folder in sessions.glob("*"):
-            path = _event_path(folder)
+        for path in sessions.glob("*/events.jsonl"):
             session_id = path.parent.name
             if path.is_file() and _SESSION_ID.fullmatch(session_id):
                 transcripts[session_id] = Transcript(path)
         return transcripts
-
-
-def _event_path(folder: Path) -> Path:
-    current = folder / "events.jsonl"
-    old = folder / "transcript.jsonl"
-    return old if not current.exists() and old.is_file() else current
