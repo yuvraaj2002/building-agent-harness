@@ -4,13 +4,16 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 
 from harness.api.deps import get_session_store, get_workspace_path_search
-from harness.api.services import files
-from harness.api.services.workspace_changes import workspace_changes
-from harness.api.services.workspace_diff import workspace_file_diff
+from harness.api.services.files import WorkspaceFileService
+from harness.api.services.workspace_changes import WorkspaceChangesService
+from harness.api.services.workspace_diff import WorkspaceDiffService
 from harness.api.store import SessionStore
 from harness.workspaces.path_search import WorkspacePathSearch
 
 router = APIRouter(prefix="/sessions", tags=["files"])
+file_service = WorkspaceFileService()
+changes_service = WorkspaceChangesService()
+diff_service = WorkspaceDiffService()
 
 
 @router.get("/{session_id}/files/changes")
@@ -19,7 +22,7 @@ def list_workspace_changes(
     store: SessionStore = Depends(get_session_store),
 ) -> dict:
     """List changed workspace files relative to Git HEAD."""
-    return workspace_changes(session_id, store)
+    return changes_service.list(session_id, store)
 
 
 @router.get("/{session_id}/files/diff")
@@ -29,7 +32,7 @@ def get_workspace_file_diff(
     store: SessionStore = Depends(get_session_store),
 ) -> dict:
     """Return the diff for one workspace file."""
-    return workspace_file_diff(session_id, store, path)
+    return diff_service.get(session_id, store, path)
 
 
 @router.get("/{session_id}/files")
@@ -40,7 +43,7 @@ def workspace_files(
     preview: bool = False,
     store: SessionStore = Depends(get_session_store),
 ) -> dict:
-    return files.read_workspace_files(session_id, store, path, offset, preview)
+    return file_service.read(session_id, store, path, offset, preview)
 
 
 @router.get("/{session_id}/files/image", responses={
@@ -56,7 +59,7 @@ def workspace_image(
     store: SessionStore = Depends(get_session_store),
 ) -> FileResponse:
     """Serve a workspace image inline for the read-only file viewer."""
-    target, media_type = files.resolve_workspace_image(session_id, store, path)
+    target, media_type = file_service.resolve_image(session_id, store, path)
     return FileResponse(
         target,
         media_type=media_type,
@@ -78,4 +81,4 @@ def search_workspace_paths(
     path_search: WorkspacePathSearch = Depends(get_workspace_path_search),
 ) -> list[str]:
     """Find paths by name or relative path in the session's watched FFF index."""
-    return files.find_workspace_paths(session_id, store, path_search, query, limit, include_directories)
+    return file_service.search(session_id, store, path_search, query, limit, include_directories)

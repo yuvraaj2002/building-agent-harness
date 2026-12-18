@@ -10,11 +10,14 @@ from harness.api.schemas.sessions import (
     CreateSessionRequest,
     UpdateSessionRequest,
 )
-from harness.api.services import session_runs, sessions
+from harness.api.services.session_runs import SessionRunService
+from harness.api.services.sessions import SessionService
 from harness.api.store import SessionInUseError, SessionStore
 from harness.types import Session
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
+session_service = SessionService()
+session_run_service = SessionRunService()
 
 
 @router.post("", response_model=Session, status_code=status.HTTP_201_CREATED)
@@ -23,7 +26,7 @@ def create_session(
     store: SessionStore = Depends(get_session_store),
 ) -> Session:
     """Create a session, its worktree (if bound), and a durable start event."""
-    return sessions.create_session(body, store)
+    return session_service.create(body, store)
 
 
 @router.get("/{session_id}", response_model=Session)
@@ -99,7 +102,7 @@ def compact_session(
     session_id: str, store: SessionStore = Depends(get_session_store),
 ) -> CompactSessionResponse:
     """Summarize completed turns and return prompt measurements for both versions."""
-    return session_runs.compact_session(session_id, store)
+    return session_run_service.compact(session_id, store)
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -148,7 +151,7 @@ def post_message(
     outcome, and token usage. An in-stream failure emits `error` before `done`.
     """
     return StreamingResponse(
-        session_runs.stream_session_run(session_id, body, store),
+        session_run_service.stream(session_id, body, store),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

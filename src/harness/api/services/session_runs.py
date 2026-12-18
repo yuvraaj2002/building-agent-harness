@@ -237,3 +237,11 @@ def stream_session_run(session_id: str, body: CreateMessageRequest, store: Sessi
             disconnected.set()
 
     return event_stream()
+class SessionRunService:
+    """Class-based facade for session inference operations."""
+
+    def compact(self, session_id: str, store: SessionStore) -> CompactSessionResponse:
+        return compact_session(session_id, store)
+
+    def stream(self, session_id: str, body: CreateMessageRequest, store: SessionStore) -> Iterator[str]:
+        return stream_session_run(session_id, body, store)

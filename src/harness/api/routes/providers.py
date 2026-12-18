@@ -4,9 +4,10 @@ from fastapi import APIRouter, Response
 
 from harness.api.provider_key_guard import CredentialRoute
 from harness.api.schemas.providers import ProviderKeyStatus, SaveProviderKeyRequest, SaveProviderKeyResponse
-from harness.api.services import providers
+from harness.api.services.providers import ProviderService
 
 router = APIRouter(prefix="/providers", tags=["providers"], route_class=CredentialRoute)
+provider_service = ProviderService()
 
 
 @router.get("/keys", response_model=list[ProviderKeyStatus], responses={
@@ -19,7 +20,7 @@ def list_provider_key_statuses(response: Response) -> list[ProviderKeyStatus]:
     This endpoint returns no secret or key reference and makes no provider calls.
     """
     response.headers["Cache-Control"] = "no-store"
-    return providers.list_provider_key_statuses()
+    return provider_service.list_key_statuses()
 
 
 @router.post("/keys", response_model=SaveProviderKeyResponse, responses={
@@ -38,4 +39,4 @@ def save_provider_key(body: SaveProviderKeyRequest) -> SaveProviderKeyResponse:
     `OPENROUTER_API_KEY` or `GROQ_API_KEY` from the backend process environment.
     The response contains an opaque vault reference.
     """
-    return providers.save_provider_key(body)
+    return provider_service.save_key(body)

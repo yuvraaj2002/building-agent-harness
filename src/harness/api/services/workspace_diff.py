@@ -119,3 +119,10 @@ def workspace_file_diff(session_id: str, store: SessionStore, path: str) -> dict
         output.extend(chunk)
     result.update(kind="text", diff=output.decode("utf-8", errors="ignore"), truncated=truncated)
     return result
+
+
+class WorkspaceDiffService:
+    """Class-based facade for workspace diff operations."""
+
+    def get(self, session_id: str, store: SessionStore, path: str) -> dict:
+        return workspace_file_diff(session_id, store, path)

@@ -37,7 +37,6 @@ import { useHarness } from "./hooks/useHarness";
 import { GROQ_MODELS, readPreferences, repoName, type Preferences } from "./config";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
 
-import { inspectWorkspace, type WorkspaceInspection } from "./api/client";
 
 const suggestions = [
   {
@@ -79,32 +78,6 @@ function WorkspaceDialog({
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState("");
   const desktop = isTauri();
-  const [inspection, setInspection] = useState<WorkspaceInspection | null>(null);
-  const [inspectionError, setInspectionError] = useState("");
-  const [inspecting, setInspecting] = useState(false);
-  const [inspectionPath, setInspectionPath] = useState("");
-  const currentInspection = inspectionPath === values.repo.trim() ? inspection : null;
-  useEffect(() => {
-    let active = true;
-    const timer = window.setTimeout(() => {
-      setInspection(null);
-      setInspectionError("");
-      if (!values.repo.trim()) {
-        setInspecting(false);
-        return;
-      }
-      setInspecting(true);
-      void inspectWorkspace(values.repo.trim()).then((result) => {
-        if (active) {
-          setInspection(result);
-          setInspectionPath(values.repo.trim());
-        }
-      }).catch((err: unknown) => {
-        if (active) setInspectionError(err instanceof Error ? err.message : String(err));
-      }).finally(() => { if (active) setInspecting(false); });
-    }, 300);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [values.repo]);
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
@@ -136,10 +109,10 @@ function WorkspaceDialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (saving || !currentInspection || inspecting) return;
+          if (saving || !values.repo.trim()) return;
           setSaving(true);
           setError("");
-          void onSave({ ...values, repo: currentInspection.path }, groqModel)
+          void onSave({ ...values, repo: values.repo.trim() }, groqModel)
             .catch((err: unknown) =>
               setError(err instanceof Error ? err.message : String(err)),
             )
@@ -171,10 +144,9 @@ function WorkspaceDialog({
                     .then(async (folder) => {
                       if (!folder) return;
                       setValues((current) => ({ ...current, repo: folder }));
-                      const result = await inspectWorkspace(folder);
                       setSaving(true);
                       try {
-                        await onSave({ ...values, repo: result.path }, groqModel);
+                        await onSave({ ...values, repo: folder }, groqModel);
                       } finally {
                         setSaving(false);
                       }
@@ -207,10 +179,6 @@ function WorkspaceDialog({
           </select>
           {groqModel && <small>Groq uses the API key configured in Settings → Providers.</small>}
         </div>
-        <div className="inspection" aria-live="polite">
-          {inspecting && <p>Inspecting folder…</p>}
-          {inspectionError && <p className="field-error" role="alert">{inspectionError}</p>}
-        </div>
         {error && (
           <p className="field-error" role="alert">
             {error}
@@ -220,7 +188,7 @@ function WorkspaceDialog({
           <button type="button" className="secondary-button" disabled={saving} onClick={onClose}>
             Cancel
           </button>
-          <button className="primary-button" disabled={saving || inspecting || !currentInspection}>
+          <button className="primary-button" disabled={saving || !values.repo.trim()}>
             {saving ? "Starting…" : "Start in this folder"}
             <ArrowRight size={14} />
           </button>
@@ -408,21 +376,16 @@ export default function App() {
     try {
       const folder = await pickWorkspaceDirectory();
       if (!folder) return;
-      try {
-        const inspection = await inspectWorkspace(folder);
-        await createWorkspace({ ...preferences, repo: inspection.path }, "");
-      } catch {
-        setSelectedWorkspace(folder);
-        setWorkspaceOpen("setup");
-      }
+      await createWorkspace({ ...preferences, repo: folder }, "");
     } finally {
       setPickingWorkspace(false);
     }
   };
   const createWorkspace = async (values: Preferences, groqModel: string) => {
     if (!(await newSession({
-      repo: values.repo,
-      ...(groqModel ? { provider: "groq", model: groqModel } : {}),
+      workspace_path: values.repo,
+      provider: groqModel ? "groq" : "deepseek",
+      model: groqModel || values.model,
     }))) throw new Error("Could not create the session. Check the connection and recheck the repository before retrying.");
     expandWorkspace(values.repo);
     setDraft("");

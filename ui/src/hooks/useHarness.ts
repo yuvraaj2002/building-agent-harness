@@ -10,6 +10,7 @@ import {
   postSteer,
   mutateSteer,
   updateSessionModel,
+  type KeyProvider,
   type SessionOptions,
 } from "../api/client";
 import {
@@ -18,7 +19,7 @@ import {
   optimisticUserMessage,
   stripLeakedThinking,
 } from "../api/map";
-import { uid } from "../config";
+import { MODEL_OPTIONS, readPreferences, uid } from "../config";
 import type {
   ContextSnapshot,
   Message,
@@ -112,11 +113,15 @@ export function useHarness() {
           result.status === "fulfilled" ? [result.value] : [],
         );
         if (!chats.length) {
-          chats = [
-            mapApiSession(
-              await createSession({}),
-            ),
-          ];
+          const preferences = readPreferences();
+          if (preferences.repo) {
+            const selectedModel = MODEL_OPTIONS.find((option) => option.id === preferences.model) ?? MODEL_OPTIONS[0];
+            chats = [mapApiSession(await createSession({
+              workspace_path: preferences.repo,
+              provider: selectedModel.provider as KeyProvider,
+              model: selectedModel.id,
+            }))];
+          }
         }
         if (alive) {
           let remembered = "";
@@ -126,9 +131,7 @@ export function useHarness() {
             /* optional */
           }
           setSessions(chats);
-          setActiveId(
-            chats.find((chat) => chat.id === remembered)?.id || chats[0].id,
-          );
+          setActiveId(chats.find((chat) => chat.id === remembered)?.id || chats[0]?.id || "");
           setError(null);
         }
       } catch (err) {
@@ -722,9 +725,6 @@ export function useHarness() {
           current === sid ? (remaining[0]?.id ?? "") : current,
         );
         if (!remaining.length) {
-          // Deletion already succeeded; failure to open a replacement must not
-          // restore the deleted chat or report that its deletion failed.
-          await newSession({});
         }
       }
       return true;
@@ -751,7 +751,6 @@ export function useHarness() {
       setError(null);
       if (deleted.has(activeId)) {
         setActiveId(remaining[0]?.id ?? "");
-        if (!remaining.length) await newSession({});
       }
       return true;
     } catch (err) {

@@ -89,3 +89,13 @@ def save_provider_key(body: SaveProviderKeyRequest) -> SaveProviderKeyResponse:
     except CredentialStorageError as exc:
         raise HTTPException(502, str(exc)) from None
     return SaveProviderKeyResponse(provider=body.provider, key_ref=key_ref)
+
+
+class ProviderService:
+    """Class-based facade for provider credential operations."""
+
+    def list_key_statuses(self) -> list[ProviderKeyStatus]:
+        return list_provider_key_statuses()
+
+    def save_key(self, body: SaveProviderKeyRequest) -> SaveProviderKeyResponse:
+        return save_provider_key(body)

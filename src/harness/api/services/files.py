@@ -81,3 +81,16 @@ def find_workspace_paths(
         return path_search.search(root, needle, limit, include_directories)
     except (OSError, RuntimeError, ValueError) as exc:
         raise HTTPException(503, f"Workspace search unavailable. {exc}") from exc
+
+
+class WorkspaceFileService:
+    """Class-based facade for workspace file operations."""
+
+    def read(self, session_id: str, store: SessionStore, path: str, offset: int, preview: bool) -> dict:
+        return read_workspace_files(session_id, store, path, offset, preview)
+
+    def resolve_image(self, session_id: str, store: SessionStore, path: str) -> tuple[Path, str]:
+        return resolve_workspace_image(session_id, store, path)
+
+    def search(self, session_id: str, store: SessionStore, path_search: WorkspacePathSearch, query: str, limit: int, include_directories: bool) -> list[str]:
+        return find_workspace_paths(session_id, store, path_search, query, limit, include_directories)

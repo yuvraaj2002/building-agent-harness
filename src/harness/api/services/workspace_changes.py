@@ -82,3 +82,10 @@ def list_changes(root: Path) -> dict:
         "changes": [{"path": path, "status": kind} for path, kind in ordered[:MAX_CHANGES]],
         "truncated": len(ordered) > MAX_CHANGES,
     }
+
+
+class WorkspaceChangesService:
+    """Class-based facade for workspace change operations."""
+
+    def list(self, session_id: str, store: SessionStore) -> dict:
+        return workspace_changes(session_id, store)

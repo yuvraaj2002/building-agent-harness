@@ -60,11 +60,9 @@ export async function saveProviderKey(input: {
 }
 
 export interface SessionOptions {
-  repo?: string | null;
-  provider?: KeyProvider;
-  model?: string | null;
-  baseline_sha?: string;
-  exclude_local_changes?: boolean;
+  workspace_path: string;
+  provider: KeyProvider;
+  model: string;
 }
 
 export async function createSession(opts: SessionOptions): Promise<ApiSession> {
@@ -72,11 +70,9 @@ export async function createSession(opts: SessionOptions): Promise<ApiSession> {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      repo: opts.repo ?? null,
+      workspace_path: opts.workspace_path,
       provider: opts.provider,
-      model: opts.model ?? null,
-      baseline_sha: opts.baseline_sha ?? null,
-      exclude_local_changes: opts.exclude_local_changes ?? false,
+      model: opts.model,
     }),
   });
   if (!response.ok) throw new Error(await parseError(response));
@@ -245,23 +241,6 @@ export async function getModelContext(model: string): Promise<ModelContext> {
   );
   if (!response.ok) throw new Error(await parseError(response));
   return response.json() as Promise<ModelContext>;
-}
-
-export interface WorkspaceInspection {
-  path: string;
-  git_available: boolean;
-  is_git_repo: boolean;
-  branch: string | null;
-}
-
-export async function inspectWorkspace(path: string): Promise<WorkspaceInspection> {
-  const response = await fetch(`${API_BASE}/workspaces/inspect`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ path }),
-  });
-  if (!response.ok) throw new Error(await parseError(response));
-  return response.json() as Promise<WorkspaceInspection>;
 }
 
 export async function getSessionContext(sessionId: string): Promise<SessionContextResponse> {

@@ -1,13 +1,11 @@
 """Request and response models for session operations."""
 
-import os
-
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from harness.memory.context_compaction import ContextCompaction
-from harness.providers.registry import CLOUD_PROVIDERS, DEFAULT_MODEL, DEFAULT_PROVIDER, normalize_model_id
+from harness.providers.registry import normalize_model_id
 from harness.types import Session
 from harness.types.context import ContextSnapshot
 
@@ -15,45 +13,13 @@ from harness.types.context import ContextSnapshot
 class CreateSessionRequest(BaseModel):
     """Body for POST /sessions."""
 
-    provider: Literal["openrouter", "deepseek", "groq"] | None = Field(
-        default=None, description="Cloud provider for this session. Defaults to HARNESS_PROVIDER or DeepSeek.",
-    )
-    repo: str | None = Field(
-        default=None, min_length=1, max_length=4096,
-        description="Optional workspace directory. Supplying baseline_sha requests an isolated worktree.",
-    )
-    model: str | None = Field(
-        default=None, max_length=200,
-        description="Provider model ID. HARNESS_MODEL can supply it when the provider is omitted.",
-    )
-
-    baseline_sha: str | None = Field(
-        default=None, pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
-        description="Optional full commit SHA for an isolated Git worktree.",
-    )
-    exclude_local_changes: bool = Field(
-        default=False, strict=True,
-        description="Explicit acknowledgment that staged, unstaged and untracked changes are excluded.",
-    )
+    provider: Literal["openrouter", "deepseek", "groq"] = Field(description="Cloud provider for this session.")
+    model: str = Field(min_length=1, max_length=200, description="Provider model ID.")
+    workspace_path: str = Field(min_length=1, max_length=4096, description="Resolved workspace directory.")
 
     @model_validator(mode="after")
-    def validate_setup(self):
-        if self.provider is None:
-            provider = os.getenv("HARNESS_PROVIDER", "").strip().lower() or DEFAULT_PROVIDER
-            if provider not in CLOUD_PROVIDERS:
-                raise ValueError(f"HARNESS_PROVIDER must be one of: {', '.join(CLOUD_PROVIDERS)}.")
-            self.provider = provider
-            if self.model is None:
-                self.model = os.getenv("HARNESS_MODEL", "").strip() or (
-                    DEFAULT_MODEL if provider == DEFAULT_PROVIDER else None
-                )
-                if self.model is None:
-                    raise ValueError("Set HARNESS_MODEL to the model ID for the configured cloud provider.")
-        self.model = normalize_model_id(self.provider, self.model)
-        if self.repo is None and (self.baseline_sha is not None or self.exclude_local_changes):
-            raise ValueError("baseline_sha and exclusion approval require repo")
-        if self.exclude_local_changes and self.baseline_sha is None:
-            raise ValueError("exclusion approval requires baseline_sha")
+    def normalize_setup(self):
+        self.model = normalize_model_id(self.provider, self.model.strip())
         return self
 
 
