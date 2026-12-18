@@ -1,11 +1,16 @@
-export const DEFAULT_PROVIDER = "deepseek";
-export const DEFAULT_MODEL = "deepseek-flash";
+export const DEFAULT_PROVIDER = "openrouter";
+export const DEFAULT_MODEL = "openrouter/free";
 export const GROQ_MODELS = [
   { id: "openai/gpt-oss-20b", label: "GPT-OSS 20B", provider: "groq" },
   { id: "openai/gpt-oss-120b", label: "GPT-OSS 120B", provider: "groq" },
 ] as const;
 
 export const MODEL_OPTIONS = [
+  {
+    id: "openrouter/free",
+    label: "OpenRouter Free",
+    provider: "openrouter",
+  },
   {
     id: "deepseek-flash",
     label: "DeepSeek Flash",
@@ -27,14 +32,15 @@ export function readPreferences(): Preferences {
     const value = JSON.parse(
       localStorage.getItem("harness.preferences") || "{}",
     );
+    const savedModel = value.model === "deepseek-flash" ? DEFAULT_MODEL : value.model;
     return {
       repo:
         typeof value.repo === "string" && value.repo.trim()
           ? value.repo
           : defaults.repo,
       model:
-        typeof value.model === "string" && MODEL_OPTIONS.some((option) => option.id === value.model)
-          ? value.model
+        typeof savedModel === "string" && MODEL_OPTIONS.some((option) => option.id === savedModel)
+          ? savedModel
           : defaults.model,
     };
   } catch {

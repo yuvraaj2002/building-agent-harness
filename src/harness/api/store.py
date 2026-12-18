@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4, uuid7
 
-from harness.providers.registry import normalize_model_id
+from harness.providers.registry import DEFAULT_PROVIDER, normalize_model_id
 from harness.session_events.events import RuntimeEvent, SessionEvent, SessionEventHandler, SessionEventType
 from harness.session_events.replay import replay_session
 from harness.session_events.transcript import Transcript, TranscriptStore
@@ -113,7 +113,7 @@ class SessionStore:
         self,
         *,
         model: str | None = None,
-        provider: str = "deepseek",
+        provider: str = DEFAULT_PROVIDER,
         workspace: str | None = None,
         session_id: str | None = None,
     ) -> Session:

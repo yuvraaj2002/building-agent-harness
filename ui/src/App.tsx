@@ -31,8 +31,9 @@ import { readCollapsedWorkspaces, saveCollapsedWorkspaces } from "./lib/workspac
 import { Composer } from "./components/Composer";
 import { Conversation } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
-import { GROQ_MODELS, readPreferences, repoName, type Preferences } from "./config";
+import { GROQ_MODELS, MODEL_OPTIONS, readPreferences, repoName, type Preferences } from "./config";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
+import type { KeyProvider } from "./api/client";
 
 
 const suggestions = [
@@ -196,6 +197,16 @@ function WorkspaceDialog({
 }
 
 export default function App() {
+  const [zoomPercent, setZoomPercent] = useState<number>();
+
+  useEffect(() => {
+    const handleZoom = (event: Event) => {
+      setZoomPercent((event as CustomEvent<number>).detail);
+      window.setTimeout(() => setZoomPercent(undefined), 2000);
+    };
+    window.addEventListener("harness:zoom", handleZoom);
+    return () => window.removeEventListener("harness:zoom", handleZoom);
+  }, []);
   const [preferences, setPreferences] = useState(readPreferences);
   const [draftInput, setDraftInput] = useState("");
   const [contextSessionId, setContextSessionId] = useState<string | null>(null);
@@ -362,7 +373,7 @@ export default function App() {
   const createWorkspace = async (values: Preferences, groqModel: string) => {
     if (!(await newSession({
       workspace_path: values.repo,
-      provider: groqModel ? "groq" : "deepseek",
+      provider: (groqModel ? "groq" : MODEL_OPTIONS.find((option) => option.id === values.model)?.provider || "openrouter") as KeyProvider,
       model: groqModel || values.model,
     }))) throw new Error("Could not create the session. Check the connection and recheck the repository before retrying.");
     expandWorkspace(values.repo);
@@ -516,6 +527,7 @@ export default function App() {
             ) : <span className="breadcrumb-workspace">Workspace setup</span>}
           </div>
           <div className="topbar-right">
+            {zoomPercent !== undefined && <div className="zoom-indicator" role="status">{zoomPercent}%</div>}
             {session?.workspace && (
               <>
                 <button className="workspace-files-toggle" aria-haspopup="dialog" aria-label="Workspace agents"

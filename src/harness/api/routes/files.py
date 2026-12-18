@@ -40,10 +40,20 @@ def workspace_files(
     session_id: str,
     path: str = Query(".", min_length=1, max_length=4096),
     offset: int = Query(0, ge=0),
-    preview: bool = False,
     store: SessionStore = Depends(get_session_store),
 ) -> dict:
-    return file_service.read(session_id, store, path, offset, preview)
+    """List workspace files recursively under a directory."""
+    return file_service.read(session_id, store, path, offset)
+
+
+@router.get("/{session_id}/files/content")
+def workspace_file_content(
+    session_id: str,
+    path: str = Query(min_length=1, max_length=4096),
+    store: SessionStore = Depends(get_session_store),
+) -> dict:
+    """Read one workspace text file."""
+    return file_service.content(session_id, store, path)
 
 
 @router.get("/{session_id}/files/image", responses={

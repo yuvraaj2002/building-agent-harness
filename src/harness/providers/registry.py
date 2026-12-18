@@ -13,8 +13,8 @@ CLOUD_PROVIDERS: dict[str, type[ChatCompletionModel]] = {
     "deepseek": DeepSeekModel,
     "groq": GroqModel,
 }
-DEFAULT_PROVIDER = "deepseek"
-DEFAULT_MODEL = "deepseek-flash"
+DEFAULT_PROVIDER = "openrouter"
+DEFAULT_MODEL = "openrouter/free"
 
 
 def create_model(

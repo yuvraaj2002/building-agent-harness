@@ -5,7 +5,6 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from harness.api.store import SessionStore
-from harness.tools.list_files import make_list_files
 from harness.tools.read_file import make_read_file
 from harness.tools.registry import ToolRegistry
 from harness.types.tool_result import ToolError
@@ -37,12 +36,33 @@ class WorkspaceFileService:
             raise HTTPException(404, "session has no workspace")
         return Path(session.workspace).resolve()
 
-    def read(self, session_id: str, store: SessionStore, path: str, offset: int, preview: bool) -> dict:
+    def read(self, session_id: str, store: SessionStore, path: str, offset: int) -> dict:
         root = self.workspace_root(session_id, store)
         try:
-            if preview:
-                return {"content": make_read_file(root)(path)}
-            return make_list_files(root)(path, offset=offset)
+            start = ToolRegistry.resolve_in_workspace(root, path)
+            if not start.exists():
+                raise FileNotFoundError(f"directory not found: {path}")
+            if not start.is_dir():
+                raise NotADirectoryError(f"not a directory: {path}")
+            files = []
+            for candidate in sorted(start.rglob("*"), key=lambda item: item.relative_to(root).as_posix().casefold()):
+                try:
+                    target = ToolRegistry.resolve_in_workspace(root, str(candidate))
+                except (ToolError, ValueError, OSError):
+                    continue
+                if target.is_file():
+                    files.append(target.relative_to(root).as_posix())
+            page = files[offset:offset + 100]
+            return {"entries": page, "next_offset": offset + len(page) if offset + len(page) < len(files) else None}
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (ToolError, ValueError, UnicodeError, OSError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    def content(self, session_id: str, store: SessionStore, path: str) -> dict:
+        root = self.workspace_root(session_id, store)
+        try:
+            return {"content": make_read_file(root)(path)}
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
         except (ToolError, ValueError, UnicodeError, OSError) as exc:

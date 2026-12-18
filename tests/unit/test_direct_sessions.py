@@ -58,6 +58,35 @@ def test_direct_session_reads_and_edits_live_workspace(tmp_path, has_git):
         assert source.read_text() == "updated\n"
 
 
+def test_workspace_files_lists_recursive_files_from_workspace_root(tmp_path):
+    workspace = tmp_path / "workspace"
+    (workspace / "src").mkdir(parents=True)
+    (workspace / "README.md").write_text("readme")
+    (workspace / "src" / "main.py").write_text("main")
+    (workspace / "src" / "util.py").write_text("util")
+
+    with TestClient(create_app()) as client:
+        response = client.post("/sessions", json={
+            "provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace),
+        })
+        session_id = response.json()["id"]
+        page = client.get(f"/sessions/{session_id}/files", params={"offset": 0}).json()
+
+    assert page == {
+        "entries": ["README.md", "src/main.py", "src/util.py"],
+        "next_offset": None,
+    }
+
+    with TestClient(create_app()) as client:
+        response = client.post("/sessions", json={
+            "provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace),
+        })
+        session_id = response.json()["id"]
+        scoped = client.get(f"/sessions/{session_id}/files", params={"path": "src"}).json()
+
+    assert scoped == {"entries": ["src/main.py", "src/util.py"], "next_offset": None}
+
+
 def test_session_response_omits_managed_worktree_metadata(sample_workspace):
     with TestClient(create_app()) as client:
         response = client.post("/sessions", json={

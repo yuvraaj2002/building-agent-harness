@@ -102,7 +102,7 @@ export function mapApiSession(api: ApiSession, titleHint?: string): Session {
     id: api.id,
     title: titleHint ?? deriveTitle(messages),
     provider: api.provider,
-    model: api.model?.trim() || "deepseek-flash",
+    model: api.model?.trim() || "openrouter/free",
     messages,
     workspace: api.workspace ?? undefined,
     context: api.context,
