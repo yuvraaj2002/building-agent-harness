@@ -94,13 +94,13 @@ export async function getSession(sessionId: string): Promise<ApiSession> {
   return (await response.json()) as ApiSession;
 }
 
-export async function updateSessionModel(sessionId: string, model: string): Promise<ApiSession> {
+export async function updateSessionModel(sessionId: string, model: string, provider?: KeyProvider): Promise<ApiSession> {
   const response = await fetch(
     `${API_BASE}/sessions/${encodeURIComponent(sessionId)}`,
     {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model }),
+      body: JSON.stringify({ model, ...(provider ? { provider } : {}) }),
     },
   );
   if (!response.ok) throw new Error(await parseError(response));

@@ -39,7 +39,8 @@ class CreateMessageRequest(BaseModel):
 class UpdateSessionRequest(BaseModel):
     """Body for PATCH /sessions/{session_id}."""
 
-    model: str = Field(min_length=1, max_length=200, description="Model ID for the session's current provider.")
+    provider: Literal["openrouter", "deepseek", "groq", "ollama"] | None = None
+    model: str = Field(min_length=1, max_length=200, description="Model ID for the selected provider.")
 
 
 class CompactSessionResponse(BaseModel):

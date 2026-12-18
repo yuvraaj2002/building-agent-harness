@@ -15,7 +15,7 @@ export function ModelPicker({ model, provider, catalog, onClose, onSelect }: {
   provider: string;
   catalog: ModelCatalog;
   onClose: () => void;
-  onSelect: (model: string) => Promise<boolean>;
+  onSelect: (model: string, provider: string) => Promise<boolean>;
 }) {
   const picker = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState(model);
@@ -42,12 +42,12 @@ export function ModelPicker({ model, provider, catalog, onClose, onSelect }: {
     };
   }, [onClose]);
 
-  const choose = async (nextModel: string) => {
+  const choose = async (nextModel: string, nextProvider = provider) => {
     setSelected(nextModel);
     setSaving(true);
     setError("");
     try {
-      if (await onSelect(nextModel)) onClose();
+      if (await onSelect(nextModel, nextProvider)) onClose();
       else setError("Could not update the session model. Check the error shown in the app and try again.");
     } finally {
       setSaving(false);
@@ -78,17 +78,16 @@ export function ModelPicker({ model, provider, catalog, onClose, onSelect }: {
       </div>}
       <div className="model-dialog-options" role="group" aria-label="Provider models">
         {catalog.providers.map((providerCatalog) => {
-          const sameProvider = providerCatalog.provider === provider;
           return <section className="model-provider-group" key={providerCatalog.provider}>
             <h3><ProviderLogo provider={providerCatalog.provider} />{providerCatalog.displayName}
               <small>{providerCatalog.status === "not_configured" ? "Configuration required" : providerCatalog.status === "offline" || providerCatalog.status === "unavailable" ? "Unavailable" : ""}</small>
             </h3>
             {providerCatalog.models.filter(option => `${option.displayName} ${option.modelId}`.toLowerCase().includes(query.trim().toLowerCase())).map((option) => {
-              const selectable = sameProvider && (option.available || (provider === "ollama" && option.configured === false));
-              const state = !sameProvider ? "New chat" : option.status === "not_configured" ? "Configuration required" : option.status === "offline" || option.status === "unavailable" ? "Unavailable" : "";
+              const selectable = option.available || (option.provider === "ollama" && option.configured === false);
+              const state = option.status === "not_configured" ? "Configuration required" : option.status === "offline" || option.status === "unavailable" ? "Unavailable" : "";
               return <button type="button" role="radio" aria-checked={selected === option.modelId}
                 className="model-dialog-option" key={`${option.provider}:${option.modelId}`} disabled={saving || !selectable}
-                onClick={() => void choose(option.modelId)}>
+                onClick={() => void choose(option.modelId, option.provider)}>
                 <ProviderLogo provider={option.provider} />
                 <span className="model-option-copy"><strong>{option.displayName}</strong><small>{option.modelId}</small></span>
                 <span className="model-option-state">{selected === option.modelId ? <Check size={16} aria-hidden="true" /> : option.capabilities.includes("reasoning") ? "Max" : state}</span>

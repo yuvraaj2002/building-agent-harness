@@ -60,7 +60,7 @@ def update_session(
     if not model:
         raise HTTPException(status_code=422, detail="model must not be blank")
     try:
-        session = store.update_model(session_id, model)
+        session = store.update_model(session_id, model, body.provider)
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from exc
     except SessionInUseError:

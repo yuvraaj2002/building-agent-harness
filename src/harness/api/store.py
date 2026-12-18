@@ -200,16 +200,16 @@ class SessionStore:
             ))
             return session
 
-    def update_model(self, session_id: str, model: str) -> Session | None:
+    def update_model(self, session_id: str, model: str, provider: str | None = None) -> Session | None:
         with self._lock:
             self._ensure_idle(session_id)
             transcript = self.transcripts.find_session(session_id)
             session = self._replay(transcript, session_id)
             if session is None:
                 return None
-            selected_model = normalize_model_id(session.provider, model)
-            if session.messages and selected_model != session.model:
-                raise ValueError("Start a new session to change the model of an existing cloud conversation.")
+            selected_provider = provider or session.provider
+            selected_model = normalize_model_id(selected_provider, model)
+            session.provider = selected_provider
             session.model = selected_model
             session.context = None
             session.touch()

@@ -429,12 +429,12 @@ export function useHarness() {
     }
   }, []);
 
-  const changeSessionModel = useCallback(async (sid: string, model: string) => {
+  const changeSessionModel = useCallback(async (sid: string, model: string, provider?: KeyProvider) => {
     try {
       const current = sessions.find((session) => session.id === sid);
-      const updated = mapApiSession(await updateSessionModel(sid, model), current?.title);
+      const updated = mapApiSession(await updateSessionModel(sid, model, provider), current?.title);
       setSessions((previous) => previous.map((session) =>
-        session.id === sid ? { ...session, model: updated.model, context: null, updated_at: updated.updated_at } : session,
+        session.id === sid ? { ...session, provider: updated.provider, model: updated.model, context: null, updated_at: updated.updated_at } : session,
       ));
       setError(null);
       return true;
