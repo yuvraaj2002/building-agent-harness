@@ -25,7 +25,7 @@ def create_session(
     body: CreateSessionRequest,
     store: SessionStore = Depends(get_session_store),
 ) -> Session:
-    """Create a session, its worktree (if bound), and a durable start event."""
+    """Create a workspace-bound session and persist its start event."""
     return session_service.create(body, store)
 
 
