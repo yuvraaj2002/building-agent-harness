@@ -88,7 +88,7 @@ def _locked_config(path: Path) -> Iterator[None]:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-def _read_config(path: Path) -> tuple[str, UUID] | None:
+def _read_config(path: Path) -> tuple[str, UUID | None] | None:
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -97,7 +97,8 @@ def _read_config(path: Path) -> tuple[str, UUID] | None:
     endpoint = config["baseUrl"]
     if not isinstance(endpoint, str) or not endpoint:
         raise ValueError("Invalid provider endpoint")
-    return endpoint, UUID(config["keyId"])
+    key_id = config.get("keyId")
+    return endpoint, UUID(key_id) if key_id is not None else None
 
 
 def _key_ref(path: Path, provider: str, base_url: str, key_id: UUID) -> str:
@@ -107,7 +108,7 @@ def _key_ref(path: Path, provider: str, base_url: str, key_id: UUID) -> str:
     return f"{_SERVICE}:{provider}:api_key:{scope}"
 
 
-def load_provider_credentials(provider: str) -> tuple[str, str] | None:
+def load_provider_credentials(provider: str) -> tuple[str | None, str] | None:
     """Return the stored key and its associated endpoint, when configured."""
     try:
         path = _config_path(provider)
@@ -120,6 +121,8 @@ def load_provider_credentials(provider: str) -> tuple[str, str] | None:
             if config is None:
                 return None
             endpoint, key_id = config
+            if key_id is None:
+                return None, endpoint
             key = _vault().get_password(_SERVICE, _key_ref(path, provider, endpoint, key_id))
         if not key:
             raise CredentialStorageError("The saved key is missing from the OS keyring. Save it again.")
@@ -137,7 +140,7 @@ def _delete_inactive_key(vault: KeyringBackend, key_ref: str) -> None:
         _LOGGER.warning("Could not remove an inactive provider key from the OS keyring.")
 
 
-def save_provider_credentials(provider: str, api_key: str, base_url: str) -> str:
+def save_provider_credentials(provider: str, api_key: str | None, base_url: str) -> str:
     """Store a new vault entry, then atomically activate it through the config."""
     temp_path = None
     try:
@@ -145,22 +148,28 @@ def save_provider_credentials(provider: str, api_key: str, base_url: str) -> str
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with _locked_config(path):
             previous = _read_config(path)
-            key_id = uuid4()
-            key_ref = _key_ref(path, provider, base_url, key_id)
+            key_id = uuid4() if api_key is not None else None
+            key_ref = (
+                _key_ref(path, provider, base_url, key_id)
+                if key_id is not None
+                else f"{_SERVICE}:{provider}:endpoint"
+            )
             with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
                 temp_path = Path(stream.name)
-                json.dump({"provider": provider, "baseUrl": base_url, "keyId": str(key_id)}, stream)
+                json.dump({"provider": provider, "baseUrl": base_url, "keyId": str(key_id) if key_id else None}, stream)
                 stream.flush()
                 os.fsync(stream.fileno())
-            vault = _vault()
-            vault.set_password(_SERVICE, key_ref, api_key)
+            vault = _vault() if api_key is not None or (previous is not None and previous[1] is not None) else None
+            if vault is not None:
+                vault.set_password(_SERVICE, key_ref, api_key)
             try:
                 temp_path.replace(path)
             except OSError:
-                _delete_inactive_key(vault, key_ref)
+                if vault is not None:
+                    _delete_inactive_key(vault, key_ref)
                 raise
-            if previous is not None:
-                _delete_inactive_key(vault, _key_ref(path, provider, *previous))
+            if vault is not None and previous is not None and previous[1] is not None:
+                _delete_inactive_key(vault, _key_ref(path, provider, previous[0], previous[1]))
             return key_ref
     except CredentialStorageError:
         raise

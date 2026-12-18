@@ -30,13 +30,13 @@ def list_provider_key_statuses(response: Response) -> list[ProviderKeyStatus]:
     502: {"description": "Provider validation or credential storage failed"},
 })
 def save_provider_key(body: SaveProviderKeyRequest) -> SaveProviderKeyResponse:
-    """Save or rotate a provider API key in the OS keyring.
+    """Save or rotate provider credentials and endpoints.
 
     The local harness validates keys against the provider's models list:
     DeepSeek and Groq's `GET /models`, OpenRouter's authenticated `GET /models/user`, or
-    `GET /models` on a custom endpoint. Subsequent runs use the saved key and
-    endpoint. Providers without a saved key still read `DEEPSEEK_API_KEY` or
-    `OPENROUTER_API_KEY` or `GROQ_API_KEY` from the backend process environment.
+    `GET /models` on a custom endpoint. Ollama local endpoints do not require a key.
+    Subsequent runs use the saved key and endpoint. Providers without a saved key still
+    read their documented environment variable from the backend process environment.
     The response contains an opaque vault reference.
     """
     return provider_service.save_key(body)

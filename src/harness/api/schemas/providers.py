@@ -9,8 +9,11 @@ from harness.enums import ProviderKeySource, ProviderKeyState
 class SaveProviderKeyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    provider: str = Field(description="Provider to configure. Use deepseek, openrouter, or groq.")
-    api_key: SecretStr = Field(alias="apiKey", min_length=1, max_length=4096)
+    provider: str = Field(description="Provider to configure. Use deepseek, openrouter, groq, or ollama.")
+    api_key: SecretStr | None = Field(
+        default=None, alias="apiKey", min_length=1, max_length=4096,
+        description="Provider API key. Optional for local Ollama endpoints.",
+    )
     base_url: str | None = Field(
         default=None, alias="baseUrl", max_length=2048,
         description="Optional API root, including any version prefix. Use HTTPS or loopback HTTP.",

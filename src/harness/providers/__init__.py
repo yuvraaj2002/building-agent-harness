@@ -4,6 +4,7 @@ from harness.providers.model_protocol import (
 from harness.providers.deepseek import DeepSeekModel
 from harness.providers.groq import GroqModel
 from harness.providers.openrouter import OpenRouterModel
+from harness.providers.ollama import OllamaModel
 from harness.providers.registry import DEFAULT_MODEL, DEFAULT_PROVIDER
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "DeepSeekModel",
     "GroqModel",
     "OpenRouterModel",
+    "OllamaModel",
 ]

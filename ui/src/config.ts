@@ -1,5 +1,8 @@
 export const DEFAULT_PROVIDER = "openrouter";
 export const DEFAULT_MODEL = "openrouter/free";
+export const OLLAMA_MODELS = [
+  { id: "llama3.2", label: "Llama 3.2", provider: "ollama" },
+] as const;
 export const GROQ_MODELS = [
   { id: "openai/gpt-oss-20b", label: "GPT-OSS 20B", provider: "groq" },
   { id: "openai/gpt-oss-120b", label: "GPT-OSS 120B", provider: "groq" },
@@ -17,6 +20,7 @@ export const MODEL_OPTIONS = [
     provider: "deepseek",
   },
   ...GROQ_MODELS,
+  ...OLLAMA_MODELS,
 ];
 export const TOOLS = ["list_files", "read_file", "search_files", "git_diff"];
 export interface Preferences {

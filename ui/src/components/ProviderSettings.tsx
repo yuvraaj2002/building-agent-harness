@@ -6,6 +6,7 @@ const providers = [
   { id: "openrouter", name: "OpenRouter", detail: "Access free and paid models with one key." },
   { id: "deepseek", name: "DeepSeek", detail: "Use your DeepSeek account directly." },
   { id: "groq", name: "Groq", detail: "Run models hosted on GroqCloud." },
+  { id: "ollama", name: "Ollama", detail: "Run local models through your Ollama server." },
 ] as const;
 
 type ValidationOutcome = "verified" | "endpoint_checked" | "skipped";
@@ -31,14 +32,14 @@ function ProviderKeyForm({ id, name, initialUrl, onSaved, onCancel }: {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const apiKey = key.trim();
-    if (!apiKey || saving) return;
+    if ((id !== "ollama" && !apiKey) || saving) return;
     setSaving(true);
     setVisible(false);
     setError("");
     try {
       await saveProviderKey({
         provider: id,
-        apiKey,
+        ...(apiKey ? { apiKey } : {}),
         ...(customUrl ? { baseUrl: customUrl, validate } : {}),
       });
       setKey("");
@@ -53,12 +54,12 @@ function ProviderKeyForm({ id, name, initialUrl, onSaved, onCancel }: {
   return (
     <form className="provider-form" onSubmit={submit}>
       <div className="settings-field">
-        <label htmlFor={keyId}>{name} API key</label>
+        <label htmlFor={keyId}>{name} API key{ id === "ollama" && " (optional for local servers)"}</label>
         <div className="provider-key">
           <KeyRound size={15} aria-hidden="true" />
           <input id={keyId} type={visible ? "text" : "password"} autoComplete="off"
-            spellCheck={false} autoCapitalize="none" placeholder="Enter API key"
-            required maxLength={4096} disabled={saving} value={key}
+            spellCheck={false} autoCapitalize="none" placeholder={id === "ollama" ? "Optional for local Ollama" : "Enter API key"}
+            required={id !== "ollama"} maxLength={4096} disabled={saving} value={key}
             onChange={event => { setKey(event.target.value); setError(""); }}
             autoFocus={Boolean(onCancel)} />
           <button type="button" className="icon-button" aria-label={visible ? "Hide key" : "Show key"}
@@ -72,7 +73,8 @@ function ProviderKeyForm({ id, name, initialUrl, onSaved, onCancel }: {
         <div className="settings-field">
           <label htmlFor={endpointId}>Base URL</label>
           <input id={endpointId} type="url" spellCheck={false} autoComplete="off"
-            placeholder="https://example.com/v1" maxLength={2048} value={baseUrl} disabled={saving}
+            placeholder={id === "ollama" ? "http://localhost:11434/v1" : "https://example.com/v1"}
+            maxLength={2048} value={baseUrl} disabled={saving}
             onChange={event => { setBaseUrl(event.target.value); setError(""); }} />
           <small>Leave blank to use the provider’s default endpoint.</small>
           {customUrl && <label className="provider-validation">
@@ -88,8 +90,8 @@ function ProviderKeyForm({ id, name, initialUrl, onSaved, onCancel }: {
       </div>}
       <div className="provider-form-actions">
         {onCancel && <button type="button" className="secondary-button" disabled={saving} onClick={onCancel}>Cancel</button>}
-        <button type="submit" className="primary-button" disabled={!key.trim() || saving}>
-          {saving ? (shouldValidate ? "Checking and saving…" : "Saving…") : "Save API key"}
+        <button type="submit" className="primary-button" disabled={(id !== "ollama" && !key.trim()) || saving}>
+          {saving ? (shouldValidate ? "Checking and saving…" : "Saving…") : id === "ollama" ? "Save Ollama settings" : "Save API key"}
         </button>
       </div>
     </form>
@@ -124,7 +126,9 @@ function ProviderKeyPanel({ provider, credential, onSaved, onRefresh }: {
       }} />;
   }
 
-  let detail = "Stored securely on this device and available for future requests.";
+  let detail = id === "ollama"
+    ? "Your Ollama endpoint is saved on this device and available for future requests."
+    : "Stored securely on this device and available for future requests.";
   if (unavailable) detail = "Harness couldn’t read this key. Check your OS keyring or replace the key.";
   else if (fromEnvironment) detail = "Harness is using a key from the backend process environment.";
   else if (outcome === "verified") detail = `Verified and ready for future ${name} requests.`;
@@ -138,14 +142,14 @@ function ProviderKeyPanel({ provider, credential, onSaved, onRefresh }: {
           {unavailable ? <AlertCircle size={17} aria-hidden="true" /> : <Check size={17} aria-hidden="true" />}
         </span>
         <div className="provider-notice-copy" role="status" tabIndex={-1} ref={receipt}>
-          <strong>{unavailable ? `${name} key unavailable` : fromEnvironment ? `${name} API key configured` : `${name} API key saved`}</strong>
+          <strong>{unavailable ? `${name} key unavailable` : fromEnvironment ? `${name} API key configured` : id === "ollama" ? `${name} settings saved` : `${name} API key saved`}</strong>
           <p>{detail}</p>
           {credential.baseUrl && <small>{credential.baseUrl}</small>}
         </div>
         <div className="provider-form-actions">
           {unavailable && <button type="button" className="secondary-button" onClick={onRefresh}>Check again</button>}
           <button type="button" className="secondary-button" onClick={() => setEditing(true)}>
-            {fromEnvironment ? "Save a key in Harness" : "Replace key"}
+            {fromEnvironment ? "Save a key in Harness" : id === "ollama" ? "Edit settings" : "Replace key"}
           </button>
         </div>
       </div>
@@ -175,8 +179,8 @@ export function ProviderSettings() {
   return (
     <>
       <section className="preferences-section">
-      <h3>Cloud providers</h3>
-      <p>Keys saved in Harness are stored in your operating system’s keyring.</p>
+      <h3>Model providers</h3>
+      <p>Cloud keys are stored in your operating system’s keyring. Ollama can use a local server without a key.</p>
       {statuses === null && <p role="status">Checking provider keys…</p>}
       {statuses === "error" && <div className="provider-notice provider-status-error" data-tone="error">
         <span className="provider-notice-icon"><AlertCircle size={17} aria-hidden="true" /></span>

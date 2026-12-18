@@ -5,6 +5,7 @@ from harness.providers.credentials import load_provider_credentials
 from harness.providers.deepseek import DeepSeekModel
 from harness.providers.groq import GroqModel
 from harness.providers.openrouter import OpenRouterModel
+from harness.providers.ollama import OllamaModel
 from harness.tools import ToolRegistry
 
 
@@ -12,6 +13,7 @@ CLOUD_PROVIDERS: dict[str, type[ChatCompletionModel]] = {
     "openrouter": OpenRouterModel,
     "deepseek": DeepSeekModel,
     "groq": GroqModel,
+    "ollama": OllamaModel,
 }
 DEFAULT_PROVIDER = "openrouter"
 DEFAULT_MODEL = "openrouter/free"
@@ -33,7 +35,7 @@ def create_model(
 
 
 def normalize_model_id(provider: str, value: str | None) -> str | None:
-    """Validate a cloud provider model ID."""
+    """Validate a provider model ID."""
     if value is None or not value.strip():
         raise ValueError(f"An explicit model ID is required for {provider}.")
     return value.strip()

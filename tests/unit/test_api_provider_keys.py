@@ -86,6 +86,39 @@ def test_validates_and_activates_key(credential_api, monkeypatch, tmp_path, prov
         model.close()
 
 
+def test_saves_local_ollama_endpoint_without_an_api_key(credential_api, monkeypatch):
+    client, vault = credential_api
+    requests = []
+
+    def validate(request):
+        requests.append(request)
+        assert str(request.url) == "http://127.0.0.1:11434/v1/models"
+        assert "authorization" not in request.headers
+        return httpx.Response(200, json={"data": []})
+
+    original_client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda **kw: original_client(transport=httpx.MockTransport(validate), **kw),
+    )
+    response = client.post("/providers/keys", json={
+        "provider": "ollama", "baseUrl": "http://127.0.0.1:11434/v1",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["keyRef"] == "building-agent-harness:ollama:endpoint"
+    assert not vault.keys
+    assert requests
+    assert credentials.load_provider_credentials("ollama") == (None, "http://127.0.0.1:11434/v1")
+
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+    model = create_model("ollama", model="llama3.2", registry=ToolRegistry())
+    try:
+        assert model.api_key is None
+        assert model.base_url == "http://127.0.0.1:11434/v1"
+    finally:
+        model.close()
+
+
 def test_models_list_probe_paths_cover_cloud_providers():
     from harness.api.services.providers import _MODELS_LIST_PATHS
     from harness.providers.registry import CLOUD_PROVIDERS

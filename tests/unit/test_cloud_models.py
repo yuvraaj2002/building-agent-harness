@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from harness.api.app import create_app
 from harness.enums import RoleEnum
-from harness.providers import DeepSeekModel, GroqModel, OpenRouterModel
+from harness.providers import DeepSeekModel, GroqModel, OllamaModel, OpenRouterModel
 from harness.tools import ToolRegistry
 from harness.types import Message, ToolSpec
 
@@ -25,6 +25,52 @@ def choice(delta=None, finish=None):
 
 
 USAGE = {"choices": [], "usage": {"prompt_tokens": 27, "completion_tokens": 5}}
+
+
+def test_ollama_local_streams_a_tool_call_without_authentication():
+    registry = ToolRegistry()
+    registry.register(ToolSpec("echo", "Echo a value", {"type": "object"}, lambda: "echo"))
+
+    def respond(request):
+        assert str(request.url) == "http://localhost:11434/v1/chat/completions"
+        assert "authorization" not in request.headers
+        body = json.loads(request.content)
+        assert body["model"] == "llama3.2"
+        assert body["stream"] is True
+        assert body["tools"][0]["function"]["name"] == "echo"
+        return stream(
+            choice({"tool_calls": [
+                {"index": 0, "id": "echo-call", "function": {"name": "echo", "arguments": "{}"}},
+            ]}),
+            choice(finish="tool_calls"), USAGE,
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        model = OllamaModel(model="llama3.2", registry=registry, client=client)
+        reply = model.generate([Message(role=RoleEnum.USER, content="Call echo.")])
+
+    assert reply.tool_calls[0].name == "echo"
+    assert reply.usage.output_tokens == 5
+
+
+def test_ollama_structured_output_uses_json_schema_without_a_key():
+    class Extracted(BaseModel):
+        label: str
+
+    def respond(request):
+        assert "authorization" not in request.headers
+        body = json.loads(request.content)
+        assert body["response_format"] == {
+            "type": "json_schema",
+            "json_schema": {"name": "Extracted", "schema": Extracted.model_json_schema()},
+        }
+        return stream(choice({"content": '{"label":"local"}'}), choice(finish="stop"), USAGE)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        model = OllamaModel(model="llama3.2", client=client)
+        result = model.generate_structured([Message(role=RoleEnum.USER, content="Extract")], Extracted)
+
+    assert result.value == Extracted(label="local")
 
 
 def test_groq_streams_a_tool_call_reasoning_and_usage():

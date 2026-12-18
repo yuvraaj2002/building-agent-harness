@@ -13,7 +13,9 @@ from harness.types.context import ContextSnapshot
 class CreateSessionRequest(BaseModel):
     """Body for POST /sessions."""
 
-    provider: Literal["openrouter", "deepseek", "groq"] = Field(description="Cloud provider for this session.")
+    provider: Literal["openrouter", "deepseek", "groq", "ollama"] = Field(
+        description="Provider for this session.",
+    )
     model: str = Field(min_length=1, max_length=200, description="Provider model ID.")
     workspace_path: str = Field(min_length=1, max_length=4096, description="Resolved workspace directory.")
 

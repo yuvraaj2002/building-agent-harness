@@ -43,7 +43,13 @@ export function ModelDialog({ model, provider, onClose, onSelect }: {
       </div>
       <>
           <p>{provider} · {model}</p>
-          <p>Choose a supported cloud model for this session’s next queries.</p>
+          <p>Choose a supported model for this session’s next queries.</p>
+          {provider === "ollama" && <div className="settings-field">
+            <label htmlFor="ollama-model-id">Ollama model ID</label>
+            <input id="ollama-model-id" value={selected} maxLength={200} spellCheck={false}
+              onChange={event => setSelected(event.target.value)} disabled={saving} />
+            <small>Use the model name installed on your local Ollama server.</small>
+          </div>}
           <p>Which model do you want to use for this session’s next queries? Earlier messages stay in the conversation.</p>
           {options.length === 0 ? <p>No model presets are available for {provider}.</p> : (
           <div className="model-dialog-options" role="radiogroup" aria-label="Available models">

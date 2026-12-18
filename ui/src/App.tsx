@@ -31,7 +31,7 @@ import { readCollapsedWorkspaces, saveCollapsedWorkspaces } from "./lib/workspac
 import { Composer } from "./components/Composer";
 import { Conversation } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
-import { GROQ_MODELS, MODEL_OPTIONS, readPreferences, repoName, type Preferences } from "./config";
+import { GROQ_MODELS, MODEL_OPTIONS, OLLAMA_MODELS, readPreferences, repoName, type Preferences } from "./config";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
 import type { KeyProvider } from "./api/client";
 
@@ -174,8 +174,11 @@ function WorkspaceDialog({
             <optgroup label="Groq">
               {GROQ_MODELS.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
             </optgroup>
+            <optgroup label="Ollama">
+              {OLLAMA_MODELS.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
+            </optgroup>
           </select>
-          {groqModel && <small>Groq uses the API key configured in Settings → Providers.</small>}
+          {groqModel && <small>{groqModel.startsWith("llama") ? "Ollama uses the local server configured in Settings → Providers." : "Groq uses the API key configured in Settings → Providers."}</small>}
         </div>
         {error && (
           <p className="field-error" role="alert">

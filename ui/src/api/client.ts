@@ -19,7 +19,7 @@ async function parseError(response: Response): Promise<string> {
   return `${response.status} ${response.statusText}`;
 }
 
-export type KeyProvider = "deepseek" | "openrouter" | "groq";
+export type KeyProvider = "deepseek" | "openrouter" | "groq" | "ollama";
 
 export interface ProviderKeyStatus {
   provider: KeyProvider;
@@ -36,7 +36,7 @@ export async function getProviderKeyStatuses(signal: AbortSignal): Promise<Provi
 
 export async function saveProviderKey(input: {
   provider: KeyProvider;
-  apiKey: string;
+  apiKey?: string;
   baseUrl?: string;
   validate?: boolean;
 }): Promise<void> {

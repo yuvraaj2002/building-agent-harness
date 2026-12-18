@@ -273,7 +273,7 @@ function AssistantTurn({
             {source?.provider && (
               <span className="turn-source" title={source.provider}>
                 {source.provider === "groq" && <Zap size={14} aria-label="Groq" />}
-                {["deepseek", "openrouter", "openai", "google"].includes(source.provider) && (
+                {["deepseek", "openrouter", "ollama", "openai", "google"].includes(source.provider) && (
                   <img src={`/providers/${source.provider}.png`} alt={source.provider} />
                 )}
                 <span title={source.model ?? undefined}>{source.model}</span>

@@ -1,4 +1,4 @@
-"""Shared streaming transport for cloud Chat Completions adapters."""
+"""Shared streaming transport for OpenAI-compatible Chat Completions adapters."""
 
 import json
 import os
@@ -63,11 +63,20 @@ class _ToolDelta:
 
 
 class ChatCompletionModel:
-    """Assemble one cloud response and retain its provider-owned replay data."""
+    """Assemble one provider response and retain its provider-owned replay data."""
 
     provider: str
     base_url: str
     api_key_env: str
+
+    def _requires_api_key(self) -> bool:
+        return True
+
+    def _request_headers(self) -> dict[str, str]:
+        headers = {"Accept": "text/event-stream"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
 
     def __init__(
         self, *, model: str, registry: ToolRegistry | None = None, api_key: str | None = None,
@@ -203,7 +212,7 @@ class ChatCompletionModel:
     def _generate(
         self, messages: list[Message], model: str, on_token: TokenSink | None, schema: type[BaseModel] | None,
     ) -> Message:
-        if not self.api_key:
+        if self._requires_api_key() and not self.api_key:
             raise RuntimeError(
                 f"Save a key for {self.provider} in Settings → Providers or export {self.api_key_env}."
             )
@@ -211,7 +220,7 @@ class ChatCompletionModel:
         try:
             with self._client.stream(
                 "POST", f"{self.base_url}/chat/completions", json=body,
-                headers={"Authorization": f"Bearer {self.api_key}", "Accept": "text/event-stream"},
+                headers=self._request_headers(),
                 follow_redirects=False,
             ) as response:
                 response.raise_for_status()

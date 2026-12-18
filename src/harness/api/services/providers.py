@@ -11,9 +11,11 @@ from harness.api.schemas.providers import ProviderKeyStatus, SaveProviderKeyRequ
 from harness.providers.credentials import CredentialStorageError, load_provider_credentials, save_provider_credentials
 from harness.providers.registry import CLOUD_PROVIDERS
 
-# Models-list probes that require authentication. OpenRouter's public catalog
-# accepts unauthenticated requests, so validation uses its user-filtered list.
-_MODELS_LIST_PATHS = {"deepseek": "models", "openrouter": "models/user", "groq": "models"}
+# OpenRouter's public catalog accepts unauthenticated requests, so validation
+# uses its user-filtered list. Ollama exposes the same path without auth locally.
+_MODELS_LIST_PATHS = {
+    "deepseek": "models", "openrouter": "models/user", "groq": "models", "ollama": "models",
+}
 
 
 class ProviderService:
@@ -59,10 +61,11 @@ class ProviderService:
         return str(url).rstrip("/")
 
     @staticmethod
-    def _check_key(base_url: str, path: str, api_key: str) -> None:
+    def _check_key(base_url: str, path: str, api_key: str | None) -> None:
         try:
             with httpx.Client(timeout=5, trust_env=False, follow_redirects=False) as client:
-                with client.stream("GET", f"{base_url}/{path}", headers={"Authorization": f"Bearer {api_key}"}) as response:
+                headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+                with client.stream("GET", f"{base_url}/{path}", headers=headers) as response:
                     status = response.status_code
         except httpx.HTTPError:
             raise HTTPException(502, "Provider validation could not reach the endpoint. Retry shortly.") from None
@@ -75,12 +78,15 @@ class ProviderService:
         adapter = CLOUD_PROVIDERS.get(body.provider)
         if adapter is None:
             raise HTTPException(400, "Unsupported provider.")
-        api_key = body.api_key.get_secret_value()
-        if not all("!" <= char <= "~" for char in api_key):
+        api_key = body.api_key.get_secret_value() if body.api_key is not None else None
+        if api_key is not None and not all("!" <= char <= "~" for char in api_key):
             raise HTTPException(400, "The API key must contain printable ASCII characters without spaces.")
         base_url = adapter.base_url if body.base_url is None else self._normalize_endpoint(body.base_url)
         custom = base_url != adapter.base_url
-        if custom and api_key in httpx.URL(base_url).path.split("/"):
+        local = body.provider == "ollama" and is_loopback(httpx.URL(base_url).host)
+        if api_key is None and not local:
+            raise HTTPException(400, "An API key is required for this provider endpoint.")
+        if custom and api_key is not None and api_key in httpx.URL(base_url).path.split("/"):
             raise HTTPException(400, "Supply the API key only in apiKey.")
         if not body.validate_key and not custom:
             raise HTTPException(400, "Skipping validation requires a custom baseUrl.")
