@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
 from harness.providers import DEFAULT_MODEL
-from harness.api.services.workspace_changes import list_changes
+from harness.api.services.workspace_changes import WorkspaceChangesService
 
 
 def git(root, *args):
@@ -30,7 +30,7 @@ def test_changes_list_tracks_head_and_untracked_in_workspace(tmp_path):
     git(tmp_path, "mv", "nested/old.py", "nested/new.py")
     (root / "untracked.py").write_text("new\n")
     (tmp_path / "outside.py").write_text("changed outside\n")
-    result = list_changes(root)
+    result = WorkspaceChangesService().list_for_root(root)
     assert result["is_git_repo"] and not result["truncated"]
     assert {item["path"]: item["status"] for item in result["changes"]} == {
         "modified.py": "modified", "deleted.py": "deleted",
@@ -39,12 +39,12 @@ def test_changes_list_tracks_head_and_untracked_in_workspace(tmp_path):
 
 
 def test_changes_without_git_and_before_first_commit(tmp_path):
-    assert list_changes(tmp_path) == {"is_git_repo": False, "changes": [], "truncated": False}
+    assert WorkspaceChangesService().list_for_root(tmp_path) == {"is_git_repo": False, "changes": [], "truncated": False}
     git(tmp_path, "init")
     (tmp_path / "added.py").write_text("added")
     git(tmp_path, "add", "added.py")
     (tmp_path / "new.py").write_text("new")
-    result = list_changes(tmp_path)
+    result = WorkspaceChangesService().list_for_root(tmp_path)
     assert {item["path"]: item["status"] for item in result["changes"]} == {
         "added.py": "added", "new.py": "untracked",
     }

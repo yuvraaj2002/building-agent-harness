@@ -3,7 +3,7 @@ import subprocess
 import pytest
 from fastapi import HTTPException
 
-from harness.api.services.workspace_diff import MAX_DIFF_BYTES, workspace_file_diff
+from harness.api.services.workspace_diff import MAX_DIFF_BYTES, WorkspaceDiffService
 from harness.api.store import SessionStore
 from harness.session_events.transcript import TranscriptStore
 
@@ -32,12 +32,12 @@ def test_diff_includes_staged_and_unstaged_and_deleted(workspace):
     (root / "file.txt").write_text("staged\n")
     git(root, "add", "file.txt")
     (root / "file.txt").write_text("working\n")
-    result = workspace_file_diff(sid, store, "file.txt")
+    result = WorkspaceDiffService().get(sid, store, "file.txt")
     assert result["kind"] == "text"
     assert "-original\n" in result["diff"]
     assert "+working\n" in result["diff"]
     (root / "file.txt").unlink()
-    result = workspace_file_diff(sid, store, "file.txt")
+    result = WorkspaceDiffService().get(sid, store, "file.txt")
     assert "deleted file mode" in result["diff"]
 
 
@@ -47,9 +47,9 @@ def test_untracked_binary_and_ignored_files(workspace):
     (root / "image.png").write_bytes(b"\x89PNG\x00data")
     (root / ".gitignore").write_text("ignored.txt\n")
     (root / "ignored.txt").write_text("secret")
-    assert "+new\n" in workspace_file_diff(sid, store, "new.txt")["diff"]
-    assert workspace_file_diff(sid, store, "image.png")["kind"] == "binary"
-    assert workspace_file_diff(sid, store, "ignored.txt")["diff"] == ""
+    assert "+new\n" in WorkspaceDiffService().get(sid, store, "new.txt")["diff"]
+    assert WorkspaceDiffService().get(sid, store, "image.png")["kind"] == "binary"
+    assert WorkspaceDiffService().get(sid, store, "ignored.txt")["diff"] == ""
 
 
 def test_diff_rejects_paths_outside_workspace(workspace):
@@ -59,7 +59,7 @@ def test_diff_rejects_paths_outside_workspace(workspace):
     (root / "link").symlink_to(outside)
     for path in ("../outside.txt", str(outside), "link", "."):
         with pytest.raises(HTTPException) as error:
-            workspace_file_diff(sid, store, path)
+            WorkspaceDiffService().get(sid, store, path)
         assert error.value.status_code == 422
 
 
@@ -69,17 +69,17 @@ def test_unborn_and_non_git(tmp_path):
     store = SessionStore(TranscriptStore(tmp_path / "data"))
     sid = store.create(workspace=str(root)).id
     (root / "new.txt").write_text("new\n")
-    result = workspace_file_diff(sid, store, "new.txt")
+    result = WorkspaceDiffService().get(sid, store, "new.txt")
     assert not result["is_git_repo"] and result["kind"] == "unavailable"
     git(root, "init")
     git(root, "add", "new.txt")
-    assert "+new\n" in workspace_file_diff(sid, store, "new.txt")["diff"]
+    assert "+new\n" in WorkspaceDiffService().get(sid, store, "new.txt")["diff"]
 
 
 def test_diff_is_bounded(workspace):
     root, store, sid = workspace
     (root / "new.txt").write_text("x" * (MAX_DIFF_BYTES * 2))
-    result = workspace_file_diff(sid, store, "new.txt")
+    result = WorkspaceDiffService().get(sid, store, "new.txt")
     assert result["truncated"]
     assert len(result["diff"].encode()) <= MAX_DIFF_BYTES
 
@@ -93,18 +93,18 @@ def test_nested_workspace_and_deleted_tracked_file(workspace):
     git(root, "commit", "-m", "nested")
     sid = store.create(workspace=str(nested)).id
     (nested / "inside.txt").unlink()
-    result = workspace_file_diff(sid, store, "inside.txt")
+    result = WorkspaceDiffService().get(sid, store, "inside.txt")
     assert "deleted file mode" in result["diff"]
     assert "-before\n" in result["diff"]
     with pytest.raises(HTTPException) as error:
-        workspace_file_diff(sid, store, ".")
+        WorkspaceDiffService().get(sid, store, ".")
     assert error.value.status_code == 422
 
 
 def test_non_utf8_tracked_diff_is_binary(workspace):
     root, store, sid = workspace
     (root / "file.txt").write_bytes(b"bad\xfftext\n")
-    assert workspace_file_diff(sid, store, "file.txt")["kind"] == "binary"
+    assert WorkspaceDiffService().get(sid, store, "file.txt")["kind"] == "binary"
 
 
 def test_unborn_staged_file_uses_working_tree(tmp_path):
@@ -116,6 +116,6 @@ def test_unborn_staged_file_uses_working_tree(tmp_path):
     (root / "new.txt").write_text("working\n")
     store = SessionStore(TranscriptStore(tmp_path / "data"))
     sid = store.create(workspace=str(root)).id
-    result = workspace_file_diff(sid, store, "new.txt")
+    result = WorkspaceDiffService().get(sid, store, "new.txt")
     assert "+working\n" in result["diff"]
     assert "+staged\n" not in result["diff"]

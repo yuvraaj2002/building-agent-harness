@@ -25,72 +25,61 @@ _IMAGE_MEDIA_TYPES = {
 MAX_IMAGE_PREVIEW_BYTES = 25 * 1024 * 1024
 
 
-def _workspace_root(session_id: str, store: SessionStore) -> Path:
-    session = store.get(session_id)
-    if session is None:
-        raise HTTPException(404, "session not found")
-    if not session.workspace:
-        raise HTTPException(404, "session has no workspace")
-    return Path(session.workspace).resolve()
-
-
-def read_workspace_files(session_id: str, store: SessionStore, path: str, offset: int, preview: bool) -> dict:
-    root = _workspace_root(session_id, store)
-    try:
-        if preview:
-            return {"content": make_read_file(root)(path)}
-        return make_list_files(root)(path, offset=offset)
-    except FileNotFoundError as exc:
-        raise HTTPException(404, str(exc)) from exc
-    except (ToolError, ValueError, UnicodeError, OSError) as exc:
-        raise HTTPException(422, str(exc)) from exc
-
-
-def resolve_workspace_image(session_id: str, store: SessionStore, path: str) -> tuple[Path, str]:
-    root = _workspace_root(session_id, store)
-    try:
-        target = ToolRegistry.resolve_in_workspace(root, path)
-    except (ToolError, ValueError, OSError) as exc:
-        raise HTTPException(422, str(exc)) from exc
-    media_type = _IMAGE_MEDIA_TYPES.get(target.suffix.lower())
-    if media_type is None:
-        raise HTTPException(415, "Unsupported image type.")
-    if not target.exists():
-        raise HTTPException(404, f"file not found: {path}")
-    if not target.is_file():
-        raise HTTPException(422, f"not a file: {path}")
-    if target.stat().st_size > MAX_IMAGE_PREVIEW_BYTES:
-        raise HTTPException(413, "Image is too large to preview.")
-    return target, media_type
-
-
-def find_workspace_paths(
-    session_id: str,
-    store: SessionStore,
-    path_search: WorkspacePathSearch,
-    query: str,
-    limit: int,
-    include_directories: bool,
-) -> list[str]:
-    root = _workspace_root(session_id, store)
-    # A partial name like "[slug" is a literal path query, rather than a glob.
-    needle = query.strip().casefold().replace("[", r"\[")
-    if not needle:
-        return []
-    try:
-        return path_search.search(root, needle, limit, include_directories)
-    except (OSError, RuntimeError, ValueError) as exc:
-        raise HTTPException(503, f"Workspace search unavailable. {exc}") from exc
-
-
 class WorkspaceFileService:
-    """Class-based facade for workspace file operations."""
+    """Read and search files in a session's workspace."""
+
+    @staticmethod
+    def workspace_root(session_id: str, store: SessionStore) -> Path:
+        session = store.get(session_id)
+        if session is None:
+            raise HTTPException(404, "session not found")
+        if not session.workspace:
+            raise HTTPException(404, "session has no workspace")
+        return Path(session.workspace).resolve()
 
     def read(self, session_id: str, store: SessionStore, path: str, offset: int, preview: bool) -> dict:
-        return read_workspace_files(session_id, store, path, offset, preview)
+        root = self.workspace_root(session_id, store)
+        try:
+            if preview:
+                return {"content": make_read_file(root)(path)}
+            return make_list_files(root)(path, offset=offset)
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (ToolError, ValueError, UnicodeError, OSError) as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     def resolve_image(self, session_id: str, store: SessionStore, path: str) -> tuple[Path, str]:
-        return resolve_workspace_image(session_id, store, path)
+        root = self.workspace_root(session_id, store)
+        try:
+            target = ToolRegistry.resolve_in_workspace(root, path)
+        except (ToolError, ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        media_type = _IMAGE_MEDIA_TYPES.get(target.suffix.lower())
+        if media_type is None:
+            raise HTTPException(415, "Unsupported image type.")
+        if not target.exists():
+            raise HTTPException(404, f"file not found: {path}")
+        if not target.is_file():
+            raise HTTPException(422, f"not a file: {path}")
+        if target.stat().st_size > MAX_IMAGE_PREVIEW_BYTES:
+            raise HTTPException(413, "Image is too large to preview.")
+        return target, media_type
 
-    def search(self, session_id: str, store: SessionStore, path_search: WorkspacePathSearch, query: str, limit: int, include_directories: bool) -> list[str]:
-        return find_workspace_paths(session_id, store, path_search, query, limit, include_directories)
+    def search(
+        self,
+        session_id: str,
+        store: SessionStore,
+        path_search: WorkspacePathSearch,
+        query: str,
+        limit: int,
+        include_directories: bool,
+    ) -> list[str]:
+        root = self.workspace_root(session_id, store)
+        # A partial name like "[slug" is a literal path query, rather than a glob.
+        needle = query.strip().casefold().replace("[", r"\[")
+        if not needle:
+            return []
+        try:
+            return path_search.search(root, needle, limit, include_directories)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(503, f"Workspace search unavailable. {exc}") from exc
