@@ -68,8 +68,8 @@ class CreateMessageRequest(BaseModel):
     )
 
 
-class UpdateSessionModelRequest(BaseModel):
-    """Body for PATCH /sessions/{session_id}/model."""
+class UpdateSessionRequest(BaseModel):
+    """Body for PATCH /sessions/{session_id}."""
 
     model: str = Field(min_length=1, max_length=200, description="Model ID for the session's current provider.")
 

@@ -91,7 +91,7 @@ export async function getSession(sessionId: string): Promise<ApiSession> {
 
 export async function updateSessionModel(sessionId: string, model: string): Promise<ApiSession> {
   const response = await fetch(
-    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/model`,
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}`,
     {
       method: "PATCH",
       headers: { "content-type": "application/json" },
@@ -113,8 +113,8 @@ export async function compactSession(sessionId: string): Promise<CompactSessionR
 
 export async function clearSessionHistory(sessionId: string): Promise<ApiSession> {
   const response = await fetch(
-    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/clear`,
-    { method: "POST" },
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/messages`,
+    { method: "DELETE" },
   );
   if (response.status === 409)
     throw new Error("Wait for this chat's run to finish before clearing its history.");

@@ -8,7 +8,7 @@ from harness.api.schemas.sessions import (
     CompactSessionResponse,
     CreateMessageRequest,
     CreateSessionRequest,
-    UpdateSessionModelRequest,
+    UpdateSessionRequest,
 )
 from harness.api.services import session_runs, sessions
 from harness.api.store import SessionInUseError, SessionStore
@@ -41,10 +41,10 @@ def get_session(
     return session
 
 
-@router.patch("/{session_id}/model", response_model=Session)
-def update_session_model(
+@router.patch("/{session_id}", response_model=Session)
+def update_session(
     session_id: str,
-    body: UpdateSessionModelRequest,
+    body: UpdateSessionRequest,
     store: SessionStore = Depends(get_session_store),
 ) -> Session:
     """Select the model used for the session's subsequent queries."""
@@ -68,12 +68,12 @@ def update_session_model(
     return session
 
 
-@router.post("/{session_id}/clear", response_model=Session)
-def clear_session_history(
+@router.delete("/{session_id}/messages", response_model=Session)
+def delete_session_messages(
     session_id: str,
     store: SessionStore = Depends(get_session_store),
 ) -> Session:
-    """Clear a session's messages and transcript while retaining the session."""
+    """Delete a session's messages and transcript while retaining the session."""
     try:
         session = store.clear_history(session_id)
     except SessionInUseError:
