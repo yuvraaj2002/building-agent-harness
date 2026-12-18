@@ -22,7 +22,6 @@ import { DeleteChatDialog } from "./components/DeleteChatDialog";
 import type { Session } from "./types";
 import { SLASH_COMMANDS, type SlashCommandName } from "./lib/commands";
 import { ContextDialog } from "./components/ContextDialog";
-import { ModelDialog } from "./components/ModelDialog";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { WorkspaceAgents } from "./components/WorkspaceAgents";
 import { WorkspaceFiles } from "./components/WorkspaceFiles";
@@ -31,7 +30,8 @@ import { readCollapsedWorkspaces, saveCollapsedWorkspaces } from "./lib/workspac
 import { Composer } from "./components/Composer";
 import { Conversation } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
-import { GROQ_MODELS, MODEL_OPTIONS, OLLAMA_MODELS, readPreferences, repoName, type Preferences } from "./config";
+import { readPreferences, repoName, type ModelCatalog, type Preferences } from "./config";
+import { useModelCatalog } from "./hooks/useModelCatalog";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
 import type { KeyProvider } from "./api/client";
 
@@ -60,17 +60,18 @@ const suggestions = [
 function WorkspaceDialog({
   newChat,
   preferences,
+  catalog,
   onSave,
   onClose,
 }: {
   newChat: boolean;
   preferences: Preferences;
-  onSave: (prefs: Preferences, groqModel: string) => Promise<void>;
+  catalog: ModelCatalog;
+  onSave: (prefs: Preferences) => Promise<void>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [values, setValues] = useState(preferences);
-  const [groqModel, setGroqModel] = useState("");
 
   const [saving, setSaving] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -110,7 +111,7 @@ function WorkspaceDialog({
           if (saving || !values.repo.trim()) return;
           setSaving(true);
           setError("");
-          void onSave({ ...values, repo: values.repo.trim() }, groqModel)
+          void onSave({ ...values, repo: values.repo.trim() })
             .catch((err: unknown) =>
               setError(err instanceof Error ? err.message : String(err)),
             )
@@ -144,7 +145,7 @@ function WorkspaceDialog({
                       setValues((current) => ({ ...current, repo: folder }));
                       setSaving(true);
                       try {
-                        await onSave({ ...values, repo: folder }, groqModel);
+                        await onSave({ ...values, repo: folder });
                       } finally {
                         setSaving(false);
                       }
@@ -168,17 +169,16 @@ function WorkspaceDialog({
         </div></>}
         <div className="settings-field">
           <label htmlFor="workspace-model">Model</label>
-          <select id="workspace-model" value={groqModel} disabled={saving}
-            onChange={event => setGroqModel(event.target.value)}>
-            <option value="">Backend default</option>
-            <optgroup label="Groq">
-              {GROQ_MODELS.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
-            </optgroup>
-            <optgroup label="Ollama">
-              {OLLAMA_MODELS.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}
-            </optgroup>
+          <select id="workspace-model" value={values.model} disabled={saving}
+            onChange={event => {
+              const model = catalog.providers.flatMap(item => item.models).find(option => option.modelId === event.target.value);
+              if (model) setValues(current => ({ ...current, model: model.modelId, provider: model.provider }));
+            }}>
+            {catalog.providers.map(provider => <optgroup key={provider.provider} label={`${provider.displayName}${provider.status === "not_configured" ? " · configuration required" : provider.status === "offline" ? " · unavailable" : ""}`}>
+              {provider.models.map(model => <option key={`${model.provider}:${model.modelId}`} value={model.modelId} disabled={!model.available && model.provider !== "ollama"}>{model.displayName} ({model.modelId})</option>)}
+            </optgroup>)}
           </select>
-          {groqModel && <small>{groqModel.startsWith("llama") ? "Ollama uses the local server configured in Settings → Providers." : "Groq uses the API key configured in Settings → Providers."}</small>}
+          <small>Provider: {values.provider}. Configure unavailable providers in Settings → Providers.</small>
         </div>
         {error && (
           <p className="field-error" role="alert">
@@ -211,6 +211,7 @@ export default function App() {
     return () => window.removeEventListener("harness:zoom", handleZoom);
   }, []);
   const [preferences, setPreferences] = useState(readPreferences);
+  const modelCatalog = useModelCatalog();
   const [draftInput, setDraftInput] = useState("");
   const [contextSessionId, setContextSessionId] = useState<string | null>(null);
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
@@ -368,16 +369,16 @@ export default function App() {
     try {
       const folder = await pickWorkspaceDirectory();
       if (!folder) return;
-      await createWorkspace({ ...preferences, repo: folder }, "");
+      await createWorkspace({ ...preferences, repo: folder });
     } finally {
       setPickingWorkspace(false);
     }
   };
-  const createWorkspace = async (values: Preferences, groqModel: string) => {
+  const createWorkspace = async (values: Preferences) => {
     if (!(await newSession({
       workspace_path: values.repo,
-      provider: (groqModel ? "groq" : MODEL_OPTIONS.find((option) => option.id === values.model)?.provider || "openrouter") as KeyProvider,
-      model: groqModel || values.model,
+      provider: values.provider as KeyProvider,
+      model: values.model,
     }))) throw new Error("Could not create the session. Check the connection and recheck the repository before retrying.");
     expandWorkspace(values.repo);
     setDraft("");
@@ -683,7 +684,12 @@ export default function App() {
                 accessTitle={accessTitle}
                 context={session?.context}
                 onContextClick={session ? () => setContextSessionId(session.id) : undefined}
-                onModelClick={() => setModelDialogOpen(true)}
+                onModelClick={() => setModelDialogOpen(current => !current)}
+                modelPickerOpen={modelDialogOpen}
+                modelProvider={session?.provider}
+                modelCatalog={modelCatalog}
+                onModelSelect={(model) => session ? changeSessionModel(session.id, model) : Promise.resolve(false)}
+                onModelClose={() => setModelDialogOpen(false)}
                 inputRef={input}
               />
               {empty && (
@@ -719,10 +725,6 @@ export default function App() {
           snapshot={sessions.find((session) => session.id === contextSessionId)?.context}
           onClose={() => setContextSessionId(null)}
         />
-      )}
-      {modelDialogOpen && session && (
-        <ModelDialog model={currentModel} provider={session.provider} onClose={() => setModelDialogOpen(false)}
-          onSelect={(model) => changeSessionModel(session.id, model)} />
       )}
       {deleteTarget && (
         <DeleteChatDialog
@@ -767,6 +769,7 @@ export default function App() {
             ...preferences,
             repo: selectedWorkspace ?? currentRepo,
           }}
+          catalog={modelCatalog}
           onSave={createWorkspace}
           onClose={() => { setWorkspaceOpen(null); setSelectedWorkspace(null); }}
         />

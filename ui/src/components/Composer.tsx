@@ -5,11 +5,12 @@ import {
   Sparkles, Square, Trash2, UserRound, X,
 } from "lucide-react";
 import { listSkills, searchWorkspacePaths, type SkillSummary } from "../api/client";
-import { MODEL_OPTIONS } from "../config";
+import type { ModelCatalog } from "../config";
 import { SLASH_COMMANDS, type SlashCommandName } from "../lib/commands";
 import type { ContextSnapshot } from "../types";
 import { pathIconSource } from "./pathIconSource";
 import { WorkspacePathIcon } from "./WorkspacePathIcon";
+import { ModelPicker } from "./ModelPicker";
 
 const WORKSPACE_SEARCH_DEBOUNCE_MS = 120;
 const MAX_SELECTED_SKILLS = 3;
@@ -165,6 +166,11 @@ interface Props {
   context?: ContextSnapshot | null;
   onContextClick?: () => void;
   onModelClick?: () => void;
+  modelPickerOpen?: boolean;
+  modelProvider?: string;
+  modelCatalog?: ModelCatalog;
+  onModelSelect?: (model: string) => Promise<boolean>;
+  onModelClose?: () => void;
   inputRef: React.RefObject<HTMLDivElement | null>;
 }
 export function Composer({
@@ -184,6 +190,11 @@ export function Composer({
   context,
   onContextClick,
   onModelClick,
+  modelPickerOpen = false,
+  modelProvider,
+  modelCatalog,
+  onModelSelect,
+  onModelClose,
   inputRef,
 }: Props) {
   const composing = useRef(false);
@@ -275,7 +286,7 @@ export function Composer({
   const showFiles = showPicker && fileMode;
   const pickerLabel = fileMode ? "Workspace paths" : skillMode ? "Skills" : "Commands";
   const activeIndex = Math.min(selected, Math.max(0, matches.length - 1));
-  const modelLabel = MODEL_OPTIONS.find((option) => option.id === model)?.label ?? model;
+  const modelLabel = model;
   const contextTitle = context
     ? `Context: ${Math.round(context.occupancy_percent)}% of ${context.context_window.toLocaleString()} tokens used — view details`
     : "Session context";
@@ -664,10 +675,16 @@ export function Composer({
               </button>
             )}
             {onModelClick ? (
-              <button type="button" className="composer-model" onClick={onModelClick} title="Change model">
-                <span>{modelLabel}</span>
-                <ChevronDown size={13} aria-hidden="true" />
-              </button>
+              <span className="composer-model-picker">
+                <button type="button" className="composer-model" onClick={onModelClick} title="Change model" aria-expanded={modelPickerOpen}>
+                  <span>{modelLabel}</span>
+                  <ChevronDown size={13} aria-hidden="true" />
+                </button>
+                {modelPickerOpen && modelCatalog && modelProvider && onModelSelect && onModelClose && (
+                  <ModelPicker model={model} provider={modelProvider} catalog={modelCatalog}
+                    onSelect={onModelSelect} onClose={onModelClose} />
+                )}
+              </span>
             ) : (
               <span className="model-current" title={model}>{modelLabel}</span>
             )}

@@ -1,6 +1,7 @@
 import { readSseStream } from "./sse";
 import type { ApiSession, CompactSessionResponse, ModelContext, SessionContextResponse, SseEvent } from "./types";
 import { isTauri } from "../desktop";
+import type { ModelCatalog, ProviderId } from "../config";
 
 /** Vite proxies `/api` → FastAPI; override with VITE_API_BASE for direct hits. */
 const API_BASE =
@@ -19,7 +20,15 @@ async function parseError(response: Response): Promise<string> {
   return `${response.status} ${response.statusText}`;
 }
 
-export type KeyProvider = "deepseek" | "openrouter" | "groq" | "ollama";
+export type KeyProvider = ProviderId;
+
+export type { ModelCatalog } from "../config";
+
+export async function getModelCatalog(signal: AbortSignal): Promise<ModelCatalog> {
+  const response = await fetch(`${API_BASE}/providers/models`, { cache: "no-store", signal });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<ModelCatalog>;
+}
 
 export interface ProviderKeyStatus {
   provider: KeyProvider;

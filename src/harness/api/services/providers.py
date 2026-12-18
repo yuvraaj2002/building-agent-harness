@@ -1,13 +1,23 @@
-"""Read, validate, and save provider credentials for the HTTP API."""
+"""Read, validate, save credentials, and discover provider models."""
 
+import json
 import os
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 import httpx
 from fastapi import HTTPException
 
 from harness.api.local import is_loopback
 from harness.enums import ProviderKeySource, ProviderKeyState
-from harness.api.schemas.providers import ProviderKeyStatus, SaveProviderKeyRequest, SaveProviderKeyResponse
+from harness.api.schemas.providers import (
+    ProviderCatalogModel,
+    ProviderCatalogProvider,
+    ProviderCatalogResponse,
+    ProviderKeyStatus,
+    SaveProviderKeyRequest,
+    SaveProviderKeyResponse,
+)
 from harness.providers.credentials import CredentialStorageError, load_provider_credentials, save_provider_credentials
 from harness.providers.registry import CLOUD_PROVIDERS
 
@@ -16,6 +26,45 @@ from harness.providers.registry import CLOUD_PROVIDERS
 _MODELS_LIST_PATHS = {
     "deepseek": "models", "openrouter": "models/user", "groq": "models", "ollama": "models",
 }
+_DISCOVERY_TIMEOUT = httpx.Timeout(connect=0.5, read=1.5, write=1.0, pool=0.5)
+_MAX_DISCOVERY_BYTES = 1_000_000
+_PROVIDER_NAMES = {
+    "openrouter": "OpenRouter", "deepseek": "DeepSeek", "groq": "Groq", "ollama": "Ollama",
+}
+_STATIC_MODELS = {
+    "openrouter": [("openrouter/free", "OpenRouter Free")],
+    "deepseek": [("deepseek-flash", "DeepSeek Flash"), ("deepseek-v4-pro", "DeepSeek V4 Pro")],
+    "groq": [("openai/gpt-oss-20b", "GPT-OSS 20B"), ("openai/gpt-oss-120b", "GPT-OSS 120B")],
+    "ollama": [("llama3.2", "Llama 3.2")],
+}
+
+
+def _display_name(model_id: str, value: Any = None) -> str:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return model_id.rsplit("/", 1)[-1].replace("-", " ").replace("_", " ").title()
+
+
+def _is_chat_model(entry: dict[str, Any], model_id: str) -> bool:
+    lowered = model_id.lower()
+    if any(term in lowered for term in ("embedding", "whisper", "moderation", "safety", "tts", "speech")):
+        return False
+    architecture = entry.get("architecture")
+    if isinstance(architecture, dict):
+        output_modalities = architecture.get("output_modalities")
+        if isinstance(output_modalities, list) and output_modalities and "text" not in output_modalities:
+            return False
+    return True
+
+
+def _capabilities(entry: dict[str, Any]) -> list[str]:
+    capabilities = ["chat"]
+    supported = entry.get("supported_parameters")
+    if isinstance(supported, list) and "tools" in supported:
+        capabilities.append("tools")
+    if isinstance(supported, list) and any(isinstance(item, str) and "reason" in item for item in supported):
+        capabilities.append("reasoning")
+    return capabilities
 
 
 class ProviderService:
@@ -41,6 +90,138 @@ class ProviderService:
             else:
                 statuses.append(ProviderKeyStatus(provider=provider, status=ProviderKeyState.NOT_CONFIGURED))
         return statuses
+
+    @staticmethod
+    def _configuration(provider: str, adapter: type) -> tuple[str | None, str, bool, bool]:
+        """Return key, endpoint, configured, and storage-unavailable state without exposing them."""
+        try:
+            saved = load_provider_credentials(provider)
+        except (CredentialStorageError, OSError):
+            return None, adapter.base_url, False, True
+        if saved is not None:
+            return saved[0], saved[1], True, False
+        key = os.getenv(adapter.api_key_env)
+        return key, adapter.base_url, bool(key), False
+
+    @staticmethod
+    def _fetch_models(base_url: str, path: str, api_key: str | None) -> list[dict[str, Any]] | None:
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        try:
+            with httpx.Client(timeout=_DISCOVERY_TIMEOUT, trust_env=False, follow_redirects=False) as client:
+                with client.stream("GET", f"{base_url}/{path}", headers=headers) as response:
+                    if not 200 <= response.status_code < 300:
+                        return None
+                    payload = bytearray()
+                    for chunk in response.iter_bytes():
+                        payload.extend(chunk)
+                        if len(payload) > _MAX_DISCOVERY_BYTES:
+                            return None
+            value = json.loads(payload)
+        except (httpx.HTTPError, ValueError, TypeError):
+            return None
+        if not isinstance(value, dict):
+            return None
+        entries = value.get("data")
+        if not isinstance(entries, list):
+            entries = value.get("models")
+        if not isinstance(entries, list):
+            return None
+        return [entry for entry in entries if isinstance(entry, dict)]
+
+    @classmethod
+    def _discover_provider(cls, provider: str, adapter: type, key: str | None, endpoint: str, configured: bool) -> tuple[bool, list[ProviderCatalogModel]]:
+        # Public OpenRouter metadata and local Ollama metadata are useful without a saved key.
+        if provider not in {"openrouter", "ollama"} and not configured:
+            return False, []
+        entries = cls._fetch_models(endpoint, "models", key)
+        if entries is None:
+            return False, []
+        models: list[ProviderCatalogModel] = []
+        for entry in entries:
+            model_id = entry.get("id") or entry.get("name") or entry.get("model")
+            if not isinstance(model_id, str) or not model_id.strip() or not _is_chat_model(entry, model_id):
+                continue
+            model_id = model_id.strip()
+            models.append(ProviderCatalogModel(
+                provider=provider,
+                modelId=model_id,
+                displayName=_display_name(model_id, entry.get("name")),
+                available=True,
+                configured=configured,
+                capabilities=_capabilities(entry),
+                status="available" if configured or provider == "ollama" else "not_configured",
+            ))
+        return True, models
+
+    @classmethod
+    def _catalog_provider(cls, provider: str, adapter: type) -> ProviderCatalogProvider:
+        key, endpoint, configured, storage_unavailable = cls._configuration(provider, adapter)
+        discovered = False
+        discovered_models: list[ProviderCatalogModel] = []
+        if not storage_unavailable:
+            discovered, discovered_models = cls._discover_provider(provider, adapter, key, endpoint, configured)
+        model_map = {model.model_id: model for model in discovered_models}
+        for model_id, display_name in _STATIC_MODELS[provider]:
+            if model_id not in model_map:
+                available = (provider == "deepseek" and configured) or (provider == "openrouter" and discovered)
+                status = "unavailable" if storage_unavailable else (
+                    "available" if available and (configured or provider == "ollama") else "not_configured" if not configured else "offline"
+                )
+                model_map[model_id] = ProviderCatalogModel(
+                    provider=provider,
+                    modelId=model_id,
+                    displayName=display_name,
+                    available=available,
+                    configured=configured,
+                    capabilities=["chat", "tools"],
+                    status=status,
+                )
+        available = discovered or (provider == "deepseek" and configured)
+        status = "unavailable" if storage_unavailable else (
+            "not_configured" if not configured else "available" if available else "offline"
+        )
+        return ProviderCatalogProvider(
+            provider=provider,
+            displayName=_PROVIDER_NAMES[provider],
+            configured=configured,
+            available=available,
+            status=status,
+            models=list(model_map.values()),
+        )
+
+    @staticmethod
+    def _failed_catalog_provider(provider: str) -> ProviderCatalogProvider:
+        return ProviderCatalogProvider(
+            provider=provider,
+            displayName=_PROVIDER_NAMES[provider],
+            configured=False,
+            available=False,
+            status="unavailable",
+            models=[ProviderCatalogModel(
+                provider=provider,
+                modelId=model_id,
+                displayName=display_name,
+                available=False,
+                configured=False,
+                capabilities=["chat", "tools"],
+                status="unavailable",
+            ) for model_id, display_name in _STATIC_MODELS[provider]],
+        )
+
+    def model_catalog(self) -> ProviderCatalogResponse:
+        """Discover independent provider catalogs without returning credentials or upstream errors."""
+        with ThreadPoolExecutor(max_workers=len(CLOUD_PROVIDERS)) as executor:
+            futures = [
+                (provider, executor.submit(self._catalog_provider, provider, adapter))
+                for provider, adapter in CLOUD_PROVIDERS.items()
+            ]
+            providers = []
+            for provider, future in futures:
+                try:
+                    providers.append(future.result())
+                except Exception:
+                    providers.append(self._failed_catalog_provider(provider))
+        return ProviderCatalogResponse(providers=providers)
 
     @staticmethod
     def _normalize_endpoint(value: str) -> str:

@@ -245,6 +245,17 @@ def test_explicit_session_selections_survive_other_session_creation(sample_works
         assert unsupported.status_code == 422
 
 
+def test_current_session_model_switch_updates_that_session(sample_workspace):
+    with TestClient(create_app()) as client:
+        created = client.post("/sessions", json=session_payload(sample_workspace)).json()
+        response = client.patch(f"/sessions/{created['id']}", json={"model": "deepseek-v4-pro"})
+        assert response.status_code == 200
+        assert (response.json()["id"], response.json()["provider"], response.json()["model"]) == (
+            created["id"], created["provider"], "deepseek-v4-pro",
+        )
+        assert client.get(f"/sessions/{created['id']}").json()["model"] == "deepseek-v4-pro"
+
+
 @pytest.mark.parametrize("missing", ["provider", "model", "workspace_path"])
 def test_session_creation_requires_explicit_setup(sample_workspace, missing):
     body = session_payload(sample_workspace)

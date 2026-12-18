@@ -1,4 +1,4 @@
-"""HTTP models for provider credential setup."""
+"""HTTP models for provider credential setup and model catalogs."""
 
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
@@ -34,3 +34,26 @@ class ProviderKeyStatus(BaseModel):
     status: ProviderKeyState
     source: ProviderKeySource | None = None
     base_url: str | None = Field(default=None, serialization_alias="baseUrl")
+
+
+class ProviderCatalogModel(BaseModel):
+    provider: str
+    model_id: str = Field(alias="modelId")
+    display_name: str = Field(alias="displayName")
+    available: bool
+    configured: bool
+    capabilities: list[str] = Field(default_factory=list)
+    status: str
+
+
+class ProviderCatalogProvider(BaseModel):
+    provider: str
+    display_name: str = Field(alias="displayName")
+    configured: bool
+    available: bool
+    status: str
+    models: list[ProviderCatalogModel]
+
+
+class ProviderCatalogResponse(BaseModel):
+    providers: list[ProviderCatalogProvider]

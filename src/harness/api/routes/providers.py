@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Response
 
 from harness.api.provider_key_guard import CredentialRoute
-from harness.api.schemas.providers import ProviderKeyStatus, SaveProviderKeyRequest, SaveProviderKeyResponse
+from harness.api.schemas.providers import ProviderCatalogResponse, ProviderKeyStatus, SaveProviderKeyRequest, SaveProviderKeyResponse
 from harness.api.services.providers import ProviderService
 
 router = APIRouter(prefix="/providers", tags=["providers"], route_class=CredentialRoute)
@@ -21,6 +21,15 @@ def list_provider_key_statuses(response: Response) -> list[ProviderKeyStatus]:
     """
     response.headers["Cache-Control"] = "no-store"
     return provider_service.list_key_statuses()
+
+
+@router.get("/models", response_model=ProviderCatalogResponse, responses={
+    403: {"description": "Request did not originate from the local harness"},
+})
+def list_provider_models(response: Response) -> ProviderCatalogResponse:
+    """Return provider/model metadata without credentials or upstream payloads."""
+    response.headers["Cache-Control"] = "no-store"
+    return provider_service.model_catalog()
 
 
 @router.post("/keys", response_model=SaveProviderKeyResponse, responses={

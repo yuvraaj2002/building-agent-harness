@@ -19,7 +19,7 @@ import {
   optimisticUserMessage,
   stripLeakedThinking,
 } from "../api/map";
-import { MODEL_OPTIONS, readPreferences, uid } from "../config";
+import { readPreferences, uid } from "../config";
 import type {
   ContextSnapshot,
   Message,
@@ -115,11 +115,10 @@ export function useHarness() {
         if (!chats.length) {
           const preferences = readPreferences();
           if (preferences.repo) {
-            const selectedModel = MODEL_OPTIONS.find((option) => option.id === preferences.model) ?? MODEL_OPTIONS[0];
             chats = [mapApiSession(await createSession({
               workspace_path: preferences.repo,
-              provider: selectedModel.provider as KeyProvider,
-              model: selectedModel.id,
+              provider: preferences.provider as KeyProvider,
+              model: preferences.model,
             }))];
           }
         }
