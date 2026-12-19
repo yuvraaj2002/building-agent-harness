@@ -155,6 +155,7 @@ def post_message(
     and `context_updated` snapshots. Watch for `done` to get the run ID,
     outcome, and token usage. An in-stream failure emits `error` before `done`.
     """
+    print("UV : Message recieved with skill names,message, provider and model id")
     return StreamingResponse(
         session_run_service.stream(session_id, body, store),
         media_type="text/event-stream",

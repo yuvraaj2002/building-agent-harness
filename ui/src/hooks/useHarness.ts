@@ -523,6 +523,8 @@ export function useHarness() {
         await postMessageStream(sid, text, {
           signal: controller.signal,
           skillNames,
+          provider: session.provider,
+          model: session.model,
           onEvent: (event) => {
             streamed.push(event);
             if (event.event === "compaction_required") {

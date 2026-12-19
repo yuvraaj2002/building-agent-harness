@@ -18,6 +18,7 @@ from harness.enums import RoleEnum
 from harness.providers.chat_completion import ChatCompletionModel
 from harness.providers.credentials import CredentialStorageError
 from harness.runtime import ContextCountingUnavailable
+from harness.providers.registry import normalize_model_id
 from harness.settings import SettingsError, SettingsStore
 from harness.session_events.events import (
     RuntimeEvent,
@@ -118,8 +119,13 @@ class SessionRunService:
             assert session is not None  # The run guard prevents deletion.
             turn_start = len(session.messages)
             limits = SettingsStore().load().agent
+            run_session = session
+            if body.provider is not None or body.model is not None:
+                provider = body.provider or session.provider
+                model_id = normalize_model_id(provider, (body.model or session.model or "").strip())
+                run_session = session.model_copy(update={"provider": provider, "model": model_id})
             runtime, model, _registry = build_runtime_for_session(
-                session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds,
+                run_session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds,
                 skill_names=body.skill_names,
             )
             transcript = store.open_transcript(session_id)

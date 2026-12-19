@@ -31,6 +31,12 @@ class CreateMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: str = Field(min_length=1, description="User prompt to append and run.")
+    provider: Literal["openrouter", "deepseek", "groq", "ollama"] | None = Field(
+        default=None, description="Optional provider override for this turn.",
+    )
+    model: str | None = Field(
+        default=None, min_length=1, max_length=200, description="Optional model override for this turn.",
+    )
     skill_names: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=3, description="Up to three skills to load for this turn.",
     )
