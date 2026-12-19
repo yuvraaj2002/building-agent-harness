@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.tools import build_default_registry
+from harness.tools import from_workspace
 from harness.types import ToolCall
 
 
@@ -32,7 +32,7 @@ def git_workspace(tmp_path: Path) -> Path:
 
 def test_git_diff_reports_unstaged_change(git_workspace: Path) -> None:
     (git_workspace / "hello.py").write_text("print('hello')\n", encoding="utf-8")
-    registry = build_default_registry(workspace=git_workspace)
+    registry = from_workspace(workspace=git_workspace)
 
     result = registry.execute(ToolCall(id="d1", name="git_diff", arguments={}))
 
@@ -44,7 +44,7 @@ def test_git_diff_reports_unstaged_change(git_workspace: Path) -> None:
 
 
 def test_git_diff_empty_when_clean(git_workspace: Path) -> None:
-    registry = build_default_registry(workspace=git_workspace)
+    registry = from_workspace(workspace=git_workspace)
     result = registry.execute(ToolCall(id="d2", name="git_diff", arguments={}))
 
     assert result.error is None
@@ -55,7 +55,7 @@ def test_git_diff_empty_when_clean(git_workspace: Path) -> None:
 def test_git_diff_staged(git_workspace: Path) -> None:
     (git_workspace / "hello.py").write_text("print('staged')\n", encoding="utf-8")
     _git(git_workspace, "add", "hello.py")
-    registry = build_default_registry(workspace=git_workspace)
+    registry = from_workspace(workspace=git_workspace)
 
     result = registry.execute(
         ToolCall(id="d3", name="git_diff", arguments={"staged": True})
@@ -68,7 +68,7 @@ def test_git_diff_staged(git_workspace: Path) -> None:
 
 
 def test_git_diff_rejects_escape(git_workspace: Path) -> None:
-    registry = build_default_registry(workspace=git_workspace)
+    registry = from_workspace(workspace=git_workspace)
     result = registry.execute(
         ToolCall(id="d4", name="git_diff", arguments={"path": "../"})
     )
@@ -82,7 +82,7 @@ def test_git_diff_requires_git_work_tree(tmp_path: Path) -> None:
     plain = tmp_path / "plain"
     plain.mkdir()
     (plain / "a.txt").write_text("x\n", encoding="utf-8")
-    registry = build_default_registry(workspace=plain)
+    registry = from_workspace(workspace=plain)
 
     result = registry.execute(ToolCall(id="d5", name="git_diff", arguments={}))
 
@@ -98,7 +98,7 @@ def test_git_diff_cannot_use_top_pathspec_to_escape_nested_workspace(git_workspa
     _git(git_workspace, 'add', 'nested/local.txt')
     _git(git_workspace, 'commit', '-m', 'nested fixture')
     (git_workspace / 'hello.py').write_text('outside nested workspace\n')
-    result = build_default_registry(nested).execute(ToolCall(
+    result = from_workspace(nested).execute(ToolCall(
         id='magic', name='git_diff', arguments={'path': ':(top)hello.py'}))
     assert result.error is None
     assert 'outside nested workspace' not in result.result
@@ -107,7 +107,7 @@ def test_git_diff_cannot_use_top_pathspec_to_escape_nested_workspace(git_workspa
 
 def test_large_git_diff_is_truncated(git_workspace: Path) -> None:
     (git_workspace / 'hello.py').write_text('changed\n' * 100_000)
-    result = build_default_registry(git_workspace).execute(ToolCall(
+    result = from_workspace(git_workspace).execute(ToolCall(
         id='large', name='git_diff', arguments={'max_bytes': 100}))
     assert result.error is None
     assert '[truncated: output exceeded 100 bytes]' in result.result

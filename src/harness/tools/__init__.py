@@ -1,5 +1,5 @@
 from harness.tools.registry import ToolRegistry
 
-build_default_registry = ToolRegistry.build_default_registry
+from_workspace = ToolRegistry.from_workspace
 
-__all__ = ["ToolRegistry", "build_default_registry"]
+__all__ = ["ToolRegistry", "from_workspace"]

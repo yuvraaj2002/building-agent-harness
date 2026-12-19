@@ -114,6 +114,12 @@ class AgentRuntime:
             worker.join()
 
     def _model_input(self, messages: list[Message]) -> tuple[int, Message | None, list[Message], list[Message]]:
+        """Build the model history, including selected skills in one system message.
+
+        Each selected skill is formatted as ``User-selected skill (<name>)`` and
+        concatenated with the other system context before being sent to the model.
+        Returns the transcript start index, prior summary, raw tail, and final history.
+        """
         # Isolate the transcript from late model completions/mutations.
         start, prior_summary = _compaction_context(messages)
         tail = _model_history(messages[start:])

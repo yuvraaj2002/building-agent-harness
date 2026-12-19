@@ -2,12 +2,12 @@ from pathlib import Path
 
 import pytest
 
-from harness.tools import build_default_registry
+from harness.tools import from_workspace
 from harness.types import ToolCall
 
 
 def read(tmp_path, **arguments):
-    return build_default_registry(tmp_path).execute(ToolCall(
+    return from_workspace(tmp_path).execute(ToolCall(
         id='read', name='read_file', arguments={'path': 'text', **arguments}))
 
 

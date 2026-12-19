@@ -2,13 +2,13 @@ from pathlib import Path
 
 import pytest
 
-from harness.tools import build_default_registry
+from harness.tools import from_workspace
 from harness.tools.search_files import DEFAULT_MAX_FILE_BYTES
 from harness.types import ToolCall
 
 
 def search(root: Path, **arguments):
-    result = build_default_registry(root).execute(ToolCall(
+    result = from_workspace(root).execute(ToolCall(
         id="page", name="search_files", arguments={"pattern": "match", **arguments}))
     assert result.error is None
     return result.result
@@ -44,7 +44,7 @@ def test_empty_and_out_of_range_offsets(tmp_path):
 
 @pytest.mark.parametrize("offset", [-1, 1.0, True, "1"])
 def test_offset_validated_before_execution(tmp_path, offset):
-    result = build_default_registry(tmp_path).execute(ToolCall(
+    result = from_workspace(tmp_path).execute(ToolCall(
         id="invalid", name="search_files", arguments={"pattern": "match", "offset": offset}))
     assert result.error_code == "invalid_arguments"
 

@@ -123,7 +123,7 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
                                      "required": ["value"]},
         lambda value: executed.append(value) or value,
     ))
-    monkeypatch.setattr("harness.api.runtime_factory.build_default_registry", lambda **_: registry)
+    monkeypatch.setattr("harness.api.runtime_factory.from_workspace", lambda **_: registry)
     reasoning = ({"reasoning_content": "visible thinking"}
                  if adapter is DeepSeekModel else
                  {"reasoning_details": [

@@ -21,7 +21,7 @@ def workspace(tmp_path):
 
 
 def test_glob_pages_and_skips_dependencies(workspace):
-    registry = ToolRegistry.build_default_registry(workspace)
+    registry = ToolRegistry.from_workspace(workspace)
     first = invoke(registry, "glob_files", pattern="*.py", limit=1)
     assert first.error is None
     assert first.result["paths"] == ["src/a.py"]
@@ -32,7 +32,7 @@ def test_glob_pages_and_skips_dependencies(workspace):
 
 
 def test_batch_ranges_and_independent_errors(workspace):
-    result = invoke(ToolRegistry.build_default_registry(workspace), "read_files", files=[
+    result = invoke(ToolRegistry.from_workspace(workspace), "read_files", files=[
         {"path": "src/a.py", "start_line": 2, "end_line": 2},
         {"path": "missing"}, {"path": "../outside"},
     ])
@@ -44,7 +44,7 @@ def test_batch_ranges_and_independent_errors(workspace):
 
 def test_batch_binary_and_byte_cap(workspace):
     (workspace / "binary").write_bytes(b"a\x00b")
-    result = invoke(ToolRegistry.build_default_registry(workspace), "read_files",
+    result = invoke(ToolRegistry.from_workspace(workspace), "read_files",
                     files=[{"path": "src/a.py"}, {"path": "binary"}], max_bytes_per_file=3)
     assert result.result["files"][0]["content"].startswith("one")
     assert "truncated" in result.result["files"][0]["content"]
@@ -56,7 +56,7 @@ def test_batch_binary_and_byte_cap(workspace):
     ("git_log", {"path": ".."}),
 ])
 def test_containment(workspace, name, args):
-    assert invoke(ToolRegistry.build_default_registry(workspace), name, **args).error_code == "path_outside_workspace"
+    assert invoke(ToolRegistry.from_workspace(workspace), name, **args).error_code == "path_outside_workspace"
 
 
 def test_symlinks_not_followed(workspace, tmp_path):
@@ -65,7 +65,7 @@ def test_symlinks_not_followed(workspace, tmp_path):
     (outside / "secret.py").write_text("secret")
     (workspace / "escape").symlink_to(outside, target_is_directory=True)
     (workspace / "secret.py").symlink_to(outside / "secret.py")
-    registry = ToolRegistry.build_default_registry(workspace)
+    registry = ToolRegistry.from_workspace(workspace)
     assert invoke(registry, "glob_files", pattern="*.py").result["paths"] == ["src/a.py", "src/b.py"]
     batch = invoke(registry, "read_files", files=[{"path": "secret.py"}])
     assert batch.result["files"][0]["error_code"] == "path_outside_workspace"
@@ -80,12 +80,12 @@ def test_symlinks_not_followed(workspace, tmp_path):
     ("git_log", {"offset": -1}),
 ])
 def test_schema_bounds(workspace, name, args):
-    assert invoke(ToolRegistry.build_default_registry(workspace), name, **args).error_code == "invalid_arguments"
+    assert invoke(ToolRegistry.from_workspace(workspace), name, **args).error_code == "invalid_arguments"
 
 
 def test_registry_gates(workspace):
-    assert ToolRegistry.build_default_registry().names() == []
-    registry = ToolRegistry.build_default_registry(workspace, git_enabled=False)
+    assert ToolRegistry.from_workspace().names() == []
+    registry = ToolRegistry.from_workspace(workspace, git_enabled=False)
     assert "read_files" in registry.names()
     assert "glob_files" in registry.names()
     assert "git_log" not in registry.names()
@@ -101,7 +101,7 @@ def test_git_history_pagination(workspace):
     (workspace / "src/a.py").write_text("updated")
     git("add", "src/a.py")
     git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "second")
-    registry = ToolRegistry.build_default_registry(workspace)
+    registry = ToolRegistry.from_workspace(workspace)
     first = invoke(registry, "git_log", path="src/a.py", limit=1)
     assert first.error is None
     assert first.result["commits"][0].endswith("\tsecond")

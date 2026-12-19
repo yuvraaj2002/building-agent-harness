@@ -95,7 +95,7 @@ class ToolRegistry:
         return candidate
 
     @classmethod
-    def build_default_registry(
+    def from_workspace(
         cls, workspace: Path | None = None, *, allow_edits: bool = False, git_enabled: bool = True,
     ) -> Self:
         """Build workspace tools with optional edits."""

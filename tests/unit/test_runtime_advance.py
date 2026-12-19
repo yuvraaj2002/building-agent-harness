@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 from harness.providers import Model
 from harness.runtime import AgentRuntime
-from harness.tools import build_default_registry
+from harness.tools import from_workspace
 from harness.types import Message, Session, ToolCall
 
 
@@ -34,7 +34,7 @@ def test_advance_runs_tool_call_then_final_assistant_reply(sample_workspace: Pat
     )
     runtime = AgentRuntime(
         model=model_with_tool_reply(),
-        registry=build_default_registry(workspace=sample_workspace),
+        registry=from_workspace(workspace=sample_workspace),
     )
     events: list[str] = []
 
@@ -77,7 +77,7 @@ def test_advance_stops_when_model_returns_no_tool_calls() -> None:
     )
     runtime = AgentRuntime(
         model=Mock(spec=Model, generate=Mock(return_value=Message(role=RoleEnum.ASSISTANT, content="already done"))),
-        registry=build_default_registry(),
+        registry=from_workspace(),
     )
 
     produced = runtime.advance(session)
@@ -89,7 +89,7 @@ def test_advance_stops_when_model_returns_no_tool_calls() -> None:
 
 
 def test_registry_execute_returns_tool_result_with_matching_id(sample_workspace: Path) -> None:
-    registry = build_default_registry(workspace=sample_workspace)
+    registry = from_workspace(workspace=sample_workspace)
     tool_call = ToolCall(id="call_9", name="list_files", arguments={"path": "."})
 
     tool_result = registry.execute(tool_call)
@@ -101,7 +101,7 @@ def test_registry_execute_returns_tool_result_with_matching_id(sample_workspace:
 
 
 def test_registry_execute_unknown_tool_sets_error(sample_workspace: Path) -> None:
-    registry = build_default_registry(workspace=sample_workspace)
+    registry = from_workspace(workspace=sample_workspace)
     tool_call = ToolCall(id="call_2", name="missing", arguments={})
 
     tool_result = registry.execute(tool_call)
@@ -153,7 +153,7 @@ def test_budget_stops_all_proposals_on_last_step_and_resets_next_turn() -> None:
 
 
 def test_final_answer_on_last_step_succeeds(sample_workspace: Path) -> None:
-    runtime = AgentRuntime(model_with_tool_reply(), build_default_registry(workspace=sample_workspace), max_steps=2)
+    runtime = AgentRuntime(model_with_tool_reply(), from_workspace(workspace=sample_workspace), max_steps=2)
     session = Session(id="final", messages=[Message(role=RoleEnum.USER, content="files?")])
     events = []
     runtime.advance(session, on_event=events.append)
@@ -167,7 +167,7 @@ def test_runtime_rejects_invalid_step_limits() -> None:
 
     for limit in (0, -1, True, 1.5):
         with pytest.raises(ValueError, match="positive integer"):
-            AgentRuntime(model_with_tool_reply(), build_default_registry(), max_steps=limit)
+            AgentRuntime(model_with_tool_reply(), from_workspace(), max_steps=limit)
 
 
 def test_deadline_returns_while_model_is_blocked_and_discards_late_tokens() -> None:
@@ -183,7 +183,7 @@ def test_deadline_returns_while_model_is_blocked_and_discards_late_tokens() -> N
                 on_token("content", "late answer")
             return Message(role=RoleEnum.ASSISTANT, content="late answer")
 
-    runtime = AgentRuntime(BlockedModel(), build_default_registry(), max_run_seconds=0.03)
+    runtime = AgentRuntime(BlockedModel(), from_workspace(), max_run_seconds=0.03)
     session = Session(id="blocked", messages=[Message(role=RoleEnum.USER, content="go")])
     events = []
     try:
@@ -286,7 +286,7 @@ def test_runtime_rejects_invalid_run_deadlines() -> None:
 
     for value in (0, -1, True, "2", float("inf"), float("nan")):
         with pytest.raises(ValueError, match="positive finite"):
-            AgentRuntime(model_with_tool_reply(), build_default_registry(), max_run_seconds=value)
+            AgentRuntime(model_with_tool_reply(), from_workspace(), max_run_seconds=value)
 
 
 def test_usage_sums_model_steps_and_resets_for_each_turn(sample_workspace: Path) -> None:
@@ -299,7 +299,7 @@ def test_usage_sums_model_steps_and_resets_for_each_turn(sample_workspace: Path)
         Message(role=RoleEnum.ASSISTANT, content="Next turn", usage=TokenUsage(input_tokens=30, output_tokens=5)),
     ]))
     session = Session(id="usage", messages=[Message(role=RoleEnum.USER, content="files")], input_tokens=5, output_tokens=6)
-    runtime = AgentRuntime(model, build_default_registry(workspace=sample_workspace))
+    runtime = AgentRuntime(model, from_workspace(workspace=sample_workspace))
     runtime.advance(session)
     first_summary = session.messages[-1].run_usage
     assert first_summary.input_tokens == 240
@@ -324,7 +324,7 @@ def test_budget_stop_includes_usage_of_unexecuted_tool_proposal() -> None:
         usage=TokenUsage(input_tokens=20, output_tokens=6),
     )))
     session = Session(id="budget-usage", messages=[Message(role=RoleEnum.USER, content="go")])
-    runtime = AgentRuntime(model, build_default_registry(), max_steps=1)
+    runtime = AgentRuntime(model, from_workspace(), max_steps=1)
     runtime.advance(session)
     assert session.messages[-1].stop_reason == "budget_exhausted"
     assert session.messages[-1].run_usage.total_tokens == 26
@@ -341,7 +341,7 @@ def test_unreported_model_usage_makes_turn_partial(sample_workspace: Path) -> No
         Message(role=RoleEnum.ASSISTANT, content="Usage not reported"),
     ]))
     session = Session(id="partial", messages=[Message(role=RoleEnum.USER, content="go")])
-    runtime = AgentRuntime(model, build_default_registry(workspace=sample_workspace))
+    runtime = AgentRuntime(model, from_workspace(workspace=sample_workspace))
     runtime.advance(session)
     assert runtime.last_run_usage.total_tokens == 12
     assert runtime.last_run_usage.partial

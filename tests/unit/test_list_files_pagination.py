@@ -1,11 +1,11 @@
 import pytest
 
-from harness.tools import build_default_registry
+from harness.tools import from_workspace
 from harness.types import ToolCall
 
 
 def listing(root, **arguments):
-    return build_default_registry(root).execute(ToolCall(
+    return from_workspace(root).execute(ToolCall(
         id='page', name='list_files', arguments=arguments))
 
 

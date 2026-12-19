@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 from jsonschema.exceptions import SchemaError
 
-from harness.tools import ToolRegistry, build_default_registry
+from harness.tools import ToolRegistry, from_workspace
 from harness.types import ToolCall, ToolSpec
 
 
@@ -43,7 +43,7 @@ from harness.types import ToolCall, ToolSpec
     ('search_files', {'pattern': 'x', 'unexpected': True}),
 ])
 def test_invalid_arguments_never_reach_handler(tmp_path, name, arguments):
-    spec = build_default_registry(tmp_path).get(name)
+    spec = from_workspace(tmp_path).get(name)
     handler = Mock(side_effect=AssertionError('handler must not run'))
     registry = ToolRegistry()
     registry.register(ToolSpec(name, spec.description, spec.parameters, handler))
@@ -74,7 +74,7 @@ def test_invalid_arguments_never_reach_handler(tmp_path, name, arguments):
     ('search_files', {'pattern': 'x', 'max_matches': 50}),
 ])
 def test_valid_arguments_reach_handler_unchanged(tmp_path, name, arguments):
-    spec = build_default_registry(tmp_path).get(name)
+    spec = from_workspace(tmp_path).get(name)
     handler = Mock(return_value='ok')
     registry = ToolRegistry()
     registry.register(ToolSpec(name, spec.description, spec.parameters, handler))

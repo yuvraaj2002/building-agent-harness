@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.tools import build_default_registry
+from harness.tools import from_workspace
 from harness.tools.registry import ToolRegistry
 from harness.types import ToolCall
 
@@ -29,7 +29,7 @@ def test_tools_reject_outside_paths(workspace, name, path):
     arguments = {'path': path}
     if name == 'search_files':
         arguments['pattern'] = 'secret'
-    result = build_default_registry(workspace).execute(
+    result = from_workspace(workspace).execute(
         ToolCall(id='escape', name=name, arguments=arguments))
     assert result.result is None
     assert 'escapes workspace' in result.error
@@ -40,7 +40,7 @@ def test_tools_reject_absolute_outside_path(workspace, name):
     arguments = {'path': str(workspace.parent / 'outside')}
     if name == 'search_files':
         arguments['pattern'] = 'secret'
-    result = build_default_registry(workspace).execute(
+    result = from_workspace(workspace).execute(
         ToolCall(id='absolute', name=name, arguments=arguments))
     assert 'escapes workspace' in result.error
 
@@ -56,7 +56,7 @@ def test_search_never_opens_discovered_outside_link(workspace, monkeypatch):
         return original(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, 'open', guarded_read)
-    result = build_default_registry(workspace).execute(ToolCall(
+    result = from_workspace(workspace).execute(ToolCall(
         id='search', name='search_files', arguments={'pattern': 'evidence|secret'}))
     assert result.error is None
     assert opened
@@ -65,7 +65,7 @@ def test_search_never_opens_discovered_outside_link(workspace, monkeypatch):
 
 
 def test_listing_omits_outside_links(workspace):
-    result = build_default_registry(workspace).execute(
+    result = from_workspace(workspace).execute(
         ToolCall(id='list', name='list_files'))
     assert result.error is None
     assert 'file-link' not in result.result["entries"]
@@ -88,7 +88,7 @@ def test_resolution_rejects_sibling_with_shared_prefix(workspace):
 
 
 def test_read_allows_inside_symlink(workspace):
-    result = build_default_registry(workspace).execute(ToolCall(
+    result = from_workspace(workspace).execute(ToolCall(
         id='safe', name='read_file', arguments={'path': 'safe-link'}))
     assert result.error is None
     assert result.result == 'inside evidence\n'
