@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from harness.api.deps import get_session_store
 from harness.api.schemas.context import SessionContextResponse
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 from harness.providers.registry import DEFAULT_MODEL
 
 router = APIRouter(prefix="/sessions", tags=["context"])
@@ -13,7 +13,7 @@ router = APIRouter(prefix="/sessions", tags=["context"])
 @router.get("/{session_id}/context", response_model=SessionContextResponse)
 def get_session_context(
     session_id: str,
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
 ) -> SessionContextResponse:
     """Return saved session usage and the latest context decision."""
     session = store.get(session_id)

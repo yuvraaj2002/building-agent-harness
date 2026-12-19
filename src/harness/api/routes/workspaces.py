@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from harness.api.deps import get_session_store
-from harness.api.store import SessionInUseError, SessionStore
+from harness.api.store import SessionInUseError, SessionRepository
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -11,7 +11,7 @@ router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 @router.delete("")
 def delete_workspace(
     path: str = Query(min_length=1, max_length=4096),
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
 ) -> dict[str, list[str]]:
     """Delete a workspace's chat histories while preserving its files."""
     try:

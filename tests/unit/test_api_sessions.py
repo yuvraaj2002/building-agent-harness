@@ -55,7 +55,7 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_
     registry.register(ToolSpec(name="second", description="Second tool", parameters={}, handler=lambda: "second result"))
     model = TestModel()
     monkeypatch.setattr(
-        "harness.api.services.session_runs.build_runtime_for_session",
+        "harness.api.services.session_execution.build_runtime_for_session",
         lambda *args, **kwargs: (AgentRuntime(model=model, registry=registry), model, registry),
     )
     app = create_app()
@@ -401,12 +401,12 @@ def test_delete_busy_session_is_rejected_until_run_ends(sample_workspace) -> Non
     app = create_app()
     with TestClient(app) as client:
         sid = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
-        assert app.state.sessions.begin_run(sid)
+        assert app.state.sessions.reserve_run(sid)
         response = client.delete(f"/sessions/{sid}")
         assert response.status_code == 409
         assert response.json()["detail"] == {"error": "run_in_progress"}
         assert client.get(f"/sessions/{sid}").status_code == 200
-        app.state.sessions.end_run(sid)
+        app.state.sessions.release_run(sid)
         assert client.delete(f"/sessions/{sid}").status_code == 204
 
 
@@ -415,13 +415,13 @@ def test_delete_before_run_claim_cannot_resurrect_session(monkeypatch, sample_wo
     with TestClient(app) as client:
         sid = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
         store = app.state.sessions
-        original_begin_run = store.begin_run
+        original_reserve_run = store.reserve_run
 
         def delete_before_claim(session_id):
             assert store.delete(session_id)
-            return original_begin_run(session_id)
+            return original_reserve_run(session_id)
 
-        monkeypatch.setattr(store, "begin_run", delete_before_claim)
+        monkeypatch.setattr(store, "reserve_run", delete_before_claim)
         response = client.post(f"/sessions/{sid}/messages", json={"content": "go"})
         assert response.status_code == 404
         assert store.get(sid) is None
@@ -449,10 +449,10 @@ def test_session_transcripts_use_selected_workspace_and_delete_with_session(tmp_
         assert not path.is_relative_to(repo)
         second_path = directory / second["id"] / "events.jsonl"
         assert second_path.exists()
-        assert app.state.sessions.begin_run(first["id"])
+        assert app.state.sessions.reserve_run(first["id"])
         assert client.delete(f"/sessions/{first['id']}").status_code == 409
         assert path.exists()
-        app.state.sessions.end_run(first["id"])
+        app.state.sessions.release_run(first["id"])
         assert client.delete(f"/sessions/{first['id']}").status_code == 204
         assert not path.exists()
         assert second_path.exists()

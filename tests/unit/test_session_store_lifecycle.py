@@ -2,7 +2,7 @@
 
 import pytest
 
-from harness.api.store import SessionInUseError, SessionStore
+from harness.api.store import SessionInUseError, SessionRepository
 from harness.session_events.transcript import TranscriptStore
 
 
@@ -10,7 +10,7 @@ def test_direct_session_update_clear_and_reopen(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     transcripts = TranscriptStore(tmp_path / "data")
-    store = SessionStore(transcripts)
+    store = SessionRepository(transcripts)
     session = store.create(workspace=str(workspace), model="deepseek-flash")
 
     updated = store.update_model(session.id, "deepseek-flash")
@@ -19,11 +19,11 @@ def test_direct_session_update_clear_and_reopen(tmp_path):
     cleared = store.clear_history(session.id)
     assert cleared is not None
     assert cleared.messages == []
-    assert SessionStore(transcripts).get(session.id) == cleared
+    assert SessionRepository(transcripts).get(session.id) == cleared
 
 
 def test_missing_sessions_and_busy_session_guards(tmp_path):
-    store = SessionStore(TranscriptStore(tmp_path / "data"))
+    store = SessionRepository(TranscriptStore(tmp_path / "data"))
     assert store.get("missing") is None
     assert store.clear_history("missing") is None
     assert store.update_model("missing", "deepseek-flash") is None
@@ -34,7 +34,7 @@ def test_missing_sessions_and_busy_session_guards(tmp_path):
     blob = session_dir / "blobs" / "result.txt"
     blob.write_text("tool output")
     (session_dir / "blobs" / "workspace-link").symlink_to(workspace, target_is_directory=True)
-    assert store.begin_run(session.id)
+    assert store.reserve_run(session.id)
     for operation in (
         lambda: store.clear_history(session.id),
         lambda: store.update_model(session.id, "deepseek-flash"),
@@ -43,7 +43,7 @@ def test_missing_sessions_and_busy_session_guards(tmp_path):
         with pytest.raises(SessionInUseError):
             operation()
     assert blob.read_text() == "tool output"
-    store.end_run(session.id)
+    store.release_run(session.id)
     assert store.delete(session.id)
     assert not session_dir.exists()
     assert workspace.is_dir()

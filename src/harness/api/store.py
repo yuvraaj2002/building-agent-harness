@@ -24,7 +24,7 @@ class _ActiveRun:
     pending_steer: PendingSteer | None = None
 
 
-class SessionStore:
+class SessionRepository:
     """Load and save session state using its JSONL transcript."""
 
     def __init__(self, transcripts: TranscriptStore) -> None:
@@ -36,7 +36,7 @@ class SessionStore:
     def close(self) -> None:
         """The file store holds no open handles between operations."""
 
-    def begin_run(self, session_id: str) -> bool:
+    def reserve_run(self, session_id: str) -> bool:
         """Mark a session busy. Return False if it already has an active run."""
         with self._lock:
             if session_id in self._busy:
@@ -105,7 +105,7 @@ class SessionStore:
             run.pending_steer = None
             return None
 
-    def end_run(self, session_id: str) -> None:
+    def release_run(self, session_id: str) -> None:
         with self._lock:
             self._busy.pop(session_id, None)
 

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from harness.api.deps import get_session_store
 from harness.api.schemas.steering import SteerRunRequest, UpdateSteerRequest
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 
 router = APIRouter(prefix="/steering", tags=["steering"])
 
@@ -14,7 +14,7 @@ def steer_run(
     session_id: str,
     run_id: str,
     body: SteerRunRequest,
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
 ) -> dict[str, str]:
     """Store one pending instruction for the specified active run."""
     if (body.session_id, body.run_id) != (session_id, run_id):
@@ -34,7 +34,7 @@ def update_steer(
     run_id: str,
     steer_id: str,
     body: UpdateSteerRequest,
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
 ) -> dict[str, str]:
     """Replace the instruction only if this steer is still pending."""
     content = body.content.strip()
@@ -51,7 +51,7 @@ def delete_steer(
     session_id: str,
     run_id: str,
     steer_id: str,
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
 ) -> Response:
     """Remove a steer while it is still pending for this run."""
     conflict = store.delete_pending_steer(session_id, run_id, steer_id)

@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from harness.api.deps import get_session_store
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 from harness.skills import SkillRegistry
 
 router = APIRouter(prefix="/skills", tags=["skills"])
@@ -12,7 +12,7 @@ router = APIRouter(prefix="/skills", tags=["skills"])
 @router.get("")
 def list_skills(
     session_id: str,
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
 ) -> list[dict[str, str]]:
     """List user and active workspace skills."""
     # Find the session given the session id

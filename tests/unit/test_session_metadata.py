@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from harness.enums import RoleEnum
 from harness.types import Message, Session
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 from harness.session_events import TranscriptStore
 from harness.session_events.events import RuntimeEvent, SessionEventHandler, SessionEventType
 
@@ -44,7 +44,7 @@ def test_add_usage_accumulates_and_sets_total() -> None:
 
 def test_provider_selection_and_reply_identity_survive_reopen(tmp_path) -> None:
     transcripts = TranscriptStore(tmp_path / "data")
-    store = SessionStore(transcripts=transcripts)
+    store = SessionRepository(transcripts=transcripts)
     session = store.create(provider="openrouter", model="example/model-a")
     transcript = store.open_transcript(session.id)
     assert transcript.read_events()[0].payload["provider"] == "openrouter"
@@ -56,7 +56,7 @@ def test_provider_selection_and_reply_identity_survive_reopen(tmp_path) -> None:
     session.provider = "deepseek"
     session.model = "example/model-b"
     store.save(session)
-    reopened = SessionStore(transcripts=transcripts).get(session.id)
+    reopened = SessionRepository(transcripts=transcripts).get(session.id)
     assert reopened is not None
     assert (reopened.provider, reopened.model) == ("deepseek", "example/model-b")
     assert (reopened.messages[0].provider, reopened.messages[0].model) == ("openrouter", "example/model-a")

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 from harness.tools.read_file import make_read_file
 from harness.tools.registry import ToolRegistry
 from harness.types.tool_result import ToolError
@@ -28,7 +28,7 @@ class WorkspaceFileService:
     """Read and search files in a session's workspace."""
 
     @staticmethod
-    def workspace_root(session_id: str, store: SessionStore) -> Path:
+    def workspace_root(session_id: str, store: SessionRepository) -> Path:
         session = store.get(session_id)
         if session is None:
             raise HTTPException(404, "session not found")
@@ -36,7 +36,7 @@ class WorkspaceFileService:
             raise HTTPException(404, "session has no workspace")
         return Path(session.workspace).resolve()
 
-    def read(self, session_id: str, store: SessionStore, path: str, offset: int) -> dict:
+    def read(self, session_id: str, store: SessionRepository, path: str, offset: int) -> dict:
         root = self.workspace_root(session_id, store)
         try:
             start = ToolRegistry.resolve_in_workspace(root, path)
@@ -59,7 +59,7 @@ class WorkspaceFileService:
         except (ToolError, ValueError, UnicodeError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc
 
-    def content(self, session_id: str, store: SessionStore, path: str) -> dict:
+    def content(self, session_id: str, store: SessionRepository, path: str) -> dict:
         root = self.workspace_root(session_id, store)
         try:
             return {"content": make_read_file(root)(path)}
@@ -68,7 +68,7 @@ class WorkspaceFileService:
         except (ToolError, ValueError, UnicodeError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc
 
-    def resolve_image(self, session_id: str, store: SessionStore, path: str) -> tuple[Path, str]:
+    def resolve_image(self, session_id: str, store: SessionRepository, path: str) -> tuple[Path, str]:
         root = self.workspace_root(session_id, store)
         try:
             target = ToolRegistry.resolve_in_workspace(root, path)
@@ -88,7 +88,7 @@ class WorkspaceFileService:
     def search(
         self,
         session_id: str,
-        store: SessionStore,
+        store: SessionRepository,
         path_search: WorkspacePathSearch,
         query: str,
         limit: int,

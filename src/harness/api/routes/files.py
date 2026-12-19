@@ -7,7 +7,7 @@ from harness.api.deps import get_session_store, get_workspace_path_search
 from harness.api.services.files import WorkspaceFileService
 from harness.api.services.workspace_changes import WorkspaceChangesService
 from harness.api.services.workspace_diff import WorkspaceDiffService
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 from harness.workspaces.path_search import WorkspacePathSearch
 
 router = APIRouter(prefix="/sessions", tags=["files"])
@@ -19,7 +19,7 @@ diff_service = WorkspaceDiffService()
 @router.get("/{session_id}/files/changes")
 def list_workspace_changes(
     session_id: str,
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
 ) -> dict:
     """List changed workspace files relative to Git HEAD."""
     return changes_service.list(session_id, store)
@@ -29,7 +29,7 @@ def list_workspace_changes(
 def get_workspace_file_diff(
     session_id: str,
     path: str = Query(min_length=1, max_length=4096),
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
 ) -> dict:
     """Return the diff for one workspace file."""
     return diff_service.get(session_id, store, path)
@@ -40,7 +40,7 @@ def workspace_files(
     session_id: str,
     path: str = Query(".", min_length=1, max_length=4096),
     offset: int = Query(0, ge=0),
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
 ) -> dict:
     """List workspace files recursively under a directory."""
     return file_service.read(session_id, store, path, offset)
@@ -50,7 +50,7 @@ def workspace_files(
 def workspace_file_content(
     session_id: str,
     path: str = Query(min_length=1, max_length=4096),
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
 ) -> dict:
     """Read one workspace text file."""
     return file_service.content(session_id, store, path)
@@ -66,7 +66,7 @@ def workspace_file_content(
 def workspace_image(
     session_id: str,
     path: str = Query(min_length=1, max_length=4096),
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
 ) -> FileResponse:
     """Serve a workspace image inline for the read-only file viewer."""
     target, media_type = file_service.resolve_image(session_id, store, path)
@@ -87,7 +87,7 @@ def search_workspace_paths(
     query: str = Query(min_length=1, max_length=4096),
     limit: int = Query(50, ge=1, le=50),
     include_directories: bool = False,
-    store: SessionStore = Depends(get_session_store),
+    store: SessionRepository = Depends(get_session_store),
     path_search: WorkspacePathSearch = Depends(get_workspace_path_search),
 ) -> list[str]:
     """Find paths by name or relative path in the session's watched FFF index."""

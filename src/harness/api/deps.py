@@ -1,10 +1,10 @@
 from fastapi import Request
 
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 from harness.workspaces.path_search import WorkspacePathSearch
 
 
-def get_session_store(request: Request) -> SessionStore:
+def get_session_store(request: Request) -> SessionRepository:
     return request.app.state.sessions
 
 

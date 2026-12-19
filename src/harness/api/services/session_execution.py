@@ -13,7 +13,7 @@ from fastapi import HTTPException, status
 
 from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas.sessions import CompactSessionResponse, CreateMessageRequest
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 from harness.enums import RoleEnum
 from harness.providers.chat_completion import ChatCompletionModel
 from harness.providers.credentials import CredentialStorageError
@@ -33,7 +33,7 @@ from harness.types.tool_result import ToolError
 _SENTINEL = object()
 
 
-class SessionRunService:
+class SessionExecutionService:
     """Run inference and compaction for API sessions."""
 
     @staticmethod
@@ -41,9 +41,9 @@ class SessionRunService:
         payload = json.dumps(data, default=str)
         return f"event: {event}\ndata: {payload}\n\n"
 
-    def compact(self, session_id: str, store: SessionStore) -> CompactSessionResponse:
+    def compact(self, session_id: str, store: SessionRepository) -> CompactSessionResponse:
         try:
-            started = store.begin_run(session_id)
+            started = store.reserve_run(session_id)
         except LookupError:
             raise HTTPException(404, f"session not found: {session_id}") from None
         if not started:
@@ -70,9 +70,9 @@ class SessionRunService:
                 if isinstance(model, ChatCompletionModel):
                     model.close()
             finally:
-                store.end_run(session_id)
+                store.release_run(session_id)
 
-    def stream(self, session_id: str, body: CreateMessageRequest, store: SessionStore) -> Iterator[str]:
+    def stream(self, session_id: str, body: CreateMessageRequest, store: SessionRepository) -> Iterator[str]:
         """Start a run synchronously so setup failures can still return HTTP errors."""
         text = body.content.strip()
         if not text:
@@ -82,7 +82,7 @@ class SessionRunService:
             )
 
         try:
-            started = store.begin_run(session_id)
+            started = store.reserve_run(session_id)
         except LookupError:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -115,15 +115,21 @@ class SessionRunService:
         handler = None
         model = None
         try:
+            # Get session against the session id
             session = store.get(session_id)
             assert session is not None  # The run guard prevents deletion.
             turn_start = len(session.messages)
+            # Loadding the settings of harness from settings.json file
             limits = SettingsStore().load().agent
             run_session = session
+            
+            # If provider and model are sent as per message overrides then use them
             if body.provider is not None or body.model is not None:
                 provider = body.provider or session.provider
                 model_id = normalize_model_id(provider, (body.model or session.model or "").strip())
                 run_session = session.model_copy(update={"provider": provider, "model": model_id})
+            
+            # Building runtime for the currentru
             runtime, model, _registry = build_runtime_for_session(
                 run_session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds,
                 skill_names=body.skill_names,
@@ -144,7 +150,7 @@ class SessionRunService:
                     if isinstance(model, ChatCompletionModel):
                         model.close()
                 finally:
-                    store.end_run(session_id)
+                    store.release_run(session_id)
             if isinstance(exc, SettingsError):
                 raise HTTPException(500, detail=str(exc)) from exc
             if isinstance(exc, ToolError):
@@ -178,7 +184,7 @@ class SessionRunService:
                     if isinstance(model, ChatCompletionModel):
                         model.close()
                 finally:
-                    store.end_run(session_id)
+                    store.release_run(session_id)
 
         def run_advance() -> None:
             errors: list[BaseException] = []

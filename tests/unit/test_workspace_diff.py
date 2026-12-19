@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 
 from harness.api.services.workspace_diff import MAX_DIFF_BYTES, WorkspaceDiffService
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 from harness.session_events.transcript import TranscriptStore
 
 
@@ -22,7 +22,7 @@ def workspace(tmp_path):
     (root / "file.txt").write_text("original\n")
     git(root, "add", ".")
     git(root, "commit", "-m", "initial")
-    store = SessionStore(TranscriptStore(tmp_path / "data"))
+    store = SessionRepository(TranscriptStore(tmp_path / "data"))
     session = store.create(workspace=str(root))
     return root, store, session.id
 
@@ -66,7 +66,7 @@ def test_diff_rejects_paths_outside_workspace(workspace):
 def test_unborn_and_non_git(tmp_path):
     root = tmp_path / "repo"
     root.mkdir()
-    store = SessionStore(TranscriptStore(tmp_path / "data"))
+    store = SessionRepository(TranscriptStore(tmp_path / "data"))
     sid = store.create(workspace=str(root)).id
     (root / "new.txt").write_text("new\n")
     result = WorkspaceDiffService().get(sid, store, "new.txt")
@@ -114,7 +114,7 @@ def test_unborn_staged_file_uses_working_tree(tmp_path):
     (root / "new.txt").write_text("staged\n")
     git(root, "add", "new.txt")
     (root / "new.txt").write_text("working\n")
-    store = SessionStore(TranscriptStore(tmp_path / "data"))
+    store = SessionRepository(TranscriptStore(tmp_path / "data"))
     sid = store.create(workspace=str(root)).id
     result = WorkspaceDiffService().get(sid, store, "new.txt")
     assert "+working\n" in result["diff"]

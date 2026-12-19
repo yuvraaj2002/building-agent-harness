@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from harness.api.services.files import WorkspaceFileService
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 from harness.workspaces.git import GitClient
 
 MAX_CHANGES = 500
@@ -12,7 +12,7 @@ MAX_CHANGES = 500
 class WorkspaceChangesService:
     """List Git changes in a workspace."""
 
-    def list(self, session_id: str, store: SessionStore) -> dict:
+    def list(self, session_id: str, store: SessionRepository) -> dict:
         return self.list_for_root(WorkspaceFileService.workspace_root(session_id, store))
 
     def list_for_root(self, root: Path) -> dict:

@@ -15,7 +15,7 @@ from harness.api.routes.settings import router as settings_router
 from harness.api.routes.steering import router as steering_router
 from harness.api.routes.skills import router as skills_router
 from harness.api.routes.workspaces import router as workspaces_router
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 from harness.session_events import TranscriptStore
 from harness.workspaces.path_search import WorkspacePathSearch
 
@@ -24,7 +24,7 @@ from harness.workspaces.path_search import WorkspacePathSearch
 async def lifespan(application: FastAPI):
     transcripts = TranscriptStore()
     application.state.transcripts = transcripts
-    application.state.sessions = SessionStore(transcripts)
+    application.state.sessions = SessionRepository(transcripts)
     application.state.workspace_path_search = WorkspacePathSearch()
     try:
         yield

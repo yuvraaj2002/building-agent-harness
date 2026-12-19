@@ -688,7 +688,7 @@ export default function App() {
                 modelPickerOpen={modelDialogOpen}
                 modelProvider={session?.provider}
                 modelCatalog={modelCatalog}
-                onModelSelect={(model) => session ? changeSessionModel(session.id, model) : Promise.resolve(false)}
+                onModelSelect={(model, provider) => session ? changeSessionModel(session.id, model, provider as KeyProvider) : Promise.resolve(false)}
                 onModelClose={() => setModelDialogOpen(false)}
                 inputRef={input}
               />

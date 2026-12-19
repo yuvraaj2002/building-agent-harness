@@ -169,7 +169,7 @@ interface Props {
   modelPickerOpen?: boolean;
   modelProvider?: string;
   modelCatalog?: ModelCatalog;
-  onModelSelect?: (model: string) => Promise<boolean>;
+  onModelSelect?: (model: string, provider: string) => Promise<boolean>;
   onModelClose?: () => void;
   inputRef: React.RefObject<HTMLDivElement | null>;
 }

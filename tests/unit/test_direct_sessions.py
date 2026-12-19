@@ -97,7 +97,7 @@ def test_session_response_omits_managed_worktree_metadata(sample_workspace):
 
 
 def test_replays_legacy_session_start(tmp_path):
-    from harness.api.store import SessionStore
+    from harness.api.store import SessionRepository
     from harness.session_events.events import SessionEvent, SessionEventType
     from harness.session_events.transcript import TranscriptStore
 
@@ -110,7 +110,7 @@ def test_replays_legacy_session_start(tmp_path):
         payload={"session_id": "old", "workspace": str(workspace)},
     ))
 
-    restored = SessionStore(transcripts).get("old")
+    restored = SessionRepository(transcripts).get("old")
     assert restored.workspace == str(workspace)
 
 

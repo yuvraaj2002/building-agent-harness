@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from harness.api.services.files import WorkspaceFileService
-from harness.api.store import SessionStore
+from harness.api.store import SessionRepository
 from harness.tools.registry import ToolRegistry
 from harness.types.tool_result import ToolError
 from harness.workspaces.git import GitClient
@@ -21,7 +21,7 @@ MAX_NEW_FILE_BYTES = 100_000
 class WorkspaceDiffService:
     """Read a Git diff for a workspace file."""
 
-    def get(self, session_id: str, store: SessionStore, path: str) -> dict:
+    def get(self, session_id: str, store: SessionRepository, path: str) -> dict:
         """Compare a single workspace file with HEAD, including new untracked files."""
         root = WorkspaceFileService.workspace_root(session_id, store)
         try:

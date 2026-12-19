@@ -40,7 +40,7 @@ def test_delete_workspace_rejects_active_runs_before_deleting(tmp_path):
     with TestClient(app) as client:
         first = client.post("/sessions", json=session_payload(workspace)).json()["id"]
         second = client.post("/sessions", json=session_payload(workspace)).json()["id"]
-        assert app.state.sessions.begin_run(second)
+        assert app.state.sessions.reserve_run(second)
         storage_directory = app.state.sessions.open_transcript(second).path.parents[2]
         try:
             assert client.delete("/workspaces", params={"path": str(workspace)}).status_code == 409
@@ -48,4 +48,4 @@ def test_delete_workspace_rejects_active_runs_before_deleting(tmp_path):
             assert client.get(f"/sessions/{first}").status_code == 200
             assert client.get(f"/sessions/{second}").status_code == 200
         finally:
-            app.state.sessions.end_run(second)
+            app.state.sessions.release_run(second)

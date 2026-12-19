@@ -65,7 +65,7 @@ def test_turn_uses_saved_limits(settings_file, monkeypatch, sample_workspace):
         registry = ToolRegistry()
         return AgentRuntime(model, registry, max_steps=max_steps, max_run_seconds=max_run_seconds), model, registry
 
-    monkeypatch.setattr("harness.api.services.session_runs.build_runtime_for_session", build)
+    monkeypatch.setattr("harness.api.services.session_execution.build_runtime_for_session", build)
     with TestClient(create_app()) as client:
         session_id = client.post("/sessions", json={"provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(sample_workspace)}).json()["id"]
         response = client.post(f"/sessions/{session_id}/messages", json={"content": "Hello"})
