@@ -6,7 +6,7 @@ from pathlib import Path
 from harness.memory import context_config
 from harness.memory.context_compaction import ContextCompaction, ContextCompactor
 from harness.providers import DEFAULT_MODEL
-from harness.providers.model_protocol import ContextPreflight, Model
+from harness.providers.model_protocol import ContextPreflight, Model, ModelCapabilitiesProvider
 from harness.providers.model_protocol import PromptEstimator, StructuredModel
 from harness.providers.registry import create_model
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
@@ -92,6 +92,12 @@ def _build_compaction_preview(
     model: Model, model_name: str,
 ) -> Callable[[list[Message], ContextSnapshot], ContextCompaction | None] | None:
     """Return a context-compaction preview function when the model supports it."""
+    capabilities = model.capabilities if isinstance(model, ModelCapabilitiesProvider) else None
+    if (
+        capabilities is not None
+        and (not capabilities.structured_output or not capabilities.prompt_estimation)
+    ):
+        return None
     if not isinstance(model, PromptEstimator) or not isinstance(model, StructuredModel):
         return None
 

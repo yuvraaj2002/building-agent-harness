@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from harness.enums import RoleEnum
 from harness.memory.context_config import MAX_OUTPUT_TOKENS
 from harness.prompts import SYSTEM_PROMPT
-from harness.providers.model_protocol import PromptEstimate, StructuredResult, TokenSink
+from harness.providers.model_protocol import ModelCapabilities, PromptEstimate, StructuredResult, TokenSink
 from harness.tools import ToolRegistry
 from harness.types import Message, TokenUsage, ToolCall
 from harness.types.context import ContextSnapshot
@@ -64,6 +64,14 @@ class _ToolDelta:
 
 class ChatCompletionModel:
     """Assemble one provider response and retain its provider-owned replay data."""
+
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        """Describe optional features implemented by this adapter."""
+        return ModelCapabilities(
+            structured_output=True,
+            prompt_estimation=self._context_window(self.model) is not None,
+        )
 
     provider: str
     base_url: str

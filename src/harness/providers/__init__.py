@@ -1,5 +1,6 @@
 from harness.providers.model_protocol import (
-    ContextPreflight, Model, PromptEstimate, PromptEstimator, StructuredModel, StructuredResult,
+    ContextPreflight, Model, ModelCapabilities, ModelCapabilitiesProvider, PromptEstimate,
+    PromptEstimator, StructuredModel, StructuredResult,
 )
 from harness.providers.deepseek import DeepSeekModel
 from harness.providers.groq import GroqModel
@@ -11,6 +12,8 @@ __all__ = [
     "DEFAULT_PROVIDER",
     "DEFAULT_MODEL",
     "Model",
+    "ModelCapabilities",
+    "ModelCapabilitiesProvider",
     "ContextPreflight",
     "PromptEstimator",
     "PromptEstimate",

@@ -9,6 +9,21 @@ from harness.types.context import ContextSnapshot
 
 # kind is "thinking" | "content"; delta is the next token/chunk text.
 TokenSink = Callable[[str, str], None]
+
+
+@dataclass(frozen=True)
+class ModelCapabilities:
+    """Optional features exposed by a concrete provider/model adapter."""
+
+    native_compaction: bool = False
+    structured_output: bool = False
+    prompt_estimation: bool = False
+
+
+@runtime_checkable
+class ModelCapabilitiesProvider(Protocol):
+    @property
+    def capabilities(self) -> ModelCapabilities: ...
 ContextSink = Callable[[ContextSnapshot], None]
 Schema = TypeVar("Schema", bound=BaseModel)
 
