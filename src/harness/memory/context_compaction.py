@@ -1,4 +1,4 @@
-"""Generate structured summaries for session-only context compaction."""
+"""Generate text summaries for session-only context compaction."""
 
 import json
 from collections import deque
@@ -23,47 +23,13 @@ class ContextCompaction(BaseModel):
         ge=0,
         description="Highest zero-based message index included in the compacted prefix.",
     )
-    current_objective: str | None = Field(
-        default=None,
-        description="The active task or outcome the conversation is pursuing.",
-    )
-    success_criteria: list[str] = Field(default_factory=list)
-    constraints: list[str] = Field(default_factory=list)
-    decisions: list[str] = Field(
-        default_factory=list,
-        description="Settled decisions still in force. Include who made each decision when relevant.",
-    )
-    relevant_facts: list[str] = Field(default_factory=list)
-    unresolved_questions: list[str] = Field(
-        default_factory=list,
-        description="Open questions and provisional choices that still need a decision.",
-    )
-    pending_actions: list[str] = Field(default_factory=list)
-    workspace_or_tool_state: list[str] = Field(
-        default_factory=list,
-        description="Relevant current state that cannot be cheaply recovered from files or tools.",
-    )
+    text: str = Field(min_length=1, description="Prompt-guided session summary.")
 
     def to_text(self) -> str:
-        """Render the structured summary as one block of conversation context."""
-        sections = []
-        if self.current_objective:
-            sections.append(f"Objective\n{self.current_objective}")
-        for heading, items in (
-            ("Success criteria", self.success_criteria),
-            ("Constraints", self.constraints),
-            ("Decisions", self.decisions),
-            ("Relevant facts", self.relevant_facts),
-            ("Unresolved questions", self.unresolved_questions),
-            ("Pending actions", self.pending_actions),
-            ("Workspace and tool state", self.workspace_or_tool_state),
-        ):
-            if items:
-                bullets = "\n".join(f"- {item}" for item in items)
-                sections.append(f"{heading}\n{bullets}")
+        """Wrap model text with the application-controlled coverage boundary."""
         return CONTEXT_COMPACTION_MESSAGE_TEMPLATE.format(
             last_index=self.summarized_through_message_index,
-            sections="\n\n".join(sections),
+            sections=self.text,
         ).rstrip()
 
 
@@ -71,8 +37,8 @@ class ContextCompactor:
     """Summarize a caller-selected transcript prefix through provider capabilities."""
 
     def __init__(self, engine: ModelAdapter, *, model: str) -> None:
-        if not engine.capabilities.prompt_estimation or not engine.capabilities.structured_output:
-            raise TypeError("Context compaction requires prompt estimation and structured generation")
+        if not engine.capabilities.prompt_estimation:
+            raise TypeError("Context compaction requires prompt estimation")
         self.engine = engine
         self.model = model
 
@@ -121,7 +87,7 @@ class ContextCompactor:
 
         for cut in reversed(boundaries):
             estimate = self.engine.estimate_prompt(
-                self._prompt_messages(messages[:cut]), model=self.model, response_schema=ContextCompaction,
+                self._prompt_messages(messages[:cut], system_prompt), model=self.model,
             )
             tokens = estimate.input_tokens
             if tokens < 0:
@@ -136,14 +102,18 @@ class ContextCompactor:
         *,
         system_prompt: str = CONTEXT_COMPACTION_SYSTEM_PROMPT,
     ) -> ContextCompaction:
-        summary = self.engine.generate_structured(
-            self._prompt_messages(messages), ContextCompaction, model=self.model,
-        ).value
-        # This boundary describes the input supplied by the caller.
-        return summary.model_copy(update={"summarized_through_message_index": len(messages) - 1})
+        response = self.engine.generate(self._prompt_messages(messages, system_prompt), model=self.model)
+        if response.stop_reason or response.tool_calls or not response.content.strip():
+            raise RuntimeError("Context compaction did not return a complete text summary")
+        return ContextCompaction(
+            summarized_through_message_index=len(messages) - 1,
+            text=response.content.strip(),
+        )
 
     @staticmethod
-    def _prompt_messages(messages: list[Message]) -> list[Message]:
+    def _prompt_messages(
+        messages: list[Message], system_prompt: str = CONTEXT_COMPACTION_SYSTEM_PROMPT,
+    ) -> list[Message]:
         if not messages:
             raise ValueError("Context compaction requires at least one message")
 
@@ -162,4 +132,4 @@ class ContextCompactor:
             last_index=len(messages) - 1,
             messages=json.dumps(transcript, ensure_ascii=False),
         )
-        return [Message(role=RoleEnum.USER, content=prompt)]
+        return [Message(role=RoleEnum.USER, content=f"{system_prompt}\n\n{prompt}")]

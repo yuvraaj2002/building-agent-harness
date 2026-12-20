@@ -77,14 +77,14 @@ tools. See [the runtime loop](src/harness/runtime.py#L145).
 
 ### Compaction design for session continuity
 
-- The first version is scoped to continuing the active session. The [compaction prompts](src/harness/prompts/context_compaction_prompt.py) and [output schema](src/harness/memory/context_compaction.py) capture structured session state and source references. The runtime generates a preview after the pause, records it, and displays it in the UI. Replacing working context and resuming are still pending.
+- The first version is scoped to continuing the active session. The [compaction prompts](src/harness/prompts/context_compaction_prompt.py) and [text summary envelope](src/harness/memory/context_compaction.py) guide the summary sections and source references. The runtime generates a preview after the pause, records it, and displays it in the UI. Replacing working context and resuming are still pending.
 - The design compacts an older prefix and keeps a recent tail verbatim. Select the prefix at complete exchange boundaries so an assistant tool call stays with its result. Keep explicit user requirements distinguishable from inferences and validate source references.
 - Measure the reassembled prompt before resuming. The summarizer has its own input and output budget, so a large prefix may need to be processed in chunks. Keep the original transcript for inspection and recovery.
 
 See the [compaction learning guide](docs/context-compaction-learning-guide.md) for the design in depth and the [Scalar API reference](http://127.0.0.1:8000/scalar) for the running backend's routes and schemas.
 
 From the repository root, run `uv run python scripts/demo_context_compaction.py`
-to print a sample transcript, its structured summary, and the rendered
+to print a sample transcript, its text summary, and the rendered
 compaction message using local Ollama.
 Use `--model` to select an installed model and `--input` to supply a JSON
 array of messages.

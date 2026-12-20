@@ -1,5 +1,5 @@
 from harness.providers.model_adapter import ModelAdapter
-from harness.providers.adapter_types import ModelCapabilities, PromptEstimate, StructuredResult
+from harness.providers.adapter_types import ModelCapabilities, PromptEstimate
 from harness.providers.adapters.deepseek_adapter import DeepSeekAdapter
 from harness.providers.adapters.groq_adapter import GroqAdapter
 from harness.providers.adapters.openrouter_adapter import OpenRouterAdapter
@@ -12,7 +12,6 @@ __all__ = [
     "ModelAdapter",
     "ModelCapabilities",
     "PromptEstimate",
-    "StructuredResult",
     "DeepSeekAdapter",
     "GroqAdapter",
     "OpenRouterAdapter",

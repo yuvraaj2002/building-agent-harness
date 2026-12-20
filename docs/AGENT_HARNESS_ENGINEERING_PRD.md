@@ -117,7 +117,7 @@ Suggested pacing: 8–12 weeks part-time (estimate, not a deadline). Each milest
 
 ### M0 — Foundations and repository setup
 
-**Learn:** agent vs workflow vs model; autoregressive generation vs external action; messages, structured output, function calling, state machines; Python typing, subprocesses, HTTP, JSON Schema, Git and pytest.
+**Learn:** agent vs workflow vs model; autoregressive generation vs external action; messages, model generation, function calling, state machines; Python typing, subprocesses, HTTP, JSON Schema, Git and pytest.
 
 **Build:**
 - [ ] Package and CLI skeleton with configuration through process environment variables.
@@ -216,12 +216,12 @@ Session context-management decisions are recorded in [the design document](docs/
 - [ ] Separate system policy, goal, recent turns, retrieved evidence and structured task state.
 - [ ] Preserve critical constraints, active plan, recent tool-call/result pairs and verification evidence.
 - [ ] Offload large outputs to bounded artifact storage; include references and relevant excerpts.
-- [ ] Implement sliding-window and structured compaction policies; retain original events outside the prompt.
+- [ ] Implement sliding-window and text compaction policies; retain original events outside the prompt.
 - [ ] Handle context overflow without silently dropping safety instructions or essential task state.
 
 Budget rule: estimated input tokens + reserved output tokens + safety margin ≤ supported context limit. Track actual provider usage separately.
 
-**Experiment:** full history vs recent window vs structured compaction on long tasks. Track success, tokens, retained facts and compaction overhead.
+**Experiment:** full history vs recent window vs text compaction on long tasks. Track success, tokens, retained facts and compaction overhead.
 
 **Done when:** synthetic sessions exceeding the context budget can continue; critical facts survive compaction tests; tool-call protocols remain valid.
 
@@ -324,7 +324,7 @@ Suggested stack: Python, argparse (or Typer for CLI ergonomics), dataclasses or 
 |---|---|---|
 | E1 | One-shot patch → iterative tool loop | Verified task success |
 | E2 | Broad file output → targeted search/read | Success and input tokens |
-| E3 | Recent-window history → structured compaction | Long-task success and retained constraints |
+| E3 | Recent-window history → text compaction | Long-task success and retained constraints |
 | E4 | No persistent state → checkpoint/resume | Recovery success, duplicate side effects |
 | E5 | No durable memory → scoped retrieval | Repeated-task success, stale-memory errors |
 | E6 | Model self-report → independent verification | False-success rate |

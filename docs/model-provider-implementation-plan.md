@@ -18,7 +18,7 @@ pending.
 | [Agent runtime](../src/harness/runtime.py) | Owns the model/tool loop, per-turn step and time budgets, transcript events, and token aggregation. | Preserve one generation per step and keep tools behind the existing registry. Give the runtime normalized failures and optional context services. |
 | [Runtime factory](../src/harness/api/runtime_factory.py) | Constructs Ollama and wires Liquid-specific preflight and compaction. | Resolve the session's provider and construct that provider's components. |
 | [Session requests](../src/harness/api/schemas.py), [store](../src/harness/api/store.py), and [replay](../src/harness/session_events/replay.py) | Accept only the default Liquid model. Storage records a model string, and replay can replace other model strings with the default. | Persist the provider and model together. Scope Liquid-specific fallback to legacy records before enabling new routes. |
-| [Model context endpoint](../src/harness/api/routes/models.py) and [compactor](../src/harness/memory/context_compaction.py) | Read Ollama metadata and use Ollama's request format, Liquid tokenization, and schema generation. | Expose provider-specific context measurements and structured generation explicitly. |
+| [Model context endpoint](../src/harness/api/routes/models.py) and [compactor](../src/harness/memory/context_compaction.py) | Read Ollama metadata and use Ollama's request format, Liquid tokenization, and summary generation. | Expose provider-specific context measurements and plain text generation explicitly. |
 | [UI preferences](../ui/src/config.ts), [Settings](../ui/src/App.tsx), and [session hook](../ui/src/hooks/useHarness.ts) | Use a single built-in model choice. | Load selectable models from the backend and keep a separate default for new sessions. |
 
 The current integration is Ollama with Liquid LFM. OpenAI-compatible describes a wire format used by several cloud APIs. It is a useful place to share transport code.
@@ -44,7 +44,7 @@ flowchart LR
 - **Provider registry** is an explicit map for `ollama`, `openrouter`, `openai`, `google`, `xai`, and `deepseek`. It owns provider construction, catalog access, and credential verification. Add entries when their adapters are ready.
 - **Adapter** serializes canonical messages and tool schemas, handles upstream streaming and errors, and returns an assistant message with complete tool calls and normalized usage. Share HTTP/SSE framing and Chat Completions assembly where fixtures demonstrate common behavior. Keep request options, finish states, and continuation rules in the individual adapters.
 - **Runtime** owns conversation flow, authorization of local tools, step/time budgets, and application events. It can ask for context services through injected functions. It treats provider continuation data as opaque.
-- **Catalog** describes a particular provider and model pair. Capabilities such as tool calling, structured output, and input counting are evaluated for the model, endpoint, and supported mode. Unknown is a distinct state. The coding-agent picker requires verified tool support.
+- **Catalog** describes a particular provider and model pair. Capabilities such as tool calling and input counting are evaluated for the model, endpoint, and supported mode. Unknown is a distinct state. The coding-agent picker requires verified tool support.
 
 Start with the current synchronous `Model` seam and `httpx`. The two independent streams are upstream provider → adapter and Harness SSE → UI. The UI consumes normalized Harness events and the upstream wire format stays in the backend.
 
@@ -76,7 +76,7 @@ Pick an explicit model for each live acceptance run. Model availability, prices,
 | Route | Initial API | What proves support |
 | --- | --- | --- |
 | **Ollama** | Existing local adapter | Existing Liquid inference, tool loop, exact preflight, and manual compaction pass through the new factory. |
-| **OpenRouter** | OpenAI-compatible Chat Completions | A selected free model completes a streamed local-tool turn. A selected paid route is verified separately with authorized credits. Catalog IDs preserve `:free`. Verify tools and structured-output requirements against eligible upstream routes. |
+| **OpenRouter** | OpenAI-compatible Chat Completions | A selected free model completes a streamed local-tool turn. A selected paid route is verified separately with authorized credits. Catalog IDs preserve `:free`. Verify tool support against eligible upstream routes. |
 | **OpenAI direct** | Responses API proposed | Stream text, correlate function calls and function outputs, and continue with locally owned history. Test stateless replay with `store: false` for supported models and preserve required reasoning items if enabling reasoning models. |
 | **Google Gemini direct** | Gemini Developer API with native GenerateContent proposed | Map system instructions, content parts, tool calls and responses, and usage. Test parallel call correlation and thought-signature replay on the chosen model. Verify count-token coverage before labeling preflight exact. |
 | **xAI direct** | Responses API proposed | Verify eligible Grok models, request parameters, function call/output IDs, streamed arguments, usage, and replay against xAI fixtures. Reuse Responses framing and item assembly with OpenAI where both fixture sets agree. |
@@ -94,11 +94,11 @@ See [OpenRouter Chat Completions](https://openrouter.ai/docs/api/api-reference/c
 
 ### Context and compaction
 
-1. Preserve Ollama's existing effective allocation, pinned tokenizer, per-step preflight, and structured compaction. Move provider-specific wiring out of shared construction as each seam is extracted.
+1. Preserve Ollama's existing effective allocation, pinned tokenizer, per-step preflight, and text compaction. Move provider-specific wiring out of shared construction as each seam is extracted.
 2. For the first cloud release, show catalog capacity and last-call reported usage separately. Exact preflight is an advertised capability only when measurement covers the actual encoded request, including instructions, history, tool schemas/results, and protocol state. The catalog limit never implies a measured request. Keep the existing project decision against silent approximate token counts. [Current context design](session-context-management-design.md) · [Gemini token counting](https://ai.google.dev/gemini-api/docs/tokens)
-3. Normalize upstream context rejection and preserve usable history. Use the existing history projection and complete tool-exchange boundaries. Display the compaction action only for a model with the required counting/budget and structured-generation support. Expose an explicit unavailable state in the API for direct callers.
-4. Extract prefix selection and summary validation from Ollama-specific rendering only when introducing a second implementation that can validate the abstraction. Drive compaction via two capabilities: measure the candidate request and generate a validated `ContextCompaction` under an output budget with tools disabled. Use the selected route by default. An alternative summary provider requires an explicit data destination and billing decision.
-5. Commit a summary only after successful schema validation and a successful check of the rebuilt request. Preserve source message boundaries, the pending user prompt, and all recent complete tool exchanges. A failed summary leaves the previous working context usable. Verify restart and repeated compaction. A provider whose continuation protocol cannot replay the compacted history keeps compaction disabled.
+3. Normalize upstream context rejection and preserve usable history. Use the existing history projection and complete tool-exchange boundaries. Display the compaction action only for a model with the required counting/budget and text-generation support. Expose an explicit unavailable state in the API for direct callers.
+4. Extract prefix selection and summary validation from Ollama-specific rendering only when introducing a second implementation that can validate the abstraction. Drive compaction via two capabilities: measure the candidate request and generate a text summary in a `ContextCompaction` envelope under an output budget with tools disabled. Use the selected route by default. An alternative summary provider requires an explicit data destination and billing decision.
+5. Commit a summary only after validation of the text summary and a successful check of the rebuilt request. Preserve source message boundaries, the pending user prompt, and all recent complete tool exchanges. A failed summary leaves the previous working context usable. Verify restart and repeated compaction. A provider whose continuation protocol cannot replay the compacted history keeps compaction disabled.
 
 ## 4. Credentials, billing, and desktop behavior
 
@@ -176,7 +176,7 @@ Take one milestone at a time. Before changing code, predict what the verificatio
 
 ### M7. Enable context features where you can measure them
 
-- [ ] **Build.** Start with one cloud model. Show catalog capacity and last-call usage with their source labels, then validate a preflight counter against actual requests with tool definitions and tool results. Add structured compaction once that route can measure the rebuilt request and replay it.
+- [ ] **Build.** Start with one cloud model. Show catalog capacity and last-call usage with their source labels, then validate a preflight counter against actual requests with tool definitions and tool results. Add text compaction once that route can measure the rebuilt request and replay it.
 - [ ] **Prove it.** Grow a conversation until context becomes limiting. Show before/after measurements, restart with the summary, and verify the original transcript still replays. Exercise a failed summary, repeat compaction, and check the unavailable state on a route without the required capabilities.
 - **Review question.** Which tokens can the previous response's usage count tell you about, and which could have been added since then?
 

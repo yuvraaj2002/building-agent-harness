@@ -4,7 +4,6 @@ from ipaddress import ip_address
 from typing import Any
 
 import httpx
-from pydantic import BaseModel
 
 from harness.providers.adapters.adapter_support import _AdapterSupport
 from harness.providers.model_adapter import ModelAdapter, TokenSink
@@ -31,18 +30,11 @@ class OllamaAdapter(_AdapterSupport, ModelAdapter):
     def _requires_api_key(self) -> bool:
         return not self._is_loopback(httpx.URL(self.base_url).host)
 
-    def _options(self, schema: type[BaseModel] | None) -> dict[str, Any]:
-        if schema is None:
-            return {}
-        return {
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()},
-            },
-        }
+    def _options(self) -> dict[str, Any]:
+        return {}
 
-    def _request(self, messages: list[Message], model: str, schema: type[BaseModel] | None) -> dict:
-        return self._base_request(messages, model, schema)
+    def _request(self, messages: list[Message], model: str) -> dict:
+        return self._base_request(messages, model)
 
     def _reported_usage(self, chunk: dict) -> dict | None:
         return chunk.get("usage")

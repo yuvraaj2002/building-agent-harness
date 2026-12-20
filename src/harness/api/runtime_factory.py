@@ -91,10 +91,8 @@ def _build_compaction_preview(
 ) -> Callable[[list[Message], ContextSnapshot], ContextCompaction | None] | None:
     """Return a context-compaction preview function when the model supports it."""
     capabilities = getattr(model, "capabilities", None)
-    if capabilities is None or not capabilities.structured_output or not capabilities.prompt_estimation:
+    if capabilities is None or not capabilities.prompt_estimation:
         return None
-
-    compactor = ContextCompactor(model, model=model_name)
 
     def preview(messages: list[Message], context: ContextSnapshot) -> ContextCompaction | None:
         input_budget = (
@@ -103,11 +101,18 @@ def _build_compaction_preview(
         )
         if input_budget <= 0:
             return None
-        cut = compactor.select_prefix(
-            messages,
-            input_budget=input_budget,
-            count_tokens=lambda value: len(value),
-        )
-        return compactor.compact(messages[:cut]) if cut else None
+        # Use the same provider/model with an empty registry: summarization cannot
+        # request workspace tools, and estimation covers exactly this request.
+        summarizer = create_model(model.provider, model=model_name, registry=ToolRegistry())
+        try:
+            compactor = ContextCompactor(summarizer, model=model_name)
+            cut = compactor.select_prefix(
+                messages,
+                input_budget=input_budget,
+                count_tokens=lambda value: len(value),
+            )
+            return compactor.compact(messages[:cut]) if cut else None
+        finally:
+            summarizer.close()
 
     return preview

@@ -76,7 +76,7 @@ Compare local counts against Ollama's reported prompt usage to detect discrepanc
 
 Use the same local Liquid model initially. Keep the summarizer replaceable so a separately fine-tuned model can be introduced later without redesigning session storage.
 
-Generate a structured summary containing:
+Generate a text summary containing:
 
 - Current goal and user constraints.
 - Decisions and their reasons.
@@ -154,7 +154,7 @@ These are responsibilities, not a commitment to particular filenames or classes.
 
 - Compatible tokenizer artifact, dependency, licensing, and local distribution/cache strategy.
 - Exact prompt rendering parity with Ollama, especially the installed Liquid tool-call template.
-- Summary schema, size target, recent-exchange retention policy, and bounded chunk/retry limits.
+- Summary headings, size target, recent-exchange retention policy, and bounded chunk/retry limits.
 - Storage schema, transactional update strategy, and coordination of concurrent compaction requests.
 - SSE payloads, command handling, and recovery UI.
 

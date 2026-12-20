@@ -3,7 +3,6 @@ import json
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
 
 from harness.api.app import create_app
 from harness.enums import RoleEnum
@@ -51,26 +50,6 @@ def test_ollama_local_streams_a_tool_call_without_authentication():
 
     assert reply.tool_calls[0].name == "echo"
     assert reply.usage.output_tokens == 5
-
-
-def test_ollama_structured_output_uses_json_schema_without_a_key():
-    class Extracted(BaseModel):
-        label: str
-
-    def respond(request):
-        assert "authorization" not in request.headers
-        body = json.loads(request.content)
-        assert body["response_format"] == {
-            "type": "json_schema",
-            "json_schema": {"name": "Extracted", "schema": Extracted.model_json_schema()},
-        }
-        return stream(choice({"content": '{"label":"local"}'}), choice(finish="stop"), USAGE)
-
-    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        model = OllamaAdapter(model="llama3.2", client=client)
-        result = model.generate_structured([Message(role=RoleEnum.USER, content="Extract")], Extracted)
-
-    assert result.value == Extracted(label="local")
 
 
 def test_groq_streams_a_tool_call_reasoning_and_usage():
@@ -191,33 +170,6 @@ def test_explicit_cloud_key_overrides_process_environment(monkeypatch):
     with httpx.Client() as client:
         assert OpenRouterAdapter(model="example/model", client=client).api_key == "env-key"
         assert OpenRouterAdapter(model="example/model", client=client, api_key="explicit-key").api_key == "explicit-key"
-
-
-@pytest.mark.parametrize("adapter", [OpenRouterAdapter, DeepSeekAdapter])
-def test_structured_call_uses_model_override_and_reports_usage(adapter):
-    class Extracted(BaseModel):
-        label: str
-
-    messages = [Message(role=RoleEnum.USER, content="Extract a label")]
-    sent = []
-
-    def respond(request):
-        body = json.loads(request.content)
-        sent.append(body)
-        return stream(choice({"content": '{"label":'}), choice({"content": '"example"}'}),
-                      choice(finish="stop"), USAGE)
-
-    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        model = adapter(model="default-model", client=client, api_key="test-key")
-        result = model.generate_structured(messages, Extracted, model="other-model")
-    assert result.value == Extracted(label="example")
-    assert result.usage.output_tokens == 5
-    assert sent[0]["model"] == "other-model"
-    if adapter is DeepSeekAdapter:
-        assert sent[0]["response_format"]["type"] == "json_object"
-        assert "properties" in sent[0]["messages"][0]["content"]
-    else:
-        assert sent[0]["response_format"]["json_schema"]["schema"] == Extracted.model_json_schema()
 
 
 def test_truncated_tool_stream_never_returns_a_proposal():

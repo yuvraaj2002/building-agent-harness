@@ -3,15 +3,14 @@
 import json
 import os
 from collections.abc import Callable, Iterator
-from typing import Any, TypeVar
+from typing import Any
 
 import httpx
-from pydantic import BaseModel, ValidationError
 
 from harness.enums import RoleEnum
 from harness.memory.context_config import MAX_OUTPUT_TOKENS
 from harness.prompts import SYSTEM_PROMPT
-from harness.providers.adapter_types import ModelCapabilities, PromptEstimate, StructuredResult
+from harness.providers.adapter_types import ModelCapabilities, PromptEstimate
 from harness.providers.adapters.stream_primitives import (
     _CompletionState,
     _completion_deltas,
@@ -23,8 +22,6 @@ from harness.tools import ToolRegistry
 from harness.types import Message, ToolCall, TokenUsage
 from harness.types.context import ContextSnapshot
 from harness.types.message import ProviderContinuation
-
-Schema = TypeVar("Schema", bound=BaseModel)
 
 
 class _AdapterSupport:
@@ -41,7 +38,6 @@ class _AdapterSupport:
     def capabilities(self) -> ModelCapabilities:
         """Describe optional features implemented by this adapter."""
         return ModelCapabilities(
-            structured_output=True,
             prompt_estimation=self._context_window(self.model) is not None,
         )
 
@@ -114,7 +110,7 @@ class _AdapterSupport:
             raise ValueError("Model history has tool proposals without results.")
         return wire
 
-    def _base_request(self, messages: list[Message], model: str, schema: type[BaseModel] | None) -> dict:
+    def _base_request(self, messages: list[Message], model: str) -> dict:
         if not messages:
             raise ValueError("Generation requires at least one message.")
         tools = [
@@ -122,12 +118,12 @@ class _AdapterSupport:
                 "name": spec.name, "description": spec.description, "parameters": spec.parameters,
             }}
             for spec in self.registry.specs()
-        ] if schema is None else []
+        ]
         wire = self._messages(messages, model, tools=bool(tools))
         body = {
             "model": model, "messages": wire, "stream": True,
             "stream_options": {"include_usage": True}, "max_tokens": MAX_OUTPUT_TOKENS,
-            **self._options(schema),
+            **self._options(),
         }
         if tools:
             body["tools"] = tools
@@ -135,10 +131,9 @@ class _AdapterSupport:
 
     def estimate_prompt(
         self, messages: list[Message], *, model: str | None = None,
-        response_schema: type[BaseModel] | None = None,
     ) -> PromptEstimate:
         model_id = self.model if model is None else self._model_id(model)
-        body = self._request(messages, model_id, response_schema)
+        body = self._request(messages, model_id)
         # Approximation over the serialized request, including tool schemas and replay.
         size = len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode())
         output_limit = body["max_completion_tokens"] if "max_completion_tokens" in body else body["max_tokens"]
@@ -165,29 +160,16 @@ class _AdapterSupport:
     def generate(
         self, messages: list[Message], *, on_token: TokenSink | None = None, model: str | None = None,
     ) -> Message:
-        return self._generate(messages, self.model if model is None else self._model_id(model), on_token, None)
-
-    def generate_structured(
-        self, messages: list[Message], response_schema: type[Schema], *,
-        on_token: TokenSink | None = None, model: str | None = None,
-    ) -> StructuredResult[Schema]:
-        response = self._generate(
-            messages, self.model if model is None else self._model_id(model), on_token, response_schema,
-        )
-        try:
-            value = response_schema.model_validate_json(response.content)
-        except ValidationError:
-            raise RuntimeError(f"{self.provider} output failed schema validation.") from None
-        return StructuredResult(value=value, usage=response.usage)
+        return self._generate(messages, self.model if model is None else self._model_id(model), on_token)
 
     def _generate(
-        self, messages: list[Message], model: str, on_token: TokenSink | None, schema: type[BaseModel] | None,
+        self, messages: list[Message], model: str, on_token: TokenSink | None,
     ) -> Message:
         if self._requires_api_key() and not self.api_key:
             raise RuntimeError(
                 f"Save a key for {self.provider} in Settings → Providers or export {self.api_key_env}."
             )
-        body = self._request(messages, model, schema)
+        body = self._request(messages, model)
         try:
             with self._client.stream(
                 "POST", f"{self.base_url}/chat/completions", json=body,
@@ -197,7 +179,7 @@ class _AdapterSupport:
                 response.raise_for_status()
                 return self._assemble(
                     _sse_data(response.iter_lines()), model, on_token,
-                    tools="tools" in body, structured=schema is not None,
+                    tools="tools" in body,
                 )
         except httpx.HTTPStatusError as exc:
             raise RuntimeError(f"{self.provider} rejected the request (HTTP {exc.response.status_code}).") from None
@@ -207,13 +189,13 @@ class _AdapterSupport:
             raise RuntimeError(f"{self.provider} returned an invalid completion stream.") from None
 
     def _assemble(
-        self, events: Iterator[str], model: str, on_token: TokenSink | None, *, tools: bool, structured: bool,
+        self, events: Iterator[str], model: str, on_token: TokenSink | None, *, tools: bool,
     ) -> Message:
         state = _CompletionState()
         deltas: list[dict] = []
         usage = None
         for chunk, delta in _completion_deltas(
-            events, state, provider=self.provider, tools=tools, structured=structured,
+            events, state, provider=self.provider, tools=tools,
         ):
             if delta is None:
                 if reported := self._reported_usage(chunk):

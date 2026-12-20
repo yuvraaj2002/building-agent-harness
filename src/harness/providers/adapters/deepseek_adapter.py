@@ -1,9 +1,6 @@
 """Direct DeepSeek Chat Completions adapter."""
 
-import json
 from typing import Any
-
-from pydantic import BaseModel
 
 from harness.enums import RoleEnum
 from harness.providers.adapters.adapter_support import _AdapterSupport
@@ -19,11 +16,8 @@ class DeepSeekAdapter(_AdapterSupport, ModelAdapter):
     def _context_window(self, model: str) -> int | None:
         return 1_000_000 if model in {"deepseek-flash", "deepseek-v4-pro"} else None
 
-    def _options(self, schema: type[BaseModel] | None) -> dict[str, Any]:
-        options = {"thinking": {"type": "enabled" if self.think else "disabled"}}
-        if schema is not None:
-            options["response_format"] = {"type": "json_object"}
-        return options
+    def _options(self) -> dict[str, Any]:
+        return {"thinking": {"type": "enabled" if self.think else "disabled"}}
 
     def _messages(self, messages: list[Message], model: str, *, tools: bool) -> list[dict]:
         wire = super()._messages(messages, model, tools=tools)
@@ -38,12 +32,8 @@ class DeepSeekAdapter(_AdapterSupport, ModelAdapter):
                 entry.pop("reasoning_content", None)
         return wire
 
-    def _request(self, messages: list[Message], model: str, schema: type[BaseModel] | None) -> dict:
-        body = self._base_request(messages, model, schema)
-        if schema is not None:
-            schema_json = json.dumps(schema.model_json_schema(), ensure_ascii=False)
-            body["messages"][0]["content"] += f"\nReturn a JSON object matching this schema:\n{schema_json}"
-        return body
+    def _request(self, messages: list[Message], model: str) -> dict:
+        return self._base_request(messages, model)
 
     def _continuation(self, deltas: list[dict], *, tools: bool) -> dict[str, Any]:
         if not self.think:

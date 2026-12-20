@@ -3,7 +3,6 @@
 from typing import Any
 
 import httpx
-from pydantic import BaseModel
 
 from harness.providers.adapters.adapter_support import _AdapterSupport
 from harness.providers.model_adapter import ModelAdapter, TokenSink
@@ -32,17 +31,11 @@ class OpenRouterAdapter(_AdapterSupport, ModelAdapter):
         window = self._models.get(model)
         return window if type(window) is int and window > 0 else None
 
-    def _options(self, schema: type[BaseModel] | None) -> dict[str, Any]:
-        options = {
+    def _options(self) -> dict[str, Any]:
+        return {
             "reasoning": {"enabled": self.think},
             "provider": {"require_parameters": True, "allow_fallbacks": False},
         }
-        if schema is not None:
-            options["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()},
-            }
-        return options
 
     def _continuation(self, deltas: list[dict], *, tools: bool) -> dict[str, Any]:
         details: list[dict] = []
@@ -65,8 +58,8 @@ class OpenRouterAdapter(_AdapterSupport, ModelAdapter):
                         target[key] = value
         return {"reasoning_details": details} if details else {}
 
-    def _request(self, messages: list[Message], model: str, schema: type[BaseModel] | None) -> dict:
-        return self._base_request(messages, model, schema)
+    def _request(self, messages: list[Message], model: str) -> dict:
+        return self._base_request(messages, model)
 
     def _reported_usage(self, chunk: dict) -> dict | None:
         return chunk.get("usage")

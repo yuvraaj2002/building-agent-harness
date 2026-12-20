@@ -32,7 +32,7 @@ from that history.
   agent, and attempts a summary preview. The UI displays the recorded result.
   Replacing working context and resuming are still pending.
 - The [compaction prompts](../src/harness/prompts/context_compaction_prompt.py)
-  and [Pydantic output model](../src/harness/memory/context_compaction.py) are
+  and [text summary envelope](../src/harness/memory/context_compaction.py) are
   used by the preview. The compactor numbers the supplied prefix from zero.
 - Session history is reconstructed from the JSONL transcript on reopen.
 
@@ -61,7 +61,7 @@ flowchart LR
     T[Authoritative transcript] --> S[Choose older complete prefix]
     T --> R[Keep recent complete tail verbatim]
     S --> C[Bounded compaction inference]
-    C --> V[Validate schema and source references]
+    C --> V[Check summary and source references]
     V --> A[Assemble candidate working context]
     R --> A
     A --> P[Render and count full provider request]
@@ -88,10 +88,13 @@ Keep information that changes what the assistant should do next:
 - **Workspace/tool state:** only state that is still relevant and cannot be
   cheaply read again from the files or tools.
 
-The schema uses one Pydantic model with plain text fields. Each item ends with
-inline evidence references such as `[messages 3, 8]`. Prefix inferences with
-`Inferred:`. Schema validation checks field types, while reference validation
-must check the cited indices separately. Leave irrelevant categories empty.
+The model returns Markdown with headings for objective and success metrics,
+constraints, key decisions taken, what is done, and what is left. The prompt
+asks for inline evidence references such as `[messages 3, 8]` and labels
+inferences with `Inferred:`. Headings and evidence quality are prompt-guided,
+not guaranteed by a schema. Code rejects empty, truncated, or tool-call responses
+and records the coverage boundary itself. Further grounding checks remain
+future compaction work.
 
 Do not use a paraphrase as a replacement for material that requires exactness:
 
@@ -104,7 +107,7 @@ Do not use a paraphrase as a replacement for material that requires exactness:
 - A summary is data, not policy. It cannot override system/developer
   instructions, tool permissions, or runtime checks.
 
-The initial schema is in `src/harness/memory/context_compaction.py`. Before
+The text summary envelope is in `src/harness/memory/context_compaction.py`. Before
 runtime integration, decide whether zero-based list indices are durable enough.
 They can become ambiguous if messages are updated or reconstructed. Stable
 message IDs or monotonically increasing transcript sequence numbers are safer
@@ -132,9 +135,8 @@ compaction_input_tokens
 <= effective_compaction_context_window
 ```
 
-`compaction_input_tokens` must include the rendered compaction prompt, schema or
-structured-output instructions, serialized source messages, and model template
-overhead. The output reserve must be large enough for the schema result. The
+`compaction_input_tokens` must include the rendered compaction instructions, serialized source messages, and model template
+overhead. The output reserve must be large enough for the text summary. The
 safety margin covers estimation and provider variance.
 
 Separately, the resumed assistant request must satisfy:
@@ -162,7 +164,7 @@ limit; never silently assume a character count is an exact token count.
 4. If that prefix is too large, split it at complete group boundaries and
    compact bounded chunks. Combine chunk summaries in a later bounded pass if
    needed, preserving their source references.
-5. Require the final structured summary to have a configured token or size cap.
+5. Require the final text summary to have a configured token or size cap.
    If it exceeds the cap, allow a bounded repair/shortening attempt or fail
    safely; do not retry forever.
 6. Assemble a candidate working context and count its fully rendered provider
@@ -182,12 +184,12 @@ logic must still be able to process it in bounded pieces.
    again inside tool loops because tool results add context.
 2. **Select:** Choose an older prefix ending at a complete message/group
    boundary. Protect the recent tail and any currently active tool exchange.
-3. **Extract:** Call the compaction model with the prefix and
-   `CONTEXT_COMPACTION_SYSTEM_PROMPT`, asking for the `ContextCompaction`
-   schema. Tell it the source index/ID mapping explicitly.
-4. **Validate:** Parse with Pydantic; check indices/IDs refer to the supplied
-   prefix; ensure the coverage boundary is valid; reject malformed, unsupported,
-   or oversized output. Schema validity does not prove semantic correctness.
+3. **Summarize:** Call normal model generation with the prefix and
+   `CONTEXT_COMPACTION_SYSTEM_PROMPT`, asking for Markdown sections. Use an empty
+   tool registry and tell it the source index/ID mapping explicitly.
+4. **Validate:** Reject empty, truncated, or tool-call responses. Code controls
+   the coverage boundary. Grounding and size checks beyond these guards remain
+   future work; a well-formatted answer does not prove semantic correctness.
 5. **Assemble:** Construct candidate messages from separately supplied system
    instructions, the compacted session state, and the untouched recent tail.
    Do not feed the generated state in as a system/developer instruction.
@@ -205,7 +207,7 @@ the old working context and authoritative transcript usable.
 
 ## Repeated compaction and recovery
 
-On later compactions, combine the previous structured summary with newly aged
+On later compactions, combine the previous text summary with newly aged
 complete exchanges; do not resend the full transcript every time. Preserve
 source references through every merge. If a fact is contradicted or superseded,
 record the current state and enough provenance to explain the change; do not
@@ -213,7 +215,7 @@ keep contradictory stale values as if both were current.
 
 Persist at least:
 
-- The active structured summary and schema version.
+- The active text summary and its coverage boundary.
 - The stable transcript boundary or explicit set of covered message IDs.
 - The uncovered messages used to rebuild the tail.
 - Optional compaction metadata: model, timestamp, input/output token counts,
@@ -229,7 +231,7 @@ Fail closed and preserve history when any of these occurs:
 
 - The compaction model is unavailable or times out.
 - The source prefix cannot be bounded or token-counted sufficiently safely.
-- The response fails schema validation or cites nonexistent source messages.
+- The response is empty, truncated, contains tool calls, or cites nonexistent source messages.
 - The summary is too large, loses the intended coverage boundary, or cannot
   produce a resumed request under budget.
 - Persistence fails before the new summary is committed.
@@ -244,14 +246,14 @@ been handled; never split the tool protocol.
 
 Fine-tuning a small local model may be useful if evaluation shows repeated,
 measurable compaction errors that prompt changes and validation do not fix. It
-does not remove the need for bounded inputs, a schema, provenance, output
+does not remove the need for bounded inputs, clear summary instructions, provenance, output
 limits, or post-compaction recounting.
 
 Before training, collect representative transcripts and human-reviewed target
 summaries, with appropriate privacy controls. Build an evaluation set that is
 separate from training. Compare the fine-tuned model to the current baseline on
 retention and hallucination measures, not only summary fluency. Begin with
-inference-time prompt/schema work because it is cheaper to change and provides
+inference-time prompt work because it is cheaper to change and provides
 the examples needed to discover what actually fails.
 
 ## How to evaluate quality
@@ -279,7 +281,7 @@ Useful measures and cases include:
 Include adversarial examples: long tool output, contradictory later updates,
 uncertain claims, user corrections, open questions, empty categories, unusual
 Unicode, and a tool call with multiple results. Review semantic failures, not
-just Pydantic parse failures.
+just formatting failures.
 
 ## Staged implementation plan
 
@@ -292,7 +294,7 @@ just Pydantic parse failures.
    compaction provider; independently re-count candidate assistant requests.
 4. **Implement a pure selector/assembler.** Given messages and budgets, choose
    a safe prefix and tail without modifying session state.
-5. **Implement compaction service.** Generate structured output, validate
+5. **Implement compaction service.** Generate a text summary, validate
    evidence and bounds, handle chunking, and return a candidate only.
 6. **Persist atomically at the application level.** Store summary/version and
    coverage together; keep the old active state until the new state commits.

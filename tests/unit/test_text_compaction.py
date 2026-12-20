@@ -1,0 +1,166 @@
+import httpx
+import pytest
+
+from harness.api.runtime_factory import _build_compaction_preview
+from harness.enums import RoleEnum
+from harness.memory.context_compaction import ContextCompactor
+from harness.providers import DeepSeekAdapter, GroqAdapter, ModelAdapter, ModelCapabilities, OllamaAdapter, OpenRouterAdapter, PromptEstimate
+from harness.types import Message, ToolCall
+from harness.types.context import ContextSnapshot
+
+
+class TextModel:
+    capabilities = ModelCapabilities(prompt_estimation=True)
+    provider = "deepseek"
+
+    def __init__(self, response=None):
+        self.response = response or Message(role=RoleEnum.ASSISTANT, content="## What is done\nVerified.")
+        self.calls = []
+        self.closed = False
+
+    def generate(self, messages, *, on_token=None, model=None):
+        self.calls.append((messages, model))
+        return self.response
+
+    def estimate_prompt(self, messages, *, model=None):
+        self.calls.append((messages, model))
+        return PromptEstimate(model, 100, 100_000, 4096)
+
+    def preflight(self, messages, on_context=None, *, model=None):
+        return False
+
+    def close(self):
+        self.closed = True
+
+
+def history():
+    return [Message(role=RoleEnum.USER, content="Fix the parser"),
+            Message(role=RoleEnum.ASSISTANT, content="Fixed and tested")]
+
+
+def test_text_only_adapter_satisfies_protocol_and_compacts():
+    engine = TextModel()
+    assert isinstance(engine, ModelAdapter)
+    compactor = ContextCompactor(engine, model="summary-model")
+    assert compactor.select_prefix(history(), input_budget=100, count_tokens=len) == 2
+    summary = compactor.compact(history())
+    assert summary.summarized_through_message_index == 1
+    assert summary.text == engine.response.content
+    assert summary.to_text().startswith("Session context summary\nPrior conversation through message 1.")
+    assert engine.calls[0][0][0].content == engine.calls[1][0][0].content
+    assert engine.calls[0][1] == engine.calls[1][1]
+    prompt = engine.calls[1][0][0].content
+    for heading in ["Objective and success metrics", "Constraints", "Key decisions taken", "What is done", "What is left"]:
+        assert heading in prompt
+    assert '"index": 1' in prompt
+    assert engine.calls[1][1] == "summary-model"
+
+
+@pytest.mark.parametrize("response", [
+    Message(role=RoleEnum.ASSISTANT, content="   "),
+    Message(role=RoleEnum.ASSISTANT, content="partial", stop_reason="length"),
+    Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="echo", arguments={})]),
+])
+def test_compaction_rejects_unusable_answers(response):
+    with pytest.raises(RuntimeError, match="complete text summary"):
+        ContextCompactor(TextModel(response), model="summary").compact(history())
+
+
+def test_custom_summary_prompt_is_used_for_estimation_and_generation():
+    engine = TextModel()
+    compactor = ContextCompactor(engine, model="summary")
+    compactor.select_prefix(history(), input_budget=100, count_tokens=len, system_prompt="Custom instructions")
+    compactor.compact(history(), system_prompt="Custom instructions")
+    assert engine.calls[0][0][0].content == engine.calls[1][0][0].content
+    assert engine.calls[0][1] == engine.calls[1][1]
+    assert engine.calls[0][0][0].content.startswith("Custom instructions\n\n")
+
+
+def test_preview_uses_separate_tool_free_model_and_closes_it(monkeypatch):
+    engine = TextModel()
+
+    def create(provider, *, model, registry):
+        assert provider == "deepseek"
+        assert model == "summary"
+        assert registry.specs() == []
+        return engine
+
+    monkeypatch.setattr("harness.api.runtime_factory.create_model", create)
+    preview = _build_compaction_preview(TextModel(), "summary")
+    result = preview(history(), ContextSnapshot(
+        model="summary", context_window=100_000, requested_context_window=100_000,
+        input_tokens=100, reserved_output=4096, threshold_tokens=100_001,
+    ))
+    assert result.text == engine.response.content
+    assert engine.closed
+
+
+@pytest.mark.parametrize("adapter", [DeepSeekAdapter, GroqAdapter, OllamaAdapter, OpenRouterAdapter])
+def test_plain_generation_preserves_usage_and_model_override(adapter):
+    import json
+
+    def respond(request):
+        body = json.loads(request.content)
+        assert body["model"] == "override"
+        assert "response_format" not in body
+        return httpx.Response(200, text=(
+            'data: {"choices":[{"delta":{"content":"Markdown answer"},"finish_reason":"stop"}],'
+            '"usage":{"prompt_tokens":12,"completion_tokens":4}}\n\ndata: [DONE]\n\n'
+        ))
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        model = adapter(model="default", api_key="fixture-key", client=client)
+        result = model.generate(history(), model="override")
+    assert result.content == "Markdown answer"
+    assert result.usage.input_tokens == 12
+    assert result.usage.output_tokens == 4
+
+
+def test_text_compaction_endpoint_persists_summary_and_continues(monkeypatch, tmp_path, sample_workspace):
+    import json
+
+    from fastapi.testclient import TestClient
+    from harness.api.app import create_app
+
+    monkeypatch.setenv("HARNESS_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture-key")
+    requests = []
+    summary_text = "## Objective and success metrics\nFix parser.\n## What is done\nVerified."
+
+    def respond(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 2:
+            assert "tools" not in body
+            assert "Objective and success metrics" in body["messages"][-1]["content"]
+            answer = summary_text
+        else:
+            answer = "Done"
+        return httpx.Response(200, text=(
+            f'data: {json.dumps({"choices": [{"delta": {"content": answer}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 100, "completion_tokens": 10}})}\n\n'
+            'data: [DONE]\n\n'
+        ))
+
+    original_init = DeepSeekAdapter.__init__
+    with httpx.Client(transport=httpx.MockTransport(respond)) as upstream:
+        def init(self, **kwargs):
+            original_init(self, client=upstream, **kwargs)
+
+        monkeypatch.setattr(DeepSeekAdapter, "__init__", init)
+        with TestClient(create_app()) as client:
+            created = client.post("/sessions", json={
+                "provider": "deepseek", "model": "deepseek-flash", "workspace_path": str(sample_workspace),
+            })
+            assert created.status_code == 201
+            route = f'/sessions/{created.json()["id"]}'
+            response = client.post(f"{route}/messages", json={"content": "Fix the parser"})
+            assert '"status": "ok"' in response.text
+            compacted = client.post(f"{route}/compact")
+            assert compacted.status_code == 200, compacted.text
+            assert compacted.json()["summary"] == {"text": summary_text, "summarized_through_message_index": 1}
+        with TestClient(create_app()) as client:
+            restored = client.get(route).json()
+            assert restored["messages"][-1]["compaction_preview"].endswith(summary_text)
+            response = client.post(f"{route}/messages", json={"content": "Continue"})
+            assert '"status": "ok"' in response.text
+            assert summary_text in requests[-1]["messages"][1]["content"]

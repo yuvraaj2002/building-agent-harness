@@ -58,7 +58,7 @@ class _CompletionState:
 
 
 def _completion_deltas(
-    events: Iterator[str], state: _CompletionState, *, provider: str, tools: bool, structured: bool,
+    events: Iterator[str], state: _CompletionState, *, provider: str, tools: bool,
 ) -> Iterator[tuple[dict, dict | None]]:
     """Parse the common wire envelope without interpreting provider fields.
 
@@ -104,8 +104,6 @@ def _completion_deltas(
         raise RuntimeError(f"{provider} stream ended before completion.")
     if finish not in {"stop", "length", "tool_calls"} or bool(calls) != (finish == "tool_calls"):
         raise RuntimeError(f"{provider} did not return a complete answer or tool batch.")
-    if finish == "length" and structured:
-        raise RuntimeError(f"{provider} reached its output limit.")
     proposed = [calls[index].complete() for index in sorted(calls)]
     if len({call.id for call in proposed}) != len(proposed):
         raise ValueError("Duplicate tool call ID")

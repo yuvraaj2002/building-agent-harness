@@ -47,14 +47,7 @@ export interface CompactSessionResponse {
   after: ContextSnapshot;
   summary: {
     summarized_through_message_index: number;
-    current_objective: string | null;
-    success_criteria: string[];
-    constraints: string[];
-    decisions: string[];
-    relevant_facts: string[];
-    unresolved_questions: string[];
-    pending_actions: string[];
-    workspace_or_tool_state: string[];
+    text: string;
   };
   session: ApiSession;
 }

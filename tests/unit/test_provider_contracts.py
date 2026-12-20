@@ -12,7 +12,6 @@ def test_provider_adapter_exposes_one_complete_contract():
     cloud = OpenRouterAdapter(model="example/model", api_key="test-key", client=client)
     try:
         assert isinstance(cloud, ModelAdapter)
-        assert cloud.capabilities.structured_output
         assert cloud.capabilities.prompt_estimation
         assert isinstance(cloud.capabilities, ModelCapabilities)
     finally:
