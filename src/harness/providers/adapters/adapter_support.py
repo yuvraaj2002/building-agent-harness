@@ -1,9 +1,8 @@
-"""Shared streaming transport for OpenAI-compatible Chat Completions adapters."""
+"""Private provider-neutral mechanics for Chat Completions adapters."""
 
 import json
 import os
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 import httpx
@@ -12,59 +11,31 @@ from pydantic import BaseModel, ValidationError
 from harness.enums import RoleEnum
 from harness.memory.context_config import MAX_OUTPUT_TOKENS
 from harness.prompts import SYSTEM_PROMPT
-from harness.providers.model_adapter import ModelAdapter, TokenSink
 from harness.providers.adapter_types import ModelCapabilities, PromptEstimate, StructuredResult
+from harness.providers.adapters.stream_primitives import (
+    _CompletionState,
+    _completion_deltas,
+    _count,
+    _sse_data,
+)
+from harness.providers.model_adapter import TokenSink
 from harness.tools import ToolRegistry
-from harness.types import Message, TokenUsage, ToolCall
+from harness.types import Message, ToolCall, TokenUsage
 from harness.types.context import ContextSnapshot
 from harness.types.message import ProviderContinuation
 
 Schema = TypeVar("Schema", bound=BaseModel)
 
 
-def _count(value: object) -> int | None:
-    return value if type(value) is int and value >= 0 else None
+class _AdapterSupport:
+    """Private mechanics for adapters using the Chat Completions wire format.
 
-
-def _sse_data(lines: Iterator[str]) -> Iterator[str]:
-    data: list[str] = []
-    for line in lines:
-        if not line:
-            if data:
-                yield "\n".join(data)
-                data.clear()
-        elif line.startswith("data:"):
-            data.append(line.removeprefix("data:").removeprefix(" "))
-    if data:
-        raise ValueError("Unterminated SSE event")
-
-
-@dataclass
-class _ToolDelta:
-    call_id: str = ""
-    name: str = ""
-    arguments: list[str] = field(default_factory=list)
-
-    def update(self, delta: dict) -> None:
-        if call_id := delta.get("id"):
-            if self.call_id and self.call_id != call_id:
-                raise ValueError("Tool call ID changed during streaming")
-            self.call_id = call_id
-        function = delta.get("function") or {}
-        if name := function.get("name"):
-            self.name += name
-        if arguments := function.get("arguments"):
-            self.arguments.append(arguments)
-
-    def complete(self) -> ToolCall:
-        arguments = json.loads("".join(self.arguments))
-        if not self.call_id or not self.name or not isinstance(arguments, dict):
-            raise ValueError("Incomplete tool call")
-        return ToolCall(id=self.call_id, name=self.name, arguments=arguments)
-
-
-class _ChatCompletionTransport(ModelAdapter):
-    """Shared OpenAI-compatible transport for concrete provider adapters."""
+    Only client ownership, history validation/serialization, estimation, and
+    public-operation/error handling live here. Concrete adapters construct the
+    request and interpret usage/reasoning/replay. The shared stream driver only
+    delivers validated wire deltas and builds the public Message. This is not a
+    public provider contract.
+    """
 
     @property
     def capabilities(self) -> ModelCapabilities:
@@ -111,19 +82,10 @@ class _ChatCompletionTransport(ModelAdapter):
             raise ValueError("Model ID must not be blank.")
         return value
 
-    def _options(self, schema: type[BaseModel] | None) -> dict[str, Any]:
-        raise NotImplementedError
-
-    def _context_window(self, model: str) -> int | None:
-        return None
-
     def _replay(self, message: Message, model: str) -> dict[str, Any]:
         continuation = message.provider_continuation
         if continuation is not None and continuation.provider == self.provider and continuation.model == model:
             return continuation.data
-        return {}
-
-    def _continuation(self, deltas: list[dict], *, tools: bool) -> dict[str, Any]:
         return {}
 
     def _messages(self, messages: list[Message], model: str, *, tools: bool) -> list[dict]:
@@ -152,7 +114,7 @@ class _ChatCompletionTransport(ModelAdapter):
             raise ValueError("Model history has tool proposals without results.")
         return wire
 
-    def _request(self, messages: list[Message], model: str, schema: type[BaseModel] | None) -> dict:
+    def _base_request(self, messages: list[Message], model: str, schema: type[BaseModel] | None) -> dict:
         if not messages:
             raise ValueError("Generation requires at least one message.")
         tools = [
@@ -244,77 +206,27 @@ class _ChatCompletionTransport(ModelAdapter):
         except (ValueError, TypeError, AttributeError, KeyError):
             raise RuntimeError(f"{self.provider} returned an invalid completion stream.") from None
 
-    def _reported_usage(self, chunk: dict) -> dict | None:
-        return chunk.get("usage")
-
     def _assemble(
         self, events: Iterator[str], model: str, on_token: TokenSink | None, *, tools: bool, structured: bool,
     ) -> Message:
-        content: list[str] = []
-        calls: dict[int, _ToolDelta] = {}
-        reasoning: list[dict] = []
+        state = _CompletionState()
+        deltas: list[dict] = []
         usage = None
-        finish = None
-        ended = False
-        for event in events:
-            if event == "[DONE]":
-                ended = True
-                break
-            chunk = json.loads(event)
-            if chunk.get("error") is not None:
-                raise RuntimeError(f"{self.provider} reported an error during streaming.")
-            if reported := self._reported_usage(chunk):
-                usage = TokenUsage(input_tokens=_count(reported.get("prompt_tokens")),
-                                   output_tokens=_count(reported.get("completion_tokens")))
-            choices = chunk.get("choices") or []
-            if not choices:
+        for chunk, delta in _completion_deltas(
+            events, state, provider=self.provider, tools=tools, structured=structured,
+        ):
+            if delta is None:
+                if reported := self._reported_usage(chunk):
+                    usage = TokenUsage(input_tokens=_count(reported.get("prompt_tokens")),
+                                       output_tokens=_count(reported.get("completion_tokens")))
                 continue
-            choice = choices[0]
-            delta = choice.get("delta") or {}
-            if finish is not None:
-                # OpenRouter may repeat the terminal choice alongside final usage.
-                meaningful = any(value for key, value in delta.items() if key != "role")
-                if meaningful or choice.get("finish_reason") not in (None, finish):
-                    raise ValueError("Unexpected choice after completion")
-                continue
-            finish = choice.get("finish_reason") or finish
-            if delta.get("refusal"):
-                raise RuntimeError(f"{self.provider} refused the request.")
-            details = delta.get("reasoning_details") or []
-            if on_token is not None:
-                # Providers may send the same text in a flat field and in structured details.
-                thinking = delta.get("reasoning_content") or delta.get("reasoning")
-                if isinstance(thinking, str) and thinking:
-                    on_token("thinking", thinking)
-                else:
-                    for part in details:
-                        field = {"reasoning.text": "text", "reasoning.summary": "summary"}.get(part.get("type"))
-                        visible = part.get(field) if field else None
-                        if isinstance(visible, str) and visible:
-                            on_token("thinking", visible)
-            if text := delta.get("content"):
-                content.append(text)
-                if on_token is not None:
-                    on_token("content", text)
-            if delta.get("reasoning_content") or details:
-                reasoning.append(delta)
-            for call in delta.get("tool_calls") or []:
-                index = call["index"]
-                if not tools or _count(index) is None:
-                    raise ValueError("Unexpected tool call")
-                calls.setdefault(index, _ToolDelta()).update(call)
-        if not ended or not finish:
-            raise RuntimeError(f"{self.provider} stream ended before completion.")
-        if finish not in {"stop", "length", "tool_calls"} or bool(calls) != (finish == "tool_calls"):
-            raise RuntimeError(f"{self.provider} did not return a complete answer or tool batch.")
-        if finish == "length" and structured:
-            raise RuntimeError(f"{self.provider} reached its output limit.")
-        proposed = [calls[index].complete() for index in sorted(calls)]
-        if len({call.id for call in proposed}) != len(proposed):
-            raise ValueError("Duplicate tool call ID")
-        replay = self._continuation(reasoning, tools=tools)
+            self._interpret_delta(delta, on_token)
+            if on_token is not None and (text := delta.get("content")):
+                on_token("content", text)
+            deltas.append(delta)
+        replay = self._continuation(deltas, tools=tools)
         return Message(
-            role=RoleEnum.ASSISTANT, content="".join(content), provider=self.provider, model=model,
-            tool_calls=proposed, usage=usage, stop_reason="length" if finish == "length" else None,
+            role=RoleEnum.ASSISTANT, content=state.content, provider=self.provider, model=model,
+            tool_calls=state.tool_calls, usage=usage, stop_reason=state.stop_reason,
             provider_continuation=ProviderContinuation(provider=self.provider, model=model, data=replay) if replay else None,
         )

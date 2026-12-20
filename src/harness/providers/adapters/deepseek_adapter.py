@@ -6,11 +6,12 @@ from typing import Any
 from pydantic import BaseModel
 
 from harness.enums import RoleEnum
-from harness.providers.adapters.chat_completion_transport import _ChatCompletionTransport
+from harness.providers.adapters.adapter_support import _AdapterSupport
+from harness.providers.model_adapter import ModelAdapter, TokenSink
 from harness.types import Message
 
 
-class DeepSeekAdapter(_ChatCompletionTransport):
+class DeepSeekAdapter(_AdapterSupport, ModelAdapter):
     provider = "deepseek"
     base_url = "https://api.deepseek.com"
     api_key_env = "DEEPSEEK_API_KEY"
@@ -38,7 +39,7 @@ class DeepSeekAdapter(_ChatCompletionTransport):
         return wire
 
     def _request(self, messages: list[Message], model: str, schema: type[BaseModel] | None) -> dict:
-        body = super()._request(messages, model, schema)
+        body = self._base_request(messages, model, schema)
         if schema is not None:
             schema_json = json.dumps(schema.model_json_schema(), ensure_ascii=False)
             body["messages"][0]["content"] += f"\nReturn a JSON object matching this schema:\n{schema_json}"
@@ -49,3 +50,19 @@ class DeepSeekAdapter(_ChatCompletionTransport):
             return {}
         reasoning = "".join(delta.get("reasoning_content") or "" for delta in deltas)
         return {"reasoning_content": reasoning} if tools or reasoning else {}
+
+    def _reported_usage(self, chunk: dict) -> dict | None:
+        return chunk.get("usage")
+
+    def _interpret_delta(self, delta: dict, on_token: TokenSink | None) -> None:
+        details = delta.get("reasoning_details") or []
+        if on_token is not None:
+            thinking = delta.get("reasoning_content") or delta.get("reasoning")
+            if isinstance(thinking, str) and thinking:
+                on_token("thinking", thinking)
+            else:
+                for part in details:
+                    field = {"reasoning.text": "text", "reasoning.summary": "summary"}.get(part.get("type"))
+                    visible = part.get(field) if field else None
+                    if isinstance(visible, str) and visible:
+                        on_token("thinking", visible)
