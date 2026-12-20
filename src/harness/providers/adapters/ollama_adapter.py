@@ -15,9 +15,6 @@ class OllamaAdapter(_AdapterSupport, ModelAdapter):
     base_url = "http://localhost:11434/v1"
     api_key_env = "OLLAMA_API_KEY"
 
-    def _context_window(self, model: str) -> int | None:
-        return None
-
     @staticmethod
     def _is_loopback(host: str | None) -> bool:
         if host == "localhost":

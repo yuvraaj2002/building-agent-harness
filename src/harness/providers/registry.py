@@ -1,6 +1,7 @@
 """Construct model adapters selected for sessions."""
 
 from harness.providers.model_adapter import ModelAdapter
+from harness.providers.model_metadata import ModelMetadata
 from harness.providers.credentials import load_provider_credentials
 from harness.providers.adapters.deepseek_adapter import DeepSeekAdapter
 from harness.providers.adapters.groq_adapter import GroqAdapter
@@ -23,6 +24,7 @@ class ProviderRegistry:
 
     def create_model(
         self, provider: str, *, model: str | None, registry: ToolRegistry,
+        metadata: ModelMetadata | None = None,
     ) -> ModelAdapter:
         """Construct the adapter for a provider without falling back."""
         adapter = self.providers.get(provider)
@@ -30,10 +32,11 @@ class ProviderRegistry:
             raise ValueError(f"Unknown model provider: {provider}")
         if model is None or not model.strip():
             raise ValueError(f"An explicit model ID is required for {provider}")
+        options = {"metadata": metadata} if metadata is not None else {}
         if credentials := load_provider_credentials(provider):
             api_key, base_url = credentials
-            return adapter(model=model, registry=registry, api_key=api_key, base_url=base_url)
-        return adapter(model=model, registry=registry)
+            return adapter(model=model, registry=registry, api_key=api_key, base_url=base_url, **options)
+        return adapter(model=model, registry=registry, **options)
 
     @staticmethod
     def normalize_model_id(provider: str, value: str | None) -> str | None:

@@ -2,8 +2,6 @@
 
 from typing import Any
 
-import httpx
-
 from harness.providers.adapters.adapter_support import _AdapterSupport
 from harness.providers.model_adapter import ModelAdapter, TokenSink
 from harness.types import Message
@@ -13,23 +11,6 @@ class OpenRouterAdapter(_AdapterSupport, ModelAdapter):
     provider = "openrouter"
     base_url = "https://openrouter.ai/api/v1"
     api_key_env = "OPENROUTER_API_KEY"
-
-    _models: dict[str, int | None] | None = None
-
-    def _context_window(self, model: str) -> int | None:
-        if not self.api_key:
-            return None
-        if self._models is None:
-            try:
-                response = self._client.get(f"{self.base_url}/models", timeout=5, follow_redirects=False)
-                response.raise_for_status()
-                self._models = {
-                    entry["id"]: entry.get("context_length") for entry in response.json()["data"]
-                }
-            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-                self._models = {}
-        window = self._models.get(model)
-        return window if type(window) is int and window > 0 else None
 
     def _options(self) -> dict[str, Any]:
         return {

@@ -4,6 +4,7 @@ import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
+from harness.providers.errors import ContextLengthExceeded, is_context_length_error
 from harness.types import ToolCall
 
 
@@ -76,6 +77,8 @@ def _completion_deltas(
             break
         chunk = json.loads(event)
         if chunk.get("error") is not None:
+            if is_context_length_error(400, chunk):
+                raise ContextLengthExceeded(f"{provider} rejected the request because its context is too long.")
             raise RuntimeError(f"{provider} reported an error during streaming.")
         yield chunk, None
         choices = chunk.get("choices") or []

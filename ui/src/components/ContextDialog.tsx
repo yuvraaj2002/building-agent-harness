@@ -108,9 +108,11 @@ export function ContextDialog({ sessionId, snapshot, onClose }: {
             )}
             {measurement.input_tokens > 0 && (
               <p className="context-footprint">
-                Last request footprint: {count(measurement.input_tokens)} input
+                {measurement.measurement === "preflight" ? "Next request" : "Last request footprint"}: {count(measurement.input_tokens)} input
                 {measurement.output_tokens > 0 ? ` + ${count(measurement.output_tokens)} output` : ""}
-                {measurement.measurement === "preflight" ? " · preflight estimate" : ""}
+                {measurement.measurement === "preflight"
+                  ? measurement.count_source === "provider_exact_count" ? " · provider token count" : " · local estimate"
+                  : ""}
               </p>
             )}
           </>

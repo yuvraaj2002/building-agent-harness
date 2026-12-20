@@ -8,7 +8,12 @@ from concurrent.futures import Future, wait
 from typing import TypeVar
 
 from harness.enums import RoleEnum
+from harness.memory import context_config
+from harness.memory.context_budget import ContextBudget, estimate_delta_tokens
 from harness.memory.context_compaction import ContextCompaction
+from harness.prompts import SYSTEM_PROMPT
+from harness.providers.errors import ContextLengthExceeded
+from harness.providers.model_metadata import ModelMetadata
 from harness.providers.model_adapter import ModelAdapter
 from harness.session_events.events import RuntimeEvent, SessionEventType
 from harness.tools import ToolRegistry
@@ -83,6 +88,10 @@ class AgentRuntime:
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
         preview_compaction: CompactionPreview | None = None,
         selected_skills: list[tuple[str, str]] | None = None,
+        context_ratio: float = context_config.COMPACTION_THRESHOLD_RATIO,
+        exact_count_band: tuple[float, float] = (
+            context_config.EXACT_COUNT_NEAR_THRESHOLD_MIN, context_config.EXACT_COUNT_NEAR_THRESHOLD_MAX,
+        ),
     ) -> None:
         model = adapter if adapter is not None else model
         if model is None or registry is None:
@@ -99,8 +108,9 @@ class AgentRuntime:
         self.selected_skills = selected_skills or []
         self.adapter = model
         self.model = model
-        capabilities = getattr(model, "capabilities", None)
-        self._supports_context_preflight = getattr(capabilities, "prompt_estimation", False) is True
+        metadata = getattr(model, "metadata", None)
+        self.context_budget = (ContextBudget(metadata, ratio=context_ratio, near_threshold=exact_count_band)
+                               if isinstance(metadata, ModelMetadata) else None)
         self.registry = registry
         self._workers: list[threading.Thread] = []
         self.last_run_usage: TokenUsage | None = None
@@ -135,19 +145,61 @@ class AgentRuntime:
             history.insert(0, Message(role=RoleEnum.SYSTEM, content="\n\n".join(system_context)))
         return start, prior_summary, tail, history
 
+    def _context_signature(self) -> str:
+        """Invalidate a usage anchor when any non-history request input changes."""
+        return json.dumps({
+            "provider": getattr(self.adapter, "provider", None),
+            "model": getattr(self.adapter, "model", None),
+            "base_url": getattr(self.adapter, "base_url", None),
+            "thinking": getattr(self.adapter, "think", None),
+            "system": SYSTEM_PROMPT, "skills": self.selected_skills,
+            "tools": [{"name": spec.name, "description": spec.description, "parameters": spec.parameters}
+                      for spec in self.registry.specs()],
+        }, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+    def _measure_context(
+        self, history: list[Message], previous: ContextSnapshot | None, *, model: str,
+    ) -> ContextSnapshot:
+        budget = self.context_budget
+        if budget is None:
+            raise ContextCountingUnavailable("Context metadata is unavailable.")
+        signature = self._context_signature()
+
+        def full_estimate() -> int:
+            estimator = getattr(self.adapter, "estimate_prompt", None)
+            if callable(estimator):
+                # Concrete adapters implement this locally, without a provider API.
+                return estimator(history).input_tokens
+            return estimate_delta_tokens(history) + math.ceil(len(signature) / 3.5)
+
+        snapshot = budget.estimate(
+            history, model=model, previous=previous, request_signature=signature, full_estimate=full_estimate,
+        )
+        counter = getattr(self.adapter, "count_tokens", None)
+        if (budget.metadata.supports_token_count_api and callable(counter)
+                and budget.near_limit(snapshot.input_tokens)):
+            try:
+                counted = counter(history, model=model)
+                if type(counted) is int and counted >= 0:
+                    snapshot = budget.snapshot(counted, model=model, source="provider_exact_count")
+            except Exception:
+                # An optional count service must not make ordinary generation unavailable.
+                pass
+        return snapshot
+
     def compact_session(
         self, session: Session, *, on_event: EventSink,
     ) -> tuple[ContextCompaction, ContextSnapshot, ContextSnapshot] | None:
         """Compact completed session history on demand without running the agent."""
-        if not self._supports_context_preflight or self.preview_compaction is None:
+        if self.context_budget is None or self.preview_compaction is None:
             raise ContextCountingUnavailable("Session compaction is unavailable.")
         start, prior_summary, tail, history = self._model_input(session.messages)
         if not any(message.role == RoleEnum.USER for message in tail):
             return None
 
-        snapshots: list[ContextSnapshot] = []
-        self.adapter.preflight(history, snapshots.append)
-        summary = self.preview_compaction([prior_summary, *tail] if prior_summary is not None else tail, snapshots[0])
+        model_id = session.model or getattr(self.adapter, "model", "unknown")
+        before = self._measure_context(history, session.context, model=model_id)
+        summary = self.preview_compaction([prior_summary, *tail] if prior_summary is not None else tail, before)
         if summary is None:
             return None
         summary = self._transcript_summary(summary, start, prior_summary)
@@ -156,15 +208,16 @@ class AgentRuntime:
             compaction_preview=summary.to_text(), compaction_preview_status="completed",
         )
         _, _, _, rebuilt = self._model_input([*session.messages, notice])
-        self.adapter.preflight(rebuilt, snapshots.append)
+        after = self._measure_context(rebuilt, None, model=model_id)
+        if after.compaction_required:
+            raise RuntimeError("The compacted prompt still exceeds the context budget; history was preserved.")
         on_event(RuntimeEvent(type=SessionEventType.ASSISTANT_MESSAGE, data={
             "message_index": len(session.messages), "message": notice.model_dump(mode="json"),
         }))
         session.append_message(notice)
-        after = snapshots[1]
         on_event(RuntimeEvent(type=SessionEventType.CONTEXT_UPDATED, data=after.model_dump(mode="json")))
         session.context = after
-        return summary, snapshots[0], after
+        return summary, before, after
 
     @staticmethod
     def _transcript_summary(
@@ -193,6 +246,7 @@ class AgentRuntime:
         response: Message | None = None
         pending: list[ToolCall] = []
         active_tool: ToolCall | None = None
+        context_retried = False
 
         def check_deadline() -> None:
             if time.monotonic() >= expires_at:
@@ -255,14 +309,13 @@ class AgentRuntime:
             session.context = snapshot
             session.touch()
 
-        def measure(history: list[Message]) -> tuple[bool, ContextSnapshot | None]:
-            measurements: list[ContextSnapshot] = []
-            required = run_operation(lambda: self.adapter.preflight(history, measurements.append))
-            if not measurements:
-                return False, None
-            snapshot = measurements[0]
+        def measure(history: list[Message], *, fresh: bool = False) -> tuple[bool, ContextSnapshot]:
+            snapshot = run_operation(lambda: self._measure_context(
+                history, None if fresh else session.context,
+                model=session.model or getattr(self.adapter, "model", "unknown"),
+            ))
             set_context(snapshot)
-            return required, snapshot
+            return snapshot.compaction_required, snapshot
 
         def compaction_notice(
             snapshot: ContextSnapshot, message: str, *, terminal: bool = True,
@@ -274,108 +327,96 @@ class AgentRuntime:
             })
             return notice
 
+        def compact(snapshot: ContextSnapshot) -> bool:
+            """Compact once, persist only a fitting candidate, and preserve the raw log."""
+            preview = self.preview_compaction
+            start, prior_summary, tail, _ = self._model_input(session.messages)
+            notice = compaction_notice(
+                snapshot, "Context compaction is required. History has been preserved.", terminal=preview is None,
+            )
+            if preview is None:
+                return False
+            emit(SessionEventType.COMPACTION_STARTED, {"model": snapshot.model})
+            try:
+                preview_history = [prior_summary, *tail] if prior_summary is not None else tail
+                summary = run_operation(lambda: preview(preview_history, snapshot))
+                if summary is None:
+                    raise RuntimeError("No complete conversation prefix fits the compaction budget.")
+                summary = self._transcript_summary(summary, start, prior_summary)
+                candidate = notice.model_copy(update={
+                    "compaction_preview": summary.to_text(), "compaction_preview_status": "completed",
+                })
+                _, _, _, rebuilt = self._model_input([*session.messages[:-1], candidate])
+                after = run_operation(lambda: self._measure_context(rebuilt, None, model=snapshot.model))
+                if after.compaction_required:
+                    raise RuntimeError("The compacted prompt still exceeds the context budget.")
+            except Exception as exc:
+                notice.compaction_preview = (
+                    "Compaction preview exceeded the run deadline." if exc is deadline_error
+                    else f"Could not compact context: {exc}"
+                )
+                notice.compaction_preview_status = "failed"
+                emit(SessionEventType.MESSAGE_UPDATED, {
+                    "message_index": len(session.messages) - 1, "message": notice.model_dump(mode="json"),
+                })
+                emit(SessionEventType.COMPACTION_FAILED, {"message": notice.compaction_preview})
+                if exc is deadline_error:
+                    raise
+                return False
+            notice.compaction_preview = candidate.compaction_preview
+            notice.compaction_preview_status = "completed"
+            emit(SessionEventType.MESSAGE_UPDATED, {
+                "message_index": len(session.messages) - 1, "message": notice.model_dump(mode="json"),
+            })
+            emit(SessionEventType.COMPACTION_COMPLETED, {
+                "summary": summary.model_dump(mode="json"), "message": summary.to_text(),
+            })
+            set_context(after)
+            return True
+
         try:
-            # Check the current history for compaction, then call the model.
-            # A reply without tool calls ends the turn. With steps remaining,
-            # save the proposal and append each tool result before the next check.
-            # See learning.md at the repository root for the full turn pseudocode.
+            # Count each logical model/tool step once; the context-rejection retry
+            # shares its deadline and step, and cannot re-execute completed tools.
             for step in range(1, self.max_steps + 1):
                 response = None
-                start, prior_summary, tail, history = self._model_input(session.messages)
+                _, _, _, history = self._model_input(session.messages)
                 measured_context = None
-                if self._supports_context_preflight:
+                if self.context_budget is not None:
                     should_compact, measured_context = measure(history)
-                    if should_compact and measured_context is not None:
-                        preview = self.preview_compaction
-                        notice = compaction_notice(
-                            measured_context,
-                            ("The estimated prompt and output reserve exceed the model context window."
-                             if measured_context.count_source == "request_utf8_estimate"
-                             else "Context compaction is required. History has been preserved."),
-                            terminal=preview is None,
-                        )
-                        if preview is None:
+                    if should_compact:
+                        if not compact(measured_context):
                             break
-
-                        emit(SessionEventType.COMPACTION_STARTED, {"model": measured_context.model})
-                        try:
-                            preview_history = [prior_summary, *tail] if prior_summary is not None else tail
-                            summary = run_operation(lambda: preview(preview_history, measured_context))
-                        except Exception as exc:
-                            notice.compaction_preview = (
-                                "Compaction preview exceeded the run deadline." if exc is deadline_error
-                                else f"Could not generate a compaction preview: {exc}"
-                            )
-                            notice.compaction_preview_status = "failed"
-                            emit(SessionEventType.COMPACTION_FAILED, {"message": notice.compaction_preview})
-                            if exc is deadline_error:
-                                raise
-                            break
-
-                        if summary is None:
-                            notice.compaction_preview = "No complete conversation prefix fits the compaction budget."
-                            notice.compaction_preview_status = "failed"
-                            emit(SessionEventType.COMPACTION_FAILED, {"message": notice.compaction_preview})
-                            break
-
-                        # The compactor reports an index relative to its input. Save a
-                        # transcript index so the next turn can reconstruct the same tail.
-                        summary = self._transcript_summary(summary, start, prior_summary)
-                        text = summary.to_text()
-                        notice.compaction_preview = text
-                        notice.compaction_preview_status = "completed"
-                        emit(SessionEventType.MESSAGE_UPDATED, {
-                            "message_index": len(session.messages) - 1, "message": notice.model_dump(mode="json"),
-                        })
-                        emit(SessionEventType.COMPACTION_COMPLETED, {
-                            "summary": summary.model_dump(mode="json"),
-                            "message": text,
-                        })
                         _, _, _, history = self._model_input(session.messages)
-                        still_requires_compaction, measured_context = measure(history)
-                        if still_requires_compaction:
-                            compaction_notice(
-                                measured_context, "Paused: the compacted prompt still exceeds the context budget.",
-                            )
-                            break
+                        measured_context = session.context
 
                 def generate() -> Message:
-                    nonlocal steps_used
-                    steps_used += 1
                     return self.model.generate(history, on_token=on_token)
 
-                response = run_operation(generate)
+                steps_used += 1
+                try:
+                    response = run_operation(generate)
+                except ContextLengthExceeded:
+                    if context_retried or measured_context is None or self.preview_compaction is None:
+                        raise
+                    context_retried = True
+                    if not compact(measured_context):
+                        break
+                    _, _, _, history = self._model_input(session.messages)
+                    measured_context = session.context
+                    response = run_operation(generate)
                 model_responses.append(response)
                 if response.usage is not None:
+                    # Billing totals deliberately remain cumulative and separate.
                     session.add_usage(
                         input_tokens=response.usage.input_tokens or 0,
                         output_tokens=response.usage.output_tokens or 0,
                     )
-                if measured_context is not None and measured_context.count_source == "request_utf8_estimate":
-                    usage = response.usage
-                    if usage is not None and usage.complete:
-                        set_context(measured_context.model_copy(update={
-                            "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
-                            "measurement": "last_call", "count_source": "provider_reported_usage",
-                            "reserved_output": 0,
-                        }))
-                elif measured_context is not None:
-                    if (response.usage is None
-                            or response.usage.input_tokens != measured_context.input_tokens
-                            or response.usage.output_tokens is None):
-                        # Preserve the returned response without orphaning unexecuted tool requests.
-                        response.skipped_tool_calls.extend(response.tool_calls)
-                        response.tool_calls = []
-                        response.stop_reason = "context_count_unavailable"
-                        append(response)
-                        raise ContextCountingUnavailable(
-                            "Tokenizer/provider counts disagree or provider counts are missing. "
-                            "Generation paused before tool execution; tokenizer compatibility must be rechecked."
-                        )
-                    set_context(measured_context.model_copy(update={
-                        "output_tokens": response.usage.output_tokens,
-                        "measurement": "last_call",
-                    }))
+                if self.context_budget is not None and response.usage is not None and response.usage.complete:
+                    set_context(self.context_budget.record(
+                        [*history, response], response.usage,
+                        model=session.model or getattr(self.adapter, "model", "unknown"),
+                        request_signature=self._context_signature(),
+                    ))
                 pending = list(response.tool_calls)
 
                 if not pending:

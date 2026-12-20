@@ -18,6 +18,9 @@ class ContextSnapshot(BaseModel):
     threshold_tokens: int = Field(gt=0)
     measurement: Literal["preflight", "last_call"] = "preflight"
     count_source: str = "provider_request_estimate"
+    # Baseline for the next request, distinct from cumulative billing usage.
+    last_turn_total_tokens: int | None = Field(default=None, ge=0)
+    request_fingerprint: str | None = None
     compaction_required: bool = False
     # Accept the previous reason when loading historical session snapshots.
     reason: Literal["occupancy_threshold", "input_budget_exceeded"] | None = None
@@ -35,5 +38,5 @@ class ContextSnapshot(BaseModel):
     @computed_field
     @property
     def max_input_tokens(self) -> int:
-        """Largest input strictly below the compaction trigger, accounting for any historical output reserve."""
-        return max(0, self.threshold_tokens - self.reserved_output - 1)
+        """Largest input below the trigger; the threshold already reserves output."""
+        return max(0, self.threshold_tokens - 1)

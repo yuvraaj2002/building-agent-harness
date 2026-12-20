@@ -58,6 +58,9 @@ export interface ContextSnapshot {
   threshold_tokens: number;
   max_input_tokens: number;
   measurement: "preflight" | "last_call";
+  count_source?: string;
+  last_turn_total_tokens?: number | null;
+  request_fingerprint?: string | null;
   compaction_required: boolean;
   reason: "occupancy_threshold" | "input_budget_exceeded" | null;
 }

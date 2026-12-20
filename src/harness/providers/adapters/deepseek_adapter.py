@@ -13,9 +13,6 @@ class DeepSeekAdapter(_AdapterSupport, ModelAdapter):
     base_url = "https://api.deepseek.com"
     api_key_env = "DEEPSEEK_API_KEY"
 
-    def _context_window(self, model: str) -> int | None:
-        return 1_000_000 if model in {"deepseek-flash", "deepseek-v4-pro"} else None
-
     def _options(self) -> dict[str, Any]:
         return {"thinking": {"type": "enabled" if self.think else "disabled"}}
 

@@ -1,8 +1,8 @@
 # Context compaction: learning and implementation guide
 
 This guide explains the context compaction design for the Harness and gives a
-staged path for implementing it. It is intended as a learning document, not a
-claim that automatic compaction is already implemented.
+staged path for extending it. The implementation summary below describes the
+current pipeline; later sections also discuss further design work.
 
 ## Goal and scope
 
@@ -23,24 +23,53 @@ from that history.
 
 ## What exists today
 
-- API model calls are preflighted against Ollama's rendered prompt. The current
-  supported Liquid model uses a pinned tokenizer and verified model digest.
-- The configured context request is 32,768 tokens. Preflight triggers when the
-  rendered input exceeds 80% of the effective loaded allocation, which can be
-  smaller. The provider separately caps generation at 4,096 tokens.
-- The runtime emits `context_updated` and `compaction_required`, pauses the
-  agent, and attempts a summary preview. The UI displays the recorded result.
-  Replacing working context and resuming are still pending.
-- The [compaction prompts](../src/harness/prompts/context_compaction_prompt.py)
-  and [text summary envelope](../src/harness/memory/context_compaction.py) are
-  used by the preview. The compactor numbers the supplied prefix from zero.
-- Session history is reconstructed from the JSONL transcript on reopen.
+- [Model metadata](../src/harness/providers/model_metadata.py) supplies the context
+  window, output reserve, and optional feature flags. Budgeting does not call a
+  model catalog or branch on model IDs. Unknown models use a configurable
+  32,768-token window and 4,096-token output reserve; these are deployment
+  assumptions, not verified model capacities.
+- The [budget tracker](../src/harness/memory/context_budget.py) estimates the next
+  input as the latest response's input plus output usage, plus newly added
+  messages at `ceil(serialized_chars / 3.5)`. Initial requests, partial/missing
+  usage, and changed history/configuration use a full local estimate instead.
+  Cumulative session totals remain billing telemetry only.
+- A persisted fingerprint ties the usage anchor to history, provider/model,
+  system instructions, selected skills, and tool schemas. Compaction or a change
+  to these inputs invalidates that anchor, including after restart.
+- The runtime compacts before sending when the estimate reaches
+  `(context_window - max_output_tokens) * ratio`, with ratio 0.80 by default.
+  Exact provider counting is optional and is called only when advertised and
+  within the configured band (default 75–85% of available input capacity).
+  No current adapter advertises a token-count API.
+- The [summarizer](../src/harness/memory/context_compaction.py) uses normal text
+  generation and Markdown sections through the same provider/model with no
+  tools. Large old tool outputs can be excerpted without changing the transcript.
+  An explicit optional structured callback is gated by metadata and falls back
+  to Markdown for invalid or unsupported output; ordinary adapters need no
+  structured-generation endpoint.
+- A candidate summary is activated only if the rebuilt request fits. A recognized
+  provider context-length rejection triggers one compaction and retry per run.
+  An uncompressible active turn or failed summary pauses safely. Completed older
+  turns are eligible for summarization; an unfinished tool exchange is retained.
+- Summary notices, usage anchors, and billing totals survive JSONL replay. The UI
+  displays request occupancy separately from cumulative session totals.
 
-See `src/harness/memory/context_management.py`, `context_config.py`, `runtime.py`,
-`providers/ollama.py`, and `docs/session-context-management-design.md` for
-the current budgeting and persistence details. That design document contains
-earlier proposed extraction fields; this guide follows the newer v1 decision:
-session continuity only.
+### Configuration
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `HARNESS_CONTEXT_WINDOW` | Metadata entry or 32768 | Deployment override for active capacity |
+| `HARNESS_MAX_OUTPUT_TOKENS` | 4096 | Output cap and reserved response budget |
+| `HARNESS_COMPACTION_THRESHOLD_RATIO` | 0.80 | Fraction of available input capacity that triggers compaction |
+| `HARNESS_EXACT_COUNT_BAND_MIN` | 0.75 | Lower exact-count band bound |
+| `HARNESS_EXACT_COUNT_BAND_MAX` | 0.85 | Upper exact-count band bound |
+
+Explicit adapter `ModelMetadata` overrides and runtime `context_ratio` /
+`exact_count_band` arguments support per-model configuration. Both optional
+capability flags default to false. `ContextCompactor(max_tool_output_chars=None)`
+disables excerpts; the default keeps the first and last 6,000 characters of a
+large tool output and marks the omitted middle. Exact error lines in that middle
+may be absent from the summary, but remain in the original transcript.
 
 ## The basic model
 

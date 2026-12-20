@@ -3,12 +3,13 @@
 import json
 import os
 from collections.abc import Callable, Iterator
+from math import ceil
 from typing import Any
 
 import httpx
 
 from harness.enums import RoleEnum
-from harness.memory.context_config import MAX_OUTPUT_TOKENS
+from harness.memory import context_config
 from harness.prompts import SYSTEM_PROMPT
 from harness.providers.adapter_types import ModelCapabilities, PromptEstimate
 from harness.providers.adapters.stream_primitives import (
@@ -17,7 +18,9 @@ from harness.providers.adapters.stream_primitives import (
     _count,
     _sse_data,
 )
+from harness.providers.errors import ContextLengthExceeded, is_context_length_error
 from harness.providers.model_adapter import TokenSink
+from harness.providers.model_metadata import ModelMetadata, resolve_model_metadata
 from harness.tools import ToolRegistry
 from harness.types import Message, ToolCall, TokenUsage
 from harness.types.context import ContextSnapshot
@@ -38,8 +41,18 @@ class _AdapterSupport:
     def capabilities(self) -> ModelCapabilities:
         """Describe optional features implemented by this adapter."""
         return ModelCapabilities(
-            prompt_estimation=self._context_window(self.model) is not None,
+            prompt_estimation=True,
         )
+
+    @property
+    def metadata(self) -> ModelMetadata:
+        return self.model_metadata()
+
+    def model_metadata(self, model: str | None = None) -> ModelMetadata:
+        return self._metadata_override or resolve_model_metadata(self.provider, model or self.model)
+
+    def _context_window(self, model: str) -> int:
+        return self.model_metadata(model).context_window
 
     provider: str
     base_url: str
@@ -57,8 +70,10 @@ class _AdapterSupport:
     def __init__(
         self, *, model: str, registry: ToolRegistry | None = None, api_key: str | None = None,
         client: httpx.Client | None = None, think: bool = True, base_url: str | None = None,
+        metadata: ModelMetadata | None = None,
     ) -> None:
         self.model = self._model_id(model)
+        self._metadata_override = metadata
         self.registry = registry if registry is not None else ToolRegistry()
         self.api_key = os.getenv(self.api_key_env) if api_key is None else api_key
         if base_url is not None:
@@ -122,7 +137,7 @@ class _AdapterSupport:
         wire = self._messages(messages, model, tools=bool(tools))
         body = {
             "model": model, "messages": wire, "stream": True,
-            "stream_options": {"include_usage": True}, "max_tokens": MAX_OUTPUT_TOKENS,
+            "stream_options": {"include_usage": True}, "max_tokens": self.model_metadata(model).max_output_tokens,
             **self._options(),
         }
         if tools:
@@ -135,9 +150,9 @@ class _AdapterSupport:
         model_id = self.model if model is None else self._model_id(model)
         body = self._request(messages, model_id)
         # Approximation over the serialized request, including tool schemas and replay.
-        size = len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode())
+        size = len(json.dumps(body, ensure_ascii=False, separators=(",", ":")))
         output_limit = body["max_completion_tokens"] if "max_completion_tokens" in body else body["max_tokens"]
-        return PromptEstimate(model_id, (size + 2) // 3, self._context_window(model_id), output_limit)
+        return PromptEstimate(model_id, ceil(size / 3.5), self._context_window(model_id), output_limit)
 
     def preflight(
         self, messages: list[Message], on_context: Callable[[ContextSnapshot], None] | None = None,
@@ -147,12 +162,13 @@ class _AdapterSupport:
         window = estimate.context_window
         if window is None:
             return False
-        exceeds = estimate.input_tokens + estimate.reserved_output > window
+        threshold = ceil((window - estimate.reserved_output) * context_config.COMPACTION_THRESHOLD_RATIO)
+        exceeds = estimate.input_tokens >= threshold
         if on_context is not None:
             on_context(ContextSnapshot(
                 model=estimate.model, context_window=window, requested_context_window=window,
                 input_tokens=estimate.input_tokens, reserved_output=estimate.reserved_output,
-                threshold_tokens=window + 1, compaction_required=exceeds,
+                threshold_tokens=threshold, compaction_required=exceeds,
                 reason="input_budget_exceeded" if exceeds else None, count_source="request_utf8_estimate",
             ))
         return exceeds
@@ -176,6 +192,15 @@ class _AdapterSupport:
                 headers=self._request_headers(),
                 follow_redirects=False,
             ) as response:
+                if response.is_error:
+                    # Error bodies must be read while the streaming response is open.
+                    response.read()
+                    try:
+                        payload = response.json()
+                    except ValueError:
+                        payload = {"error": response.text}
+                    if is_context_length_error(response.status_code, payload):
+                        raise ContextLengthExceeded(f"{self.provider} rejected the request because its context is too long.")
                 response.raise_for_status()
                 return self._assemble(
                     _sse_data(response.iter_lines()), model, on_token,

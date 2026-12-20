@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
 from harness.enums import RoleEnum
-from harness.providers import DeepSeekAdapter, GroqAdapter, OllamaAdapter, OpenRouterAdapter
+from harness.providers import DeepSeekAdapter, GroqAdapter, ModelMetadata, OllamaAdapter, OpenRouterAdapter
 from harness.tools import ToolRegistry
 from harness.types import Message, ToolSpec
 
@@ -184,7 +184,7 @@ def test_truncated_tool_stream_never_returns_a_proposal():
             model.generate([Message(role=RoleEnum.USER, content="Echo")])
 
 
-def test_preflight_counts_the_serialized_request_and_reserves_output():
+def test_preflight_estimates_the_serialized_request_without_network_calls():
     requests = []
 
     def catalog(request):
@@ -192,7 +192,10 @@ def test_preflight_counts_the_serialized_request_and_reserves_output():
         return httpx.Response(200, json={"data": [{"id": "example/small", "context_length": 4100}]})
 
     with httpx.Client(transport=httpx.MockTransport(catalog)) as client:
-        model = OpenRouterAdapter(model="example/small", api_key="test-key", client=client)
+        model = OpenRouterAdapter(
+            model="example/small", api_key="test-key", client=client,
+            metadata=ModelMetadata(context_window=4100, max_output_tokens=4096),
+        )
         messages = [Message(role=RoleEnum.USER, content="Estimate my input.")]
         initial = model.estimate_prompt(messages)
         model.registry.register(ToolSpec("echo", "Echo a tool input", {"type": "object"}, lambda: None))
@@ -200,7 +203,7 @@ def test_preflight_counts_the_serialized_request_and_reserves_output():
         snapshots = []
         assert model.preflight(messages, snapshots.append)
 
-    assert requests == ["GET"]
+    assert requests == []
     assert estimate.input_tokens > initial.input_tokens
     assert snapshots[0].count_source == "request_utf8_estimate"
     assert snapshots[0].input_tokens == estimate.input_tokens

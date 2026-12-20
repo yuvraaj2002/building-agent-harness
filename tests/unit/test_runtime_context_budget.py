@@ -1,0 +1,226 @@
+"""Integration checks for local occupancy decisions and bounded reactive recovery."""
+
+from dataclasses import replace
+
+import pytest
+
+from harness.enums import RoleEnum
+from harness.memory.context_budget import estimate_delta_tokens
+from harness.memory.context_compaction import ContextCompaction
+from harness.providers import ModelCapabilities, PromptEstimate
+from harness.providers.errors import ContextLengthExceeded
+from harness.providers.model_metadata import ModelMetadata
+from harness.runtime import AgentRuntime
+from harness.tools import ToolRegistry
+from harness.types import Message, Session, TokenUsage, ToolCall, ToolSpec
+
+
+class Adapter:
+    provider = "fixture"
+    model = "model"
+    metadata = ModelMetadata(context_window=10_000, max_output_tokens=1000)
+    capabilities = ModelCapabilities(prompt_estimation=False)
+
+    def __init__(self, responses, *, full_input=100, exact_input=100):
+        self.responses = iter(responses)
+        self.histories = []
+        self.full_input = full_input
+        self.exact_input = exact_input
+        self.count_calls = 0
+
+    def estimate_prompt(self, messages, *, model=None):
+        return PromptEstimate(model or self.model, self.full_input, self.metadata.context_window, self.metadata.max_output_tokens)
+
+    def count_tokens(self, messages, *, model=None):
+        self.count_calls += 1
+        return self.exact_input
+
+    def preflight(self, *args, **kwargs):
+        raise AssertionError("Mandatory provider preflight must not run")
+
+    def generate(self, messages, *, on_token=None, model=None):
+        self.histories.append(list(messages))
+        response = next(self.responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+def reply(text="Done", *, input_tokens=1000, output_tokens=100):
+    return Message(
+        role=RoleEnum.ASSISTANT, provider="fixture", model="model", content=text,
+        usage=TokenUsage(input_tokens=input_tokens, output_tokens=output_tokens),
+    )
+
+
+def new_session():
+    return Session(id="context", provider="fixture", model="model", messages=[
+        Message(role=RoleEnum.USER, content="First turn"),
+    ])
+
+
+def test_usage_baseline_survives_runtime_recreation_and_ignores_billing_total():
+    adapter = Adapter([reply(), reply(input_tokens=1200)])
+    session = new_session()
+    session.input_tokens = 1_000_000
+    events = []
+    AgentRuntime(adapter=adapter, registry=ToolRegistry()).advance(session)
+    assert session.context.last_turn_total_tokens == 1100
+
+    addition = Message(role=RoleEnum.USER, content="Continue with the next task")
+    session.append_message(addition)
+    AgentRuntime(adapter=adapter, registry=ToolRegistry()).advance(session, on_event=events.append)
+    estimates = [event.data for event in events if event.type == "context_updated" and event.data["measurement"] == "preflight"]
+    assert estimates[0]["input_tokens"] == 1100 + estimate_delta_tokens([addition])
+    assert len(adapter.histories) == 2
+    assert session.input_tokens == 1_002_200
+    assert adapter.count_calls == 0
+
+
+def test_large_tool_result_is_budgeted_before_following_model_call():
+    registry = ToolRegistry()
+    registry.register(ToolSpec("verbose", "Read verbose output", {"type": "object"}, lambda: "x" * 35_000))
+    proposal = reply()
+    proposal.tool_calls = [ToolCall(id="verbose-1", name="verbose", arguments={})]
+    adapter = Adapter([proposal])
+    session = new_session()
+    events = []
+    AgentRuntime(adapter=adapter, registry=registry).advance(session, on_event=events.append)
+
+    assert len(adapter.histories) == 1
+    estimates = [event.data for event in events if event.type == "context_updated" and event.data["measurement"] == "preflight"]
+    assert estimates[-1]["input_tokens"] >= 11_100
+    assert estimates[-1]["compaction_required"]
+    assert session.messages[-1].stop_reason == "compaction_required"
+
+
+@pytest.mark.parametrize("advertised,local_input,expected_calls", [
+    (False, 7200, 0),
+    (True, 5000, 0),
+    (True, 7200, 1),
+    (True, 8500, 0),
+])
+def test_exact_count_is_optional_and_only_near_threshold(advertised, local_input, expected_calls):
+    adapter = Adapter([reply()], full_input=local_input, exact_input=6000)
+    adapter.metadata = replace(adapter.metadata, supports_token_count_api=advertised)
+    AgentRuntime(adapter=adapter, registry=ToolRegistry()).advance(new_session())
+    assert adapter.count_calls == expected_calls
+
+
+def recoverable_history():
+    return [Message(role=RoleEnum.USER, content="Older task"), reply("Older result"),
+            Message(role=RoleEnum.USER, content="Current task")]
+
+
+def test_context_rejection_compacts_once_retries_and_keeps_current_user_message():
+    adapter = Adapter([ContextLengthExceeded("too large"), reply("Recovered")])
+    session = Session(id="retry", provider="fixture", model="model", messages=recoverable_history())
+    compactions = []
+
+    def compact(messages, context):
+        compactions.append(messages)
+        return ContextCompaction(summarized_through_message_index=1, text="## What is done\nOlder task done.")
+
+    produced = AgentRuntime(adapter=adapter, registry=ToolRegistry(), preview_compaction=compact).advance(session)
+    assert len(compactions) == 1
+    assert len(adapter.histories) == 2
+    assert produced[-1].content == "Recovered"
+    assert any("Older task done." in message.content for message in adapter.histories[1])
+    assert any(message.role == RoleEnum.USER and message.content == "Current task" for message in adapter.histories[1])
+
+
+def test_second_context_rejection_does_not_loop_or_compact_again():
+    adapter = Adapter([ContextLengthExceeded("first"), ContextLengthExceeded("second")])
+    session = Session(id="retry-twice", provider="fixture", model="model", messages=recoverable_history())
+    compactions = []
+
+    def compact(messages, context):
+        compactions.append(messages)
+        return ContextCompaction(summarized_through_message_index=1, text="Older task done.")
+
+    with pytest.raises(ContextLengthExceeded, match="second"):
+        AgentRuntime(adapter=adapter, registry=ToolRegistry(), preview_compaction=compact).advance(session)
+    assert len(compactions) == 1
+    assert len(adapter.histories) == 2
+
+
+def test_other_provider_errors_do_not_trigger_compaction_or_retry():
+    adapter = Adapter([RuntimeError("provider rejected authentication")])
+    session = Session(id="auth", provider="fixture", model="model", messages=recoverable_history())
+    compactions = []
+    with pytest.raises(RuntimeError, match="authentication"):
+        AgentRuntime(adapter=adapter, registry=ToolRegistry(), preview_compaction=lambda *args: compactions.append(args)).advance(session)
+    assert compactions == []
+    assert len(adapter.histories) == 1
+
+
+def test_oversized_compaction_candidate_is_not_activated_and_prior_summary_remains():
+    older = recoverable_history()[:2]
+    prior_text = ContextCompaction(
+        summarized_through_message_index=1, text="Earlier confirmed state.",
+    ).to_text()
+    prior_notice = Message(
+        role=RoleEnum.ASSISTANT, stop_reason="compaction_required",
+        compaction_preview=prior_text, compaction_preview_status="completed",
+    )
+    current = Message(role=RoleEnum.USER, content="Current task remains pending")
+    original = [*older, prior_notice, current]
+    session = Session(id="failed-candidate", provider="fixture", model="model", messages=list(original))
+    adapter = Adapter([], full_input=8000)
+
+    def compact(messages, context):
+        return ContextCompaction(summarized_through_message_index=0, text="OVERSIZED " * 10_000)
+
+    runtime = AgentRuntime(adapter=adapter, registry=ToolRegistry(), preview_compaction=compact)
+    runtime.advance(session)
+
+    assert adapter.histories == []
+    assert session.messages[:len(original)] == original
+    assert session.messages[-1].compaction_preview_status == "failed"
+    _, recovered_summary, _, active_history = runtime._model_input(session.messages)
+    assert recovered_summary.content == prior_text
+    assert any(message.content == current.content for message in active_history)
+    assert not any("OVERSIZED" in message.content for message in active_history)
+
+
+@pytest.mark.parametrize("error", [NotImplementedError("unsupported"), RuntimeError("service unavailable")])
+def test_optional_exact_count_failure_falls_back_to_local_estimate(error):
+    adapter = Adapter([reply()], full_input=6800)
+    adapter.metadata = replace(adapter.metadata, supports_token_count_api=True)
+
+    def fail_count(messages, *, model=None):
+        adapter.count_calls += 1
+        raise error
+
+    adapter.count_tokens = fail_count
+    session = new_session()
+    events = []
+    AgentRuntime(adapter=adapter, registry=ToolRegistry()).advance(session, on_event=events.append)
+
+    assert adapter.count_calls == 1
+    assert len(adapter.histories) == 1
+    assert session.messages[-1].content == "Done"
+    preflight = next(event.data for event in events if event.type == "context_updated")
+    assert preflight["input_tokens"] == 6800
+    assert not preflight["compaction_required"]
+
+
+@pytest.mark.parametrize("usage", [None, TokenUsage(input_tokens=1000, output_tokens=None)])
+def test_missing_or_partial_usage_does_not_block_tool_execution(usage):
+    executed = []
+    registry = ToolRegistry()
+    registry.register(ToolSpec(
+        "echo", "Echo", {"type": "object"}, lambda: executed.append("echo") or "echo result",
+    ))
+    proposal = reply()
+    proposal.usage = usage
+    proposal.tool_calls = [ToolCall(id="echo-1", name="echo", arguments={})]
+    adapter = Adapter([proposal, reply("Completed")])
+    session = new_session()
+
+    AgentRuntime(adapter=adapter, registry=registry).advance(session)
+
+    assert executed == ["echo"]
+    assert len(adapter.histories) == 2
+    assert any(message.role == RoleEnum.TOOL and message.content == "echo result" for message in session.messages)
+    assert session.messages[-1].content == "Completed"

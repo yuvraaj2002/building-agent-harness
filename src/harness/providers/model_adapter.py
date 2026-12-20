@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
-from harness.providers.adapter_types import ModelCapabilities, PromptEstimate
+from harness.providers.model_metadata import ModelMetadata
 from harness.types import Message
 from harness.types.context import ContextSnapshot
 
@@ -15,7 +15,7 @@ class ModelAdapter(Protocol):
     """Single provider adapter interface exposed to the agent runtime."""
 
     @property
-    def capabilities(self) -> ModelCapabilities: ...
+    def metadata(self) -> ModelMetadata: ...
 
     def generate(
         self,
@@ -24,18 +24,3 @@ class ModelAdapter(Protocol):
         on_token: TokenSink | None = None,
         model: str | None = None,
     ) -> Message: ...
-
-    def estimate_prompt(
-        self,
-        messages: list[Message],
-        *,
-        model: str | None = None,
-    ) -> PromptEstimate: ...
-
-    def preflight(
-        self,
-        messages: list[Message],
-        on_context: ContextSink | None = None,
-        *,
-        model: str | None = None,
-    ) -> bool: ...

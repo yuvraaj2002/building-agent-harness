@@ -5,12 +5,14 @@ from harness.api.runtime_factory import _build_compaction_preview
 from harness.enums import RoleEnum
 from harness.memory.context_compaction import ContextCompactor
 from harness.providers import DeepSeekAdapter, GroqAdapter, ModelAdapter, ModelCapabilities, OllamaAdapter, OpenRouterAdapter, PromptEstimate
+from harness.providers.model_metadata import ModelMetadata
 from harness.types import Message, ToolCall
 from harness.types.context import ContextSnapshot
 
 
 class TextModel:
     capabilities = ModelCapabilities(prompt_estimation=True)
+    metadata = ModelMetadata(context_window=100_000, max_output_tokens=4096)
     provider = "deepseek"
 
     def __init__(self, response=None):
@@ -42,18 +44,17 @@ def test_text_only_adapter_satisfies_protocol_and_compacts():
     engine = TextModel()
     assert isinstance(engine, ModelAdapter)
     compactor = ContextCompactor(engine, model="summary-model")
-    assert compactor.select_prefix(history(), input_budget=100, count_tokens=len) == 2
+    assert compactor.select_prefix(history(), input_budget=100_000) == 2
     summary = compactor.compact(history())
     assert summary.summarized_through_message_index == 1
     assert summary.text == engine.response.content
     assert summary.to_text().startswith("Session context summary\nPrior conversation through message 1.")
-    assert engine.calls[0][0][0].content == engine.calls[1][0][0].content
-    assert engine.calls[0][1] == engine.calls[1][1]
-    prompt = engine.calls[1][0][0].content
+    assert len(engine.calls) == 1  # Prefix selection is local, without a model endpoint.
+    prompt = engine.calls[0][0][0].content
     for heading in ["Objective and success metrics", "Constraints", "Key decisions taken", "What is done", "What is left"]:
         assert heading in prompt
     assert '"index": 1' in prompt
-    assert engine.calls[1][1] == "summary-model"
+    assert engine.calls[0][1] == "summary-model"
 
 
 @pytest.mark.parametrize("response", [
@@ -69,20 +70,20 @@ def test_compaction_rejects_unusable_answers(response):
 def test_custom_summary_prompt_is_used_for_estimation_and_generation():
     engine = TextModel()
     compactor = ContextCompactor(engine, model="summary")
-    compactor.select_prefix(history(), input_budget=100, count_tokens=len, system_prompt="Custom instructions")
+    compactor.select_prefix(history(), input_budget=100_000, system_prompt="Custom instructions")
     compactor.compact(history(), system_prompt="Custom instructions")
-    assert engine.calls[0][0][0].content == engine.calls[1][0][0].content
-    assert engine.calls[0][1] == engine.calls[1][1]
+    assert len(engine.calls) == 1
     assert engine.calls[0][0][0].content.startswith("Custom instructions\n\n")
 
 
 def test_preview_uses_separate_tool_free_model_and_closes_it(monkeypatch):
     engine = TextModel()
 
-    def create(provider, *, model, registry):
+    def create(provider, *, model, registry, metadata):
         assert provider == "deepseek"
         assert model == "summary"
         assert registry.specs() == []
+        assert metadata == engine.metadata
         return engine
 
     monkeypatch.setattr("harness.api.runtime_factory.create_model", create)

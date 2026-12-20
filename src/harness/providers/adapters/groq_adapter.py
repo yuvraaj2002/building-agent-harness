@@ -12,9 +12,6 @@ class GroqAdapter(_AdapterSupport, ModelAdapter):
     base_url = "https://api.groq.com/openai/v1"
     api_key_env = "GROQ_API_KEY"
 
-    def _context_window(self, model: str) -> int | None:
-        return 131_072 if model in _GPT_OSS_MODELS else None
-
     def _request(self, messages: list[Message], model: str) -> dict:
         body = self._base_request(messages, model)
         body["max_completion_tokens"] = body.pop("max_tokens")
