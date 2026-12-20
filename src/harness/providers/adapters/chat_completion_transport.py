@@ -12,7 +12,8 @@ from pydantic import BaseModel, ValidationError
 from harness.enums import RoleEnum
 from harness.memory.context_config import MAX_OUTPUT_TOKENS
 from harness.prompts import SYSTEM_PROMPT
-from harness.providers.model_protocol import ModelCapabilities, PromptEstimate, StructuredResult, TokenSink
+from harness.providers.model_adapter import ModelAdapter, TokenSink
+from harness.providers.adapter_types import ModelCapabilities, PromptEstimate, StructuredResult
 from harness.tools import ToolRegistry
 from harness.types import Message, TokenUsage, ToolCall
 from harness.types.context import ContextSnapshot
@@ -62,8 +63,8 @@ class _ToolDelta:
         return ToolCall(id=self.call_id, name=self.name, arguments=arguments)
 
 
-class ChatCompletionModel:
-    """Assemble one provider response and retain its provider-owned replay data."""
+class _ChatCompletionTransport(ModelAdapter):
+    """Shared OpenAI-compatible transport for concrete provider adapters."""
 
     @property
     def capabilities(self) -> ModelCapabilities:

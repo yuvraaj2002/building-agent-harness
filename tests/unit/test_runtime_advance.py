@@ -3,7 +3,7 @@ from pathlib import Path
 from harness.enums import RoleEnum
 from unittest.mock import Mock
 
-from harness.providers import Model
+from harness.providers import ModelAdapter
 from harness.runtime import AgentRuntime
 from harness.tools import from_workspace
 from harness.types import Message, Session, ToolCall
@@ -24,7 +24,7 @@ def model_with_tool_reply():
             on_token("content", response.content)
         return response
 
-    return Mock(spec=Model, generate=Mock(side_effect=generate))
+    return Mock(spec=ModelAdapter, generate=Mock(side_effect=generate))
 
 
 def test_advance_runs_tool_call_then_final_assistant_reply(sample_workspace: Path) -> None:
@@ -76,7 +76,7 @@ def test_advance_stops_when_model_returns_no_tool_calls() -> None:
         messages=[Message(role=RoleEnum.TOOL, content="already done")],
     )
     runtime = AgentRuntime(
-        model=Mock(spec=Model, generate=Mock(return_value=Message(role=RoleEnum.ASSISTANT, content="already done"))),
+        model=Mock(spec=ModelAdapter, generate=Mock(return_value=Message(role=RoleEnum.ASSISTANT, content="already done"))),
         registry=from_workspace(),
     )
 
@@ -292,7 +292,7 @@ def test_runtime_rejects_invalid_run_deadlines() -> None:
 def test_usage_sums_model_steps_and_resets_for_each_turn(sample_workspace: Path) -> None:
     from harness.types import TokenUsage
 
-    model = Mock(spec=Model, generate=Mock(side_effect=[
+    model = Mock(spec=ModelAdapter, generate=Mock(side_effect=[
         Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="list_files", arguments={"path": "."})],
                 usage=TokenUsage(input_tokens=100, output_tokens=10)),
         Message(role=RoleEnum.ASSISTANT, content="Done", usage=TokenUsage(input_tokens=140, output_tokens=20)),
@@ -319,7 +319,7 @@ def test_usage_sums_model_steps_and_resets_for_each_turn(sample_workspace: Path)
 def test_budget_stop_includes_usage_of_unexecuted_tool_proposal() -> None:
     from harness.types import TokenUsage
 
-    model = Mock(spec=Model, generate=Mock(return_value=Message(
+    model = Mock(spec=ModelAdapter, generate=Mock(return_value=Message(
         role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="list_files", arguments={"path": "."})],
         usage=TokenUsage(input_tokens=20, output_tokens=6),
     )))
@@ -335,7 +335,7 @@ def test_budget_stop_includes_usage_of_unexecuted_tool_proposal() -> None:
 def test_unreported_model_usage_makes_turn_partial(sample_workspace: Path) -> None:
     from harness.types import TokenUsage
 
-    model = Mock(spec=Model, generate=Mock(side_effect=[
+    model = Mock(spec=ModelAdapter, generate=Mock(side_effect=[
         Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="list_files", arguments={"path": "."})],
                 usage=TokenUsage(input_tokens=10, output_tokens=2)),
         Message(role=RoleEnum.ASSISTANT, content="Usage not reported"),

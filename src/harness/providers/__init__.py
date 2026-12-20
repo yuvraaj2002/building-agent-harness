@@ -1,26 +1,20 @@
-from harness.providers.model_protocol import (
-    ContextPreflight, Model, ModelCapabilities, ModelCapabilitiesProvider, PromptEstimate,
-    PromptEstimator, StructuredModel, StructuredResult,
-)
-from harness.providers.deepseek import DeepSeekModel
-from harness.providers.groq import GroqModel
-from harness.providers.openrouter import OpenRouterModel
-from harness.providers.ollama import OllamaModel
+from harness.providers.model_adapter import ModelAdapter
+from harness.providers.adapter_types import ModelCapabilities, PromptEstimate, StructuredResult
+from harness.providers.adapters.deepseek_adapter import DeepSeekAdapter
+from harness.providers.adapters.groq_adapter import GroqAdapter
+from harness.providers.adapters.openrouter_adapter import OpenRouterAdapter
+from harness.providers.adapters.ollama_adapter import OllamaAdapter
 from harness.providers.registry import DEFAULT_MODEL, DEFAULT_PROVIDER
 
 __all__ = [
     "DEFAULT_PROVIDER",
     "DEFAULT_MODEL",
-    "Model",
+    "ModelAdapter",
     "ModelCapabilities",
-    "ModelCapabilitiesProvider",
-    "ContextPreflight",
-    "PromptEstimator",
     "PromptEstimate",
-    "StructuredModel",
     "StructuredResult",
-    "DeepSeekModel",
-    "GroqModel",
-    "OpenRouterModel",
-    "OllamaModel",
+    "DeepSeekAdapter",
+    "GroqAdapter",
+    "OpenRouterAdapter",
+    "OllamaAdapter",
 ]

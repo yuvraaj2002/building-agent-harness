@@ -5,10 +5,10 @@ from typing import Any
 import httpx
 from pydantic import BaseModel
 
-from harness.providers.chat_completion import ChatCompletionModel
+from harness.providers.adapters.chat_completion_transport import _ChatCompletionTransport
 
 
-class OpenRouterModel(ChatCompletionModel):
+class OpenRouterAdapter(_ChatCompletionTransport):
     provider = "openrouter"
     base_url = "https://openrouter.ai/api/v1"
     api_key_env = "OPENROUTER_API_KEY"

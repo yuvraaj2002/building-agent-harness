@@ -12,7 +12,7 @@ from harness.prompts.context_compaction_prompt import (
     CONTEXT_COMPACTION_SYSTEM_PROMPT,
     CONTEXT_COMPACTION_USER_PROMPT,
 )
-from harness.providers.model_protocol import Model, PromptEstimator, StructuredModel
+from harness.providers.model_adapter import ModelAdapter
 from harness.types.message import Message
 
 
@@ -70,8 +70,8 @@ class ContextCompaction(BaseModel):
 class ContextCompactor:
     """Summarize a caller-selected transcript prefix through provider capabilities."""
 
-    def __init__(self, engine: Model, *, model: str) -> None:
-        if not isinstance(engine, PromptEstimator) or not isinstance(engine, StructuredModel):
+    def __init__(self, engine: ModelAdapter, *, model: str) -> None:
+        if not engine.capabilities.prompt_estimation or not engine.capabilities.structured_output:
             raise TypeError("Context compaction requires prompt estimation and structured generation")
         self.engine = engine
         self.model = model

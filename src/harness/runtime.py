@@ -9,7 +9,7 @@ from typing import TypeVar
 
 from harness.enums import RoleEnum
 from harness.memory.context_compaction import ContextCompaction
-from harness.providers.model_protocol import Model
+from harness.providers.model_adapter import ModelAdapter
 from harness.session_events.events import RuntimeEvent, SessionEventType
 from harness.tools import ToolRegistry
 from harness.types import Message, Session, TokenUsage, ToolCall
@@ -17,7 +17,6 @@ from harness.types.context import ContextSnapshot
 from harness.types.steer import PendingSteer
 
 EventSink = Callable[[RuntimeEvent], None]
-ContextPreflight = Callable[[list[Message], Callable[[ContextSnapshot], None]], bool]
 CompactionPreview = Callable[[list[Message], ContextSnapshot], ContextCompaction | None]
 
 
@@ -78,13 +77,16 @@ class AgentRuntime:
     """Engine that drives one bounded agent turn: model ↔ tools until a reply."""
 
     def __init__(
-        self, model: Model, registry: ToolRegistry, *,
+        self, model: ModelAdapter | None = None, registry: ToolRegistry | None = None, *,
+        adapter: ModelAdapter | None = None,
         max_steps: int = DEFAULT_MAX_STEPS,
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
-        preflight: ContextPreflight | None = None,
         preview_compaction: CompactionPreview | None = None,
         selected_skills: list[tuple[str, str]] | None = None,
     ) -> None:
+        model = adapter if adapter is not None else model
+        if model is None or registry is None:
+            raise TypeError("AgentRuntime requires a model adapter and tool registry")
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
             raise ValueError("max_steps must be a positive integer")
         if (isinstance(max_run_seconds, bool)
@@ -93,10 +95,12 @@ class AgentRuntime:
             raise ValueError("max_run_seconds must be a positive finite number")
         self.max_steps = max_steps
         self.max_run_seconds = max_run_seconds
-        self.preflight = preflight
         self.preview_compaction = preview_compaction
         self.selected_skills = selected_skills or []
+        self.adapter = model
         self.model = model
+        capabilities = getattr(model, "capabilities", None)
+        self._supports_context_preflight = getattr(capabilities, "prompt_estimation", False) is True
         self.registry = registry
         self._workers: list[threading.Thread] = []
         self.last_run_usage: TokenUsage | None = None
@@ -135,14 +139,14 @@ class AgentRuntime:
         self, session: Session, *, on_event: EventSink,
     ) -> tuple[ContextCompaction, ContextSnapshot, ContextSnapshot] | None:
         """Compact completed session history on demand without running the agent."""
-        if self.preflight is None or self.preview_compaction is None:
+        if not self._supports_context_preflight or self.preview_compaction is None:
             raise ContextCountingUnavailable("Session compaction is unavailable.")
         start, prior_summary, tail, history = self._model_input(session.messages)
         if not any(message.role == RoleEnum.USER for message in tail):
             return None
 
         snapshots: list[ContextSnapshot] = []
-        self.preflight(history, snapshots.append)
+        self.adapter.preflight(history, snapshots.append)
         summary = self.preview_compaction([prior_summary, *tail] if prior_summary is not None else tail, snapshots[0])
         if summary is None:
             return None
@@ -152,7 +156,7 @@ class AgentRuntime:
             compaction_preview=summary.to_text(), compaction_preview_status="completed",
         )
         _, _, _, rebuilt = self._model_input([*session.messages, notice])
-        self.preflight(rebuilt, snapshots.append)
+        self.adapter.preflight(rebuilt, snapshots.append)
         on_event(RuntimeEvent(type=SessionEventType.ASSISTANT_MESSAGE, data={
             "message_index": len(session.messages), "message": notice.model_dump(mode="json"),
         }))
@@ -252,10 +256,8 @@ class AgentRuntime:
             session.touch()
 
         def measure(history: list[Message]) -> tuple[bool, ContextSnapshot | None]:
-            preflight = self.preflight
-            assert preflight is not None
             measurements: list[ContextSnapshot] = []
-            required = run_operation(lambda: preflight(history, measurements.append))
+            required = run_operation(lambda: self.adapter.preflight(history, measurements.append))
             if not measurements:
                 return False, None
             snapshot = measurements[0]
@@ -281,7 +283,7 @@ class AgentRuntime:
                 response = None
                 start, prior_summary, tail, history = self._model_input(session.messages)
                 measured_context = None
-                if self.preflight is not None:
+                if self._supports_context_preflight:
                     should_compact, measured_context = measure(history)
                     if should_compact and measured_context is not None:
                         preview = self.preview_compaction

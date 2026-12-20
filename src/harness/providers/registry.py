@@ -1,29 +1,29 @@
 """Construct model adapters selected for sessions."""
 
-from harness.providers.chat_completion import ChatCompletionModel
+from harness.providers.model_adapter import ModelAdapter
 from harness.providers.credentials import load_provider_credentials
-from harness.providers.deepseek import DeepSeekModel
-from harness.providers.groq import GroqModel
-from harness.providers.openrouter import OpenRouterModel
-from harness.providers.ollama import OllamaModel
+from harness.providers.adapters.deepseek_adapter import DeepSeekAdapter
+from harness.providers.adapters.groq_adapter import GroqAdapter
+from harness.providers.adapters.openrouter_adapter import OpenRouterAdapter
+from harness.providers.adapters.ollama_adapter import OllamaAdapter
 from harness.tools import ToolRegistry
 
 
 class ProviderRegistry:
     """Resolve provider names, validate model IDs, and construct model adapters."""
 
-    providers: dict[str, type[ChatCompletionModel]] = {
-        "openrouter": OpenRouterModel,
-        "deepseek": DeepSeekModel,
-        "groq": GroqModel,
-        "ollama": OllamaModel,
+    providers: dict[str, type[ModelAdapter]] = {
+        "openrouter": OpenRouterAdapter,
+        "deepseek": DeepSeekAdapter,
+        "groq": GroqAdapter,
+        "ollama": OllamaAdapter,
     }
     default_provider = "openrouter"
     default_model = "openrouter/free"
 
     def create_model(
         self, provider: str, *, model: str | None, registry: ToolRegistry,
-    ) -> ChatCompletionModel:
+    ) -> ModelAdapter:
         """Construct the adapter for a provider without falling back."""
         adapter = self.providers.get(provider)
         if adapter is None:

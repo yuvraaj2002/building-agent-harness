@@ -1,26 +1,27 @@
 import httpx
 
-from harness.providers import ContextPreflight, Model, OpenRouterModel, PromptEstimator, StructuredModel
+from harness.providers import ModelAdapter, ModelCapabilities, OpenRouterAdapter
 
 
-def test_provider_capabilities_are_separate_from_base_model_contract():
-    cloud = OpenRouterModel(model="example/model", api_key="test-key", client=httpx.Client())
+def test_provider_adapter_exposes_one_complete_contract():
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(
+            200, json={"data": [{"id": "example/model", "context_length": 128_000}]},
+        ),
+    ))
+    cloud = OpenRouterAdapter(model="example/model", api_key="test-key", client=client)
     try:
-        assert isinstance(cloud, Model)
-        assert isinstance(cloud, ContextPreflight)
-        assert isinstance(cloud, PromptEstimator)
-        assert isinstance(cloud, StructuredModel)
+        assert isinstance(cloud, ModelAdapter)
+        assert cloud.capabilities.structured_output
+        assert cloud.capabilities.prompt_estimation
+        assert isinstance(cloud.capabilities, ModelCapabilities)
     finally:
         cloud.close()
 
 
-def test_model_contract_does_not_require_optional_capabilities():
+def test_adapter_contract_requires_all_provider_operations():
     class MinimalModel:
         def generate(self, messages, *, on_token=None, model=None):
             raise NotImplementedError
 
-    model = MinimalModel()
-    assert isinstance(model, Model)
-    assert not isinstance(model, ContextPreflight)
-    assert not isinstance(model, PromptEstimator)
-    assert not isinstance(model, StructuredModel)
+    assert not isinstance(MinimalModel(), ModelAdapter)

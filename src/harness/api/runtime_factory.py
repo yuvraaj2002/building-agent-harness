@@ -6,8 +6,7 @@ from pathlib import Path
 from harness.memory import context_config
 from harness.memory.context_compaction import ContextCompaction, ContextCompactor
 from harness.providers import DEFAULT_MODEL
-from harness.providers.model_protocol import ContextPreflight, Model, ModelCapabilitiesProvider
-from harness.providers.model_protocol import PromptEstimator, StructuredModel
+from harness.providers.model_adapter import ModelAdapter
 from harness.providers.registry import create_model
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
 from harness.skills import SkillRegistry
@@ -23,7 +22,7 @@ def build_runtime_for_session(
     session: Session, *, max_steps: int = DEFAULT_MAX_STEPS,
     max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
     skill_names: list[str] | None = None,
-) -> tuple[AgentRuntime, Model, ToolRegistry]:
+) -> tuple[AgentRuntime, ModelAdapter, ToolRegistry]:
     """Build the model, tools, and agent runtime used for one API run."""
     workspace = Path(session.workspace) if session.workspace else None
     # Preparing the tool registry for the workspace based upon Git availability or workspace availability.
@@ -39,9 +38,8 @@ def build_runtime_for_session(
     # Some models can estimate tokens, so give the runtime a way to preview compaction.
     preview_compaction = _build_compaction_preview(model, session.model or DEFAULT_MODEL)
     runtime = AgentRuntime(
-        model=model,
+        adapter=model,
         registry=registry,
-        preflight=model.preflight if isinstance(model, ContextPreflight) else None,
         max_steps=max_steps,
         max_run_seconds=max_run_seconds,
         preview_compaction=preview_compaction,
@@ -89,16 +87,11 @@ def _load_selected_skills(
 
 
 def _build_compaction_preview(
-    model: Model, model_name: str,
+    model: ModelAdapter, model_name: str,
 ) -> Callable[[list[Message], ContextSnapshot], ContextCompaction | None] | None:
     """Return a context-compaction preview function when the model supports it."""
-    capabilities = model.capabilities if isinstance(model, ModelCapabilitiesProvider) else None
-    if (
-        capabilities is not None
-        and (not capabilities.structured_output or not capabilities.prompt_estimation)
-    ):
-        return None
-    if not isinstance(model, PromptEstimator) or not isinstance(model, StructuredModel):
+    capabilities = getattr(model, "capabilities", None)
+    if capabilities is None or not capabilities.structured_output or not capabilities.prompt_estimation:
         return None
 
     compactor = ContextCompactor(model, model=model_name)

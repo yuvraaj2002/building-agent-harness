@@ -4,13 +4,13 @@ import json
 
 from pydantic import BaseModel
 
-from harness.providers.chat_completion import ChatCompletionModel
+from harness.providers.adapters.chat_completion_transport import _ChatCompletionTransport
 from harness.types import Message
 
 _GPT_OSS_MODELS = {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}
 
 
-class GroqModel(ChatCompletionModel):
+class GroqAdapter(_ChatCompletionTransport):
     provider = "groq"
     base_url = "https://api.groq.com/openai/v1"
     api_key_env = "GROQ_API_KEY"

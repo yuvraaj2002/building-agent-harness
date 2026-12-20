@@ -15,7 +15,7 @@ from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas.sessions import CompactSessionResponse, CreateMessageRequest
 from harness.api.store import SessionRepository
 from harness.enums import RoleEnum
-from harness.providers.chat_completion import ChatCompletionModel
+from harness.providers.model_adapter import ModelAdapter
 from harness.providers.credentials import CredentialStorageError
 from harness.runtime import ContextCountingUnavailable
 from harness.providers.registry import normalize_model_id
@@ -40,6 +40,12 @@ class SessionExecutionService:
     def _sse(event: str, data: dict) -> str:
         payload = json.dumps(data, default=str)
         return f"event: {event}\ndata: {payload}\n\n"
+
+    @staticmethod
+    def _close_model(model: ModelAdapter | None) -> None:
+        close = getattr(model, "close", None)
+        if close is not None:
+            close()
 
     def compact(self, session_id: str, store: SessionRepository) -> CompactSessionResponse:
         try:
@@ -67,8 +73,7 @@ class SessionExecutionService:
             raise HTTPException(502, str(exc)) from exc
         finally:
             try:
-                if isinstance(model, ChatCompletionModel):
-                    model.close()
+                SessionExecutionService._close_model(model)
             finally:
                 store.release_run(session_id)
 
@@ -147,8 +152,7 @@ class SessionExecutionService:
                     handler.finish_error(exc, {"run_id": run_id, "status": "error", "usage": None})
             finally:
                 try:
-                    if isinstance(model, ChatCompletionModel):
-                        model.close()
+                    SessionExecutionService._close_model(model)
                 finally:
                     store.release_run(session_id)
             if isinstance(exc, SettingsError):
@@ -181,8 +185,7 @@ class SessionExecutionService:
                 runtime.wait_for_idle()
             finally:
                 try:
-                    if isinstance(model, ChatCompletionModel):
-                        model.close()
+                    SessionExecutionService._close_model(model)
                 finally:
                     store.release_run(session_id)
 

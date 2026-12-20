@@ -6,11 +6,11 @@ from typing import Any
 from pydantic import BaseModel
 
 from harness.enums import RoleEnum
-from harness.providers.chat_completion import ChatCompletionModel
+from harness.providers.adapters.chat_completion_transport import _ChatCompletionTransport
 from harness.types import Message
 
 
-class DeepSeekModel(ChatCompletionModel):
+class DeepSeekAdapter(_ChatCompletionTransport):
     provider = "deepseek"
     base_url = "https://api.deepseek.com"
     api_key_env = "DEEPSEEK_API_KEY"

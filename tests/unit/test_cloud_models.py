@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from harness.api.app import create_app
 from harness.enums import RoleEnum
-from harness.providers import DeepSeekModel, GroqModel, OllamaModel, OpenRouterModel
+from harness.providers import DeepSeekAdapter, GroqAdapter, OllamaAdapter, OpenRouterAdapter
 from harness.tools import ToolRegistry
 from harness.types import Message, ToolSpec
 
@@ -46,7 +46,7 @@ def test_ollama_local_streams_a_tool_call_without_authentication():
         )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        model = OllamaModel(model="llama3.2", registry=registry, client=client)
+        model = OllamaAdapter(model="llama3.2", registry=registry, client=client)
         reply = model.generate([Message(role=RoleEnum.USER, content="Call echo.")])
 
     assert reply.tool_calls[0].name == "echo"
@@ -67,7 +67,7 @@ def test_ollama_structured_output_uses_json_schema_without_a_key():
         return stream(choice({"content": '{"label":"local"}'}), choice(finish="stop"), USAGE)
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        model = OllamaModel(model="llama3.2", client=client)
+        model = OllamaAdapter(model="llama3.2", client=client)
         result = model.generate_structured([Message(role=RoleEnum.USER, content="Extract")], Extracted)
 
     assert result.value == Extracted(label="local")
@@ -99,7 +99,7 @@ def test_groq_streams_a_tool_call_reasoning_and_usage():
 
     tokens = []
     with httpx.Client(transport=httpx.MockTransport(respond)) as upstream:
-        model = GroqModel(model=model_id, registry=registry, api_key="fixture-key", client=upstream)
+        model = GroqAdapter(model=model_id, registry=registry, api_key="fixture-key", client=upstream)
         assert model.estimate_prompt(messages).reserved_output > 0
         reply = model.generate(messages, on_token=lambda kind, text: tokens.append((kind, text)))
 
@@ -110,7 +110,7 @@ def test_groq_streams_a_tool_call_reasoning_and_usage():
 
 
 @pytest.mark.parametrize("adapter,model", [
-    (OpenRouterModel, "example/reasoning:free"), (DeepSeekModel, "deepseek-flash"),
+    (OpenRouterAdapter, "example/reasoning:free"), (DeepSeekAdapter, "deepseek-flash"),
 ])
 def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, tmp_path, adapter, model, sample_workspace):
     monkeypatch.setenv("HARNESS_DATA_DIR", str(tmp_path))
@@ -125,7 +125,7 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
     ))
     monkeypatch.setattr("harness.api.runtime_factory.from_workspace", lambda **_: registry)
     reasoning = ({"reasoning_content": "visible thinking"}
-                 if adapter is DeepSeekModel else
+                 if adapter is DeepSeekAdapter else
                  {"reasoning_details": [
                      {"index": 0, "type": "reasoning.text", "text": "visible thinking"},
                      {"index": 1, "type": "reasoning.encrypted", "data": "opaque replay"},
@@ -189,11 +189,11 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
 def test_explicit_cloud_key_overrides_process_environment(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
     with httpx.Client() as client:
-        assert OpenRouterModel(model="example/model", client=client).api_key == "env-key"
-        assert OpenRouterModel(model="example/model", client=client, api_key="explicit-key").api_key == "explicit-key"
+        assert OpenRouterAdapter(model="example/model", client=client).api_key == "env-key"
+        assert OpenRouterAdapter(model="example/model", client=client, api_key="explicit-key").api_key == "explicit-key"
 
 
-@pytest.mark.parametrize("adapter", [OpenRouterModel, DeepSeekModel])
+@pytest.mark.parametrize("adapter", [OpenRouterAdapter, DeepSeekAdapter])
 def test_structured_call_uses_model_override_and_reports_usage(adapter):
     class Extracted(BaseModel):
         label: str
@@ -213,7 +213,7 @@ def test_structured_call_uses_model_override_and_reports_usage(adapter):
     assert result.value == Extracted(label="example")
     assert result.usage.output_tokens == 5
     assert sent[0]["model"] == "other-model"
-    if adapter is DeepSeekModel:
+    if adapter is DeepSeekAdapter:
         assert sent[0]["response_format"]["type"] == "json_object"
         assert "properties" in sent[0]["messages"][0]["content"]
     else:
@@ -227,7 +227,7 @@ def test_truncated_tool_stream_never_returns_a_proposal():
         {"index": 0, "id": "one", "function": {"name": "echo", "arguments": "{}"}},
     ]}), choice(finish="tool_calls"), complete=False)
     with httpx.Client(transport=httpx.MockTransport(lambda _: response)) as client:
-        model = DeepSeekModel(model="deepseek-flash", registry=registry, client=client, api_key="test-key")
+        model = DeepSeekAdapter(model="deepseek-flash", registry=registry, client=client, api_key="test-key")
         with pytest.raises(RuntimeError, match="ended before completion"):
             model.generate([Message(role=RoleEnum.USER, content="Echo")])
 
@@ -240,7 +240,7 @@ def test_preflight_counts_the_serialized_request_and_reserves_output():
         return httpx.Response(200, json={"data": [{"id": "example/small", "context_length": 4100}]})
 
     with httpx.Client(transport=httpx.MockTransport(catalog)) as client:
-        model = OpenRouterModel(model="example/small", api_key="test-key", client=client)
+        model = OpenRouterAdapter(model="example/small", api_key="test-key", client=client)
         messages = [Message(role=RoleEnum.USER, content="Estimate my input.")]
         initial = model.estimate_prompt(messages)
         model.registry.register(ToolSpec("echo", "Echo a tool input", {"type": "object"}, lambda: None))
@@ -265,7 +265,7 @@ def test_terminal_usage_choice(late_delta, late_finish, valid):
     terminal["usage"] = USAGE["usage"]
     response = stream(choice({"content": "OK"}), choice(finish="stop"), terminal)
     with httpx.Client(transport=httpx.MockTransport(lambda _: response)) as client:
-        model = OpenRouterModel(model="test", client=client, api_key="test-key")
+        model = OpenRouterAdapter(model="test", client=client, api_key="test-key")
         messages = [Message(role=RoleEnum.USER, content="Hello")]
         if valid:
             result = model.generate(messages)
