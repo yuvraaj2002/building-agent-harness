@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from harness.api.app import create_app
 from harness.providers import credentials
-from harness.providers.registry import create_model
+from harness.providers.registry import provider_registry
 from harness.tools import ToolRegistry
 
 
@@ -78,7 +78,7 @@ def test_validates_and_activates_key(credential_api, monkeypatch, tmp_path, prov
     assert "first-secret" not in config
     assert json.loads(config)["provider"] == provider
     monkeypatch.setenv(f"{provider.upper()}_API_KEY", "environment-key")
-    model = create_model(provider, model="test-model", registry=ToolRegistry())
+    model = provider_registry.create_model(provider, model="test-model", registry=ToolRegistry())
     try:
         assert model.api_key == "first-secret"
         assert probe.startswith(model.base_url + "/")
@@ -111,7 +111,7 @@ def test_saves_local_ollama_endpoint_without_an_api_key(credential_api, monkeypa
     assert credentials.load_provider_credentials("ollama") == (None, "http://127.0.0.1:11434/v1")
 
     monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
-    model = create_model("ollama", model="llama3.2", registry=ToolRegistry())
+    model = provider_registry.create_model("ollama", model="llama3.2", registry=ToolRegistry())
     try:
         assert model.api_key is None
         assert model.base_url == "http://127.0.0.1:11434/v1"
@@ -121,9 +121,9 @@ def test_saves_local_ollama_endpoint_without_an_api_key(credential_api, monkeypa
 
 def test_models_list_probe_paths_cover_cloud_providers():
     from harness.api.services.providers import _MODELS_LIST_PATHS
-    from harness.providers.registry import CLOUD_PROVIDERS
+    from harness.providers.registry import provider_registry
 
-    assert set(_MODELS_LIST_PATHS) == set(CLOUD_PROVIDERS)
+    assert set(_MODELS_LIST_PATHS) == set(provider_registry.providers)
 
 
 def test_rotates_and_keeps_previous_key_on_failure(credential_api, monkeypatch):
@@ -155,7 +155,7 @@ def test_rotates_and_keeps_previous_key_on_failure(credential_api, monkeypatch):
     assert rotated.status_code == 200
     assert rotated.json()["keyRef"] != first.json()["keyRef"]
     assert list(vault.keys.values()) == ["third-secret"]
-    model = create_model("deepseek", model="test-model", registry=ToolRegistry())
+    model = provider_registry.create_model("deepseek", model="test-model", registry=ToolRegistry())
     try:
         assert model.api_key == "third-secret"
         assert model.base_url == "https://custom.example/v1"

@@ -18,7 +18,7 @@ from harness.enums import RoleEnum
 from harness.providers.model_adapter import ModelAdapter
 from harness.providers.credentials import CredentialStorageError
 from harness.runtime import ContextCountingUnavailable
-from harness.providers.registry import normalize_model_id
+from harness.providers.registry import provider_registry
 from harness.settings import SettingsError, SettingsStore
 from harness.session_events.events import (
     RuntimeEvent,
@@ -131,7 +131,7 @@ class SessionExecutionService:
             # If provider and model are sent as per message overrides then use them
             if body.provider is not None or body.model is not None:
                 provider = body.provider or session.provider
-                model_id = normalize_model_id(provider, (body.model or session.model or "").strip())
+                model_id = provider_registry.normalize_model_id(provider, (body.model or session.model or "").strip())
                 run_session = session.model_copy(update={"provider": provider, "model": model_id})
             
             # Building runtime for the currentru

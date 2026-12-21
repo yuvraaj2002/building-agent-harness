@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from harness.memory.context_compaction import ContextCompaction
-from harness.providers.registry import normalize_model_id
+from harness.providers.registry import provider_registry
 from harness.types import Session
 from harness.types.context import ContextSnapshot
 
@@ -21,7 +21,7 @@ class CreateSessionRequest(BaseModel):
 
     @model_validator(mode="after")
     def normalize_setup(self):
-        self.model = normalize_model_id(self.provider, self.model.strip())
+        self.model = provider_registry.normalize_model_id(self.provider, self.model.strip())
         return self
 
 

@@ -1,16 +1,14 @@
 """Local or hosted Ollama Chat Completions adapter."""
 
 from ipaddress import ip_address
-from typing import Any
 
 import httpx
 
-from harness.providers.adapters.adapter_support import _AdapterSupport
-from harness.providers.model_adapter import ModelAdapter, TokenSink
-from harness.types import Message
+from harness.providers.adapters.chat_completion import ChatCompletionAdapter
+from harness.providers.model_adapter import TokenSink
 
 
-class OllamaAdapter(_AdapterSupport, ModelAdapter):
+class OllamaAdapter(ChatCompletionAdapter):
     provider = "ollama"
     base_url = "http://localhost:11434/v1"
     api_key_env = "OLLAMA_API_KEY"
@@ -27,27 +25,8 @@ class OllamaAdapter(_AdapterSupport, ModelAdapter):
     def _requires_api_key(self) -> bool:
         return not self._is_loopback(httpx.URL(self.base_url).host)
 
-    def _options(self) -> dict[str, Any]:
-        return {}
-
-    def _request(self, messages: list[Message], model: str) -> dict:
-        return self._base_request(messages, model)
-
-    def _reported_usage(self, chunk: dict) -> dict | None:
-        return chunk.get("usage")
-
     def _continuation(self, deltas: list[dict], *, tools: bool) -> dict:
         return {}
 
     def _interpret_delta(self, delta: dict, on_token: TokenSink | None) -> None:
-        details = delta.get("reasoning_details") or []
-        if on_token is not None:
-            thinking = delta.get("reasoning_content") or delta.get("reasoning")
-            if isinstance(thinking, str) and thinking:
-                on_token("thinking", thinking)
-            else:
-                for part in details:
-                    field = {"reasoning.text": "text", "reasoning.summary": "summary"}.get(part.get("type"))
-                    visible = part.get(field) if field else None
-                    if isinstance(visible, str) and visible:
-                        on_token("thinking", visible)
+        self._emit_reasoning(delta, on_token)

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4, uuid7
 
-from harness.providers.registry import DEFAULT_PROVIDER, normalize_model_id
+from harness.providers.registry import DEFAULT_PROVIDER, provider_registry
 from harness.session_events.events import RuntimeEvent, SessionEvent, SessionEventHandler, SessionEventType
 from harness.session_events.replay import replay_session
 from harness.session_events.transcript import Transcript, TranscriptStore
@@ -208,7 +208,7 @@ class SessionRepository:
             if session is None:
                 return None
             selected_provider = provider or session.provider
-            selected_model = normalize_model_id(selected_provider, model)
+            selected_model = provider_registry.normalize_model_id(selected_provider, model)
             session.provider = selected_provider
             session.model = selected_model
             session.context = None

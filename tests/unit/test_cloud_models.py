@@ -184,7 +184,7 @@ def test_truncated_tool_stream_never_returns_a_proposal():
             model.generate([Message(role=RoleEnum.USER, content="Echo")])
 
 
-def test_preflight_estimates_the_serialized_request_without_network_calls():
+def test_estimates_the_serialized_request_without_network_calls():
     requests = []
 
     def catalog(request):
@@ -200,14 +200,11 @@ def test_preflight_estimates_the_serialized_request_without_network_calls():
         initial = model.estimate_prompt(messages)
         model.registry.register(ToolSpec("echo", "Echo a tool input", {"type": "object"}, lambda: None))
         estimate = model.estimate_prompt(messages)
-        snapshots = []
-        assert model.preflight(messages, snapshots.append)
 
     assert requests == []
     assert estimate.input_tokens > initial.input_tokens
-    assert snapshots[0].count_source == "request_utf8_estimate"
-    assert snapshots[0].input_tokens == estimate.input_tokens
-    assert snapshots[0].context_window == 4100
+    assert estimate.context_window == 4100
+    assert estimate.reserved_output == 4096
 
 
 @pytest.mark.parametrize("late_delta,late_finish,valid", [

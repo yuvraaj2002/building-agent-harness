@@ -4,14 +4,13 @@ import pytest
 from harness.api.runtime_factory import _build_compaction_preview
 from harness.enums import RoleEnum
 from harness.memory.context_compaction import ContextCompactor
-from harness.providers import DeepSeekAdapter, GroqAdapter, ModelAdapter, ModelCapabilities, OllamaAdapter, OpenRouterAdapter, PromptEstimate
+from harness.providers import DeepSeekAdapter, GroqAdapter, ModelAdapter, OllamaAdapter, OpenRouterAdapter, PromptEstimate
 from harness.providers.model_metadata import ModelMetadata
 from harness.types import Message, ToolCall
 from harness.types.context import ContextSnapshot
 
 
 class TextModel:
-    capabilities = ModelCapabilities(prompt_estimation=True)
     metadata = ModelMetadata(context_window=100_000, max_output_tokens=4096)
     provider = "deepseek"
 
@@ -86,7 +85,7 @@ def test_preview_uses_separate_tool_free_model_and_closes_it(monkeypatch):
         assert metadata == engine.metadata
         return engine
 
-    monkeypatch.setattr("harness.api.runtime_factory.create_model", create)
+    monkeypatch.setattr("harness.api.runtime_factory.provider_registry.create_model", create)
     preview = _build_compaction_preview(TextModel(), "summary")
     result = preview(history(), ContextSnapshot(
         model="summary", context_window=100_000, requested_context_window=100_000,

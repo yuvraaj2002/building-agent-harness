@@ -1,7 +1,6 @@
 from harness.providers.model_adapter import ModelAdapter
-from harness.providers.model_metadata import ModelMetadata
+from harness.providers.model_metadata import ModelMetadata, PromptEstimate
 from harness.providers.errors import ContextLengthExceeded
-from harness.providers.adapter_types import ModelCapabilities, PromptEstimate
 from harness.providers.adapters.deepseek_adapter import DeepSeekAdapter
 from harness.providers.adapters.groq_adapter import GroqAdapter
 from harness.providers.adapters.openrouter_adapter import OpenRouterAdapter
@@ -14,7 +13,6 @@ __all__ = [
     "ModelAdapter",
     "ModelMetadata",
     "ContextLengthExceeded",
-    "ModelCapabilities",
     "PromptEstimate",
     "DeepSeekAdapter",
     "GroqAdapter",

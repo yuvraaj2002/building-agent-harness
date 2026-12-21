@@ -292,7 +292,7 @@ def test_multiple_selected_skills_are_loaded_in_order(tmp_path: Path, monkeypatc
     from harness.types.tool_result import ToolError
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
-    monkeypatch.setattr("harness.api.runtime_factory.create_model", lambda *args, **kwargs: object())
+    monkeypatch.setattr("harness.api.runtime_factory.provider_registry.create_model", lambda *args, **kwargs: object())
     for name in ("first", "second", "third", "fourth"):
         directory = tmp_path / ".agents" / "skills" / name
         directory.mkdir(parents=True)

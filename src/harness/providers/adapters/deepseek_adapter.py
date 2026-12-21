@@ -3,12 +3,12 @@
 from typing import Any
 
 from harness.enums import RoleEnum
-from harness.providers.adapters.adapter_support import _AdapterSupport
-from harness.providers.model_adapter import ModelAdapter, TokenSink
+from harness.providers.adapters.chat_completion import ChatCompletionAdapter
+from harness.providers.model_adapter import TokenSink
 from harness.types import Message
 
 
-class DeepSeekAdapter(_AdapterSupport, ModelAdapter):
+class DeepSeekAdapter(ChatCompletionAdapter):
     provider = "deepseek"
     base_url = "https://api.deepseek.com"
     api_key_env = "DEEPSEEK_API_KEY"
@@ -29,27 +29,11 @@ class DeepSeekAdapter(_AdapterSupport, ModelAdapter):
                 entry.pop("reasoning_content", None)
         return wire
 
-    def _request(self, messages: list[Message], model: str) -> dict:
-        return self._base_request(messages, model)
-
     def _continuation(self, deltas: list[dict], *, tools: bool) -> dict[str, Any]:
         if not self.think:
             return {}
         reasoning = "".join(delta.get("reasoning_content") or "" for delta in deltas)
         return {"reasoning_content": reasoning} if tools or reasoning else {}
 
-    def _reported_usage(self, chunk: dict) -> dict | None:
-        return chunk.get("usage")
-
     def _interpret_delta(self, delta: dict, on_token: TokenSink | None) -> None:
-        details = delta.get("reasoning_details") or []
-        if on_token is not None:
-            thinking = delta.get("reasoning_content") or delta.get("reasoning")
-            if isinstance(thinking, str) and thinking:
-                on_token("thinking", thinking)
-            else:
-                for part in details:
-                    field = {"reasoning.text": "text", "reasoning.summary": "summary"}.get(part.get("type"))
-                    visible = part.get(field) if field else None
-                    if isinstance(visible, str) and visible:
-                        on_token("thinking", visible)
+        self._emit_reasoning(delta, on_token)

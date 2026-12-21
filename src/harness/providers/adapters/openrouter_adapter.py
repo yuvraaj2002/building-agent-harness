@@ -2,12 +2,11 @@
 
 from typing import Any
 
-from harness.providers.adapters.adapter_support import _AdapterSupport
-from harness.providers.model_adapter import ModelAdapter, TokenSink
-from harness.types import Message
+from harness.providers.adapters.chat_completion import ChatCompletionAdapter
+from harness.providers.model_adapter import TokenSink
 
 
-class OpenRouterAdapter(_AdapterSupport, ModelAdapter):
+class OpenRouterAdapter(ChatCompletionAdapter):
     provider = "openrouter"
     base_url = "https://openrouter.ai/api/v1"
     api_key_env = "OPENROUTER_API_KEY"
@@ -39,21 +38,5 @@ class OpenRouterAdapter(_AdapterSupport, ModelAdapter):
                         target[key] = value
         return {"reasoning_details": details} if details else {}
 
-    def _request(self, messages: list[Message], model: str) -> dict:
-        return self._base_request(messages, model)
-
-    def _reported_usage(self, chunk: dict) -> dict | None:
-        return chunk.get("usage")
-
     def _interpret_delta(self, delta: dict, on_token: TokenSink | None) -> None:
-        details = delta.get("reasoning_details") or []
-        if on_token is not None:
-            thinking = delta.get("reasoning_content") or delta.get("reasoning")
-            if isinstance(thinking, str) and thinking:
-                on_token("thinking", thinking)
-            else:
-                for part in details:
-                    field = {"reasoning.text": "text", "reasoning.summary": "summary"}.get(part.get("type"))
-                    visible = part.get(field) if field else None
-                    if isinstance(visible, str) and visible:
-                        on_token("thinking", visible)
+        self._emit_reasoning(delta, on_token)

@@ -1,13 +1,13 @@
 """Groq Chat Completions adapter."""
 
-from harness.providers.adapters.adapter_support import _AdapterSupport
-from harness.providers.model_adapter import ModelAdapter, TokenSink
+from harness.providers.adapters.chat_completion import ChatCompletionAdapter
+from harness.providers.model_adapter import TokenSink
 from harness.types import Message
 
 _GPT_OSS_MODELS = {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}
 
 
-class GroqAdapter(_AdapterSupport, ModelAdapter):
+class GroqAdapter(ChatCompletionAdapter):
     provider = "groq"
     base_url = "https://api.groq.com/openai/v1"
     api_key_env = "GROQ_API_KEY"
@@ -19,9 +19,6 @@ class GroqAdapter(_AdapterSupport, ModelAdapter):
             body["include_reasoning"] = self.think
         return body
 
-    def _options(self) -> dict:
-        return {}
-
     def _reported_usage(self, chunk: dict) -> dict | None:
         return chunk.get("usage") or (chunk.get("x_groq") or {}).get("usage")
 
@@ -29,14 +26,4 @@ class GroqAdapter(_AdapterSupport, ModelAdapter):
         return {}
 
     def _interpret_delta(self, delta: dict, on_token: TokenSink | None) -> None:
-        details = delta.get("reasoning_details") or []
-        if on_token is not None:
-            thinking = delta.get("reasoning_content") or delta.get("reasoning")
-            if isinstance(thinking, str) and thinking:
-                on_token("thinking", thinking)
-            else:
-                for part in details:
-                    field = {"reasoning.text": "text", "reasoning.summary": "summary"}.get(part.get("type"))
-                    visible = part.get(field) if field else None
-                    if isinstance(visible, str) and visible:
-                        on_token("thinking", visible)
+        self._emit_reasoning(delta, on_token)

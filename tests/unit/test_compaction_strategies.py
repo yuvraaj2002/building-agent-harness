@@ -142,7 +142,7 @@ def test_preview_does_not_require_estimation_capability_and_closes_on_failure(mo
         return engine
 
     engine = model
-    monkeypatch.setattr("harness.api.runtime_factory.create_model", create)
+    monkeypatch.setattr("harness.api.runtime_factory.provider_registry.create_model", create)
     preview = _build_compaction_preview(model, "arbitrary-id")
     snapshot = ContextSnapshot(
         model="arbitrary-id", context_window=20_000, requested_context_window=20_000,

@@ -48,9 +48,5 @@ class ProviderRegistry:
 
 provider_registry = ProviderRegistry()
 
-# Compatibility exports for existing callers.
-CLOUD_PROVIDERS = ProviderRegistry.providers
 DEFAULT_PROVIDER = ProviderRegistry.default_provider
 DEFAULT_MODEL = ProviderRegistry.default_model
-create_model = provider_registry.create_model
-normalize_model_id = provider_registry.normalize_model_id

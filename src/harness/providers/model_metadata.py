@@ -43,3 +43,13 @@ def resolve_model_metadata(provider: str, model: str) -> ModelMetadata:
         supports_structured_output=configured.supports_structured_output,
         supports_token_count_api=configured.supports_token_count_api,
     )
+
+
+@dataclass(frozen=True)
+class PromptEstimate:
+    """Local estimate of a serialized provider request."""
+
+    model: str
+    input_tokens: int
+    context_window: int | None
+    reserved_output: int

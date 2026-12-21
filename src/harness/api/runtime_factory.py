@@ -7,7 +7,7 @@ from harness.memory import context_config
 from harness.memory.context_compaction import ContextCompaction, ContextCompactor
 from harness.providers import DEFAULT_MODEL
 from harness.providers.model_adapter import ModelAdapter
-from harness.providers.registry import create_model
+from harness.providers.registry import provider_registry
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
 from harness.skills import SkillRegistry
 from harness.tools import ToolRegistry, from_workspace
@@ -29,7 +29,7 @@ def build_runtime_for_session(
     registry = _build_tool_registry(workspace)
     #Discovering and loading up these specific skills from the skill registry.
     selected_skills = _load_selected_skills(session, skill_names)
-    model = create_model(
+    model = provider_registry.create_model(
         session.provider,
         model=session.model or DEFAULT_MODEL,
         registry=registry,
@@ -102,7 +102,7 @@ def _build_compaction_preview(
         # request workspace tools, and estimation covers exactly this request.
         metadata = getattr(model, "metadata", None)
         kwargs = {"metadata": metadata} if metadata is not None else {}
-        summarizer = create_model(model.provider, model=model_name, registry=ToolRegistry(), **kwargs)
+        summarizer = provider_registry.create_model(model.provider, model=model_name, registry=ToolRegistry(), **kwargs)
         try:
             compactor = ContextCompactor(summarizer, model=model_name)
             cut = compactor.select_prefix(

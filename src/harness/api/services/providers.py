@@ -19,7 +19,7 @@ from harness.api.schemas.providers import (
     SaveProviderKeyResponse,
 )
 from harness.providers.credentials import CredentialStorageError, load_provider_credentials, save_provider_credentials
-from harness.providers.registry import CLOUD_PROVIDERS
+from harness.providers.registry import provider_registry
 
 # OpenRouter's public catalog accepts unauthenticated requests, so validation
 # uses its user-filtered list. Ollama exposes the same path without auth locally.
@@ -72,7 +72,7 @@ class ProviderService:
 
     def list_key_statuses(self) -> list[ProviderKeyStatus]:
         statuses: list[ProviderKeyStatus] = []
-        for provider, adapter in CLOUD_PROVIDERS.items():
+        for provider, adapter in provider_registry.providers.items():
             try:
                 saved = load_provider_credentials(provider)
                 if saved is not None:
@@ -210,10 +210,10 @@ class ProviderService:
 
     def model_catalog(self) -> ProviderCatalogResponse:
         """Discover independent provider catalogs without returning credentials or upstream errors."""
-        with ThreadPoolExecutor(max_workers=len(CLOUD_PROVIDERS)) as executor:
+        with ThreadPoolExecutor(max_workers=len(provider_registry.providers)) as executor:
             futures = [
                 (provider, executor.submit(self._catalog_provider, provider, adapter))
-                for provider, adapter in CLOUD_PROVIDERS.items()
+                for provider, adapter in provider_registry.providers.items()
             ]
             providers = []
             for provider, future in futures:
@@ -256,7 +256,7 @@ class ProviderService:
             raise HTTPException(502, "Provider validation did not succeed. Check the endpoint or retry shortly.")
 
     def save_key(self, body: SaveProviderKeyRequest) -> SaveProviderKeyResponse:
-        adapter = CLOUD_PROVIDERS.get(body.provider)
+        adapter = provider_registry.providers.get(body.provider)
         if adapter is None:
             raise HTTPException(400, "Unsupported provider.")
         api_key = body.api_key.get_secret_value() if body.api_key is not None else None

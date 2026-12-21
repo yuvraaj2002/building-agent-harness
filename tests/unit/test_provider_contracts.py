@@ -1,6 +1,6 @@
 import httpx
 
-from harness.providers import ModelAdapter, ModelCapabilities, ModelMetadata, OpenRouterAdapter
+from harness.providers import ModelAdapter, ModelMetadata, OpenRouterAdapter
 
 
 def test_provider_adapter_exposes_one_complete_contract():
@@ -12,8 +12,6 @@ def test_provider_adapter_exposes_one_complete_contract():
     cloud = OpenRouterAdapter(model="example/model", api_key="test-key", client=client)
     try:
         assert isinstance(cloud, ModelAdapter)
-        assert cloud.capabilities.prompt_estimation
-        assert isinstance(cloud.capabilities, ModelCapabilities)
         assert isinstance(cloud.metadata, ModelMetadata)
     finally:
         cloud.close()

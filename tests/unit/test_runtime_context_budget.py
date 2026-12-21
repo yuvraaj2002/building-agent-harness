@@ -7,7 +7,7 @@ import pytest
 from harness.enums import RoleEnum
 from harness.memory.context_budget import estimate_delta_tokens
 from harness.memory.context_compaction import ContextCompaction
-from harness.providers import ModelCapabilities, PromptEstimate
+from harness.providers import PromptEstimate
 from harness.providers.errors import ContextLengthExceeded
 from harness.providers.model_metadata import ModelMetadata
 from harness.runtime import AgentRuntime
@@ -19,7 +19,6 @@ class Adapter:
     provider = "fixture"
     model = "model"
     metadata = ModelMetadata(context_window=10_000, max_output_tokens=1000)
-    capabilities = ModelCapabilities(prompt_estimation=False)
 
     def __init__(self, responses, *, full_input=100, exact_input=100):
         self.responses = iter(responses)

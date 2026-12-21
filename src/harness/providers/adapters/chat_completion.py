@@ -1,18 +1,17 @@
-"""Private provider-neutral mechanics for Chat Completions adapters."""
+"""Shared implementation for providers using the Chat Completions API."""
 
 import json
 import os
-from collections.abc import Callable, Iterator
+from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from math import ceil
 from typing import Any
 
 import httpx
 
 from harness.enums import RoleEnum
-from harness.memory import context_config
 from harness.prompts import SYSTEM_PROMPT
-from harness.providers.adapter_types import ModelCapabilities, PromptEstimate
-from harness.providers.adapters.stream_primitives import (
+from harness.providers.adapters.streaming import (
     _CompletionState,
     _completion_deltas,
     _count,
@@ -20,29 +19,19 @@ from harness.providers.adapters.stream_primitives import (
 )
 from harness.providers.errors import ContextLengthExceeded, is_context_length_error
 from harness.providers.model_adapter import TokenSink
-from harness.providers.model_metadata import ModelMetadata, resolve_model_metadata
+from harness.providers.model_metadata import ModelMetadata, PromptEstimate, resolve_model_metadata
 from harness.tools import ToolRegistry
 from harness.types import Message, ToolCall, TokenUsage
-from harness.types.context import ContextSnapshot
 from harness.types.message import ProviderContinuation
 
 
-class _AdapterSupport:
-    """Private mechanics for adapters using the Chat Completions wire format.
+class ChatCompletionAdapter(ABC):
+    """Serialize history, send requests, and assemble a harness Message.
 
-    Only client ownership, history validation/serialization, estimation, and
-    public-operation/error handling live here. Concrete adapters construct the
-    request and interpret usage/reasoning/replay. The shared stream driver only
-    delivers validated wire deltas and builds the public Message. This is not a
-    public provider contract.
+    Subclasses customize request options, usage fields, reasoning display, and
+    continuation replay. This base class implements a shared wire format;
+    ModelAdapter remains the public contract consumed by the runtime.
     """
-
-    @property
-    def capabilities(self) -> ModelCapabilities:
-        """Describe optional features implemented by this adapter."""
-        return ModelCapabilities(
-            prompt_estimation=True,
-        )
 
     @property
     def metadata(self) -> ModelMetadata:
@@ -154,25 +143,6 @@ class _AdapterSupport:
         output_limit = body["max_completion_tokens"] if "max_completion_tokens" in body else body["max_tokens"]
         return PromptEstimate(model_id, ceil(size / 3.5), self._context_window(model_id), output_limit)
 
-    def preflight(
-        self, messages: list[Message], on_context: Callable[[ContextSnapshot], None] | None = None,
-        *, model: str | None = None,
-    ) -> bool:
-        estimate = self.estimate_prompt(messages, model=model)
-        window = estimate.context_window
-        if window is None:
-            return False
-        threshold = ceil((window - estimate.reserved_output) * context_config.COMPACTION_THRESHOLD_RATIO)
-        exceeds = estimate.input_tokens >= threshold
-        if on_context is not None:
-            on_context(ContextSnapshot(
-                model=estimate.model, context_window=window, requested_context_window=window,
-                input_tokens=estimate.input_tokens, reserved_output=estimate.reserved_output,
-                threshold_tokens=threshold, compaction_required=exceeds,
-                reason="input_budget_exceeded" if exceeds else None, count_source="request_utf8_estimate",
-            ))
-        return exceeds
-
     def generate(
         self, messages: list[Message], *, on_token: TokenSink | None = None, model: str | None = None,
     ) -> Message:
@@ -237,3 +207,36 @@ class _AdapterSupport:
             tool_calls=state.tool_calls, usage=usage, stop_reason=state.stop_reason,
             provider_continuation=ProviderContinuation(provider=self.provider, model=model, data=replay) if replay else None,
         )
+
+    def _request(self, messages: list[Message], model: str) -> dict:
+        return self._base_request(messages, model)
+
+    def _options(self) -> dict:
+        return {}
+
+    def _reported_usage(self, chunk: dict) -> dict | None:
+        return chunk.get("usage")
+
+    @abstractmethod
+    def _continuation(self, deltas: list[dict], *, tools: bool) -> dict:
+        """Return provider-specific state needed to replay this response."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def _interpret_delta(self, delta: dict, on_token: TokenSink | None) -> None:
+        """Interpret provider-specific reasoning fields."""
+        raise NotImplementedError
+
+    @staticmethod
+    def _emit_reasoning(delta: dict, on_token: TokenSink | None) -> None:
+        details = delta.get("reasoning_details") or []
+        if on_token is not None:
+            thinking = delta.get("reasoning_content") or delta.get("reasoning")
+            if isinstance(thinking, str) and thinking:
+                on_token("thinking", thinking)
+            else:
+                for part in details:
+                    field = {"reasoning.text": "text", "reasoning.summary": "summary"}.get(part.get("type"))
+                    visible = part.get(field) if field else None
+                    if isinstance(visible, str) and visible:
+                        on_token("thinking", visible)
