@@ -2,7 +2,7 @@
 
 from harness.providers.model_adapter import ModelAdapter
 from harness.providers.model_metadata import ModelMetadata
-from harness.providers.credentials import load_provider_credentials
+from harness.providers.credentials import ProviderCredentials
 from harness.providers.adapters.deepseek_adapter import DeepSeekAdapter
 from harness.providers.adapters.groq_adapter import GroqAdapter
 from harness.providers.adapters.openrouter_adapter import OpenRouterAdapter
@@ -33,7 +33,7 @@ class ProviderRegistry:
         if model is None or not model.strip():
             raise ValueError(f"An explicit model ID is required for {provider}")
         options = {"metadata": metadata} if metadata is not None else {}
-        if credentials := load_provider_credentials(provider):
+        if credentials := ProviderCredentials.load(provider):
             api_key, base_url = credentials
             return adapter(model=model, registry=registry, api_key=api_key, base_url=base_url, **options)
         return adapter(model=model, registry=registry, **options)

@@ -33,7 +33,6 @@ def test_unknown_model_uses_configurable_local_limits_without_network(adapter, m
         assert estimate.reserved_output == 600
         assert estimate.input_tokens == ceil(len(json.dumps(body, ensure_ascii=False, separators=(",", ":"))) / 3.5)
         assert not model.metadata.supports_token_count_api
-        assert not model.metadata.supports_structured_output
 
 
 def test_registry_is_data_driven_for_new_models(monkeypatch):

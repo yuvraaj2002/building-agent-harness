@@ -14,7 +14,6 @@ class ModelMetadata:
 
     context_window: int = 32_768
     max_output_tokens: int = 4_096
-    supports_structured_output: bool = False
     supports_token_count_api: bool = False
 
     def __post_init__(self) -> None:
@@ -40,7 +39,6 @@ def resolve_model_metadata(provider: str, model: str) -> ModelMetadata:
     return ModelMetadata(
         context_window=int(os.getenv("HARNESS_CONTEXT_WINDOW", configured.context_window)),
         max_output_tokens=int(os.getenv("HARNESS_MAX_OUTPUT_TOKENS", configured.max_output_tokens)),
-        supports_structured_output=configured.supports_structured_output,
         supports_token_count_api=configured.supports_token_count_api,
     )
 

@@ -18,7 +18,7 @@ from harness.api.schemas.providers import (
     SaveProviderKeyRequest,
     SaveProviderKeyResponse,
 )
-from harness.providers.credentials import CredentialStorageError, load_provider_credentials, save_provider_credentials
+from harness.providers.credentials import CredentialStorageError, ProviderCredentials
 from harness.providers.registry import provider_registry
 
 # OpenRouter's public catalog accepts unauthenticated requests, so validation
@@ -74,7 +74,7 @@ class ProviderService:
         statuses: list[ProviderKeyStatus] = []
         for provider, adapter in provider_registry.providers.items():
             try:
-                saved = load_provider_credentials(provider)
+                saved = ProviderCredentials.load(provider)
                 if saved is not None:
                     _, endpoint = saved
                     statuses.append(ProviderKeyStatus(
@@ -95,7 +95,7 @@ class ProviderService:
     def _configuration(provider: str, adapter: type) -> tuple[str | None, str, bool, bool]:
         """Return key, endpoint, configured, and storage-unavailable state without exposing them."""
         try:
-            saved = load_provider_credentials(provider)
+            saved = ProviderCredentials.load(provider)
         except (CredentialStorageError, OSError):
             return None, adapter.base_url, False, True
         if saved is not None:
@@ -274,7 +274,7 @@ class ProviderService:
         if body.validate_key:
             self._check_key(base_url, "models" if custom else _MODELS_LIST_PATHS[body.provider], api_key)
         try:
-            key_ref = save_provider_credentials(body.provider, api_key, base_url)
+            key_ref = ProviderCredentials.save(body.provider, api_key, base_url)
         except CredentialStorageError as exc:
             raise HTTPException(502, str(exc)) from None
         return SaveProviderKeyResponse(provider=body.provider, key_ref=key_ref)

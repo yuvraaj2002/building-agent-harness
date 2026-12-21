@@ -32,7 +32,7 @@ class MemoryVault:
 def credential_api(monkeypatch, tmp_path):
     vault = MemoryVault()
     monkeypatch.setenv("HARNESS_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(credentials, "_vault", lambda: vault)
+    monkeypatch.setattr(credentials.ProviderCredentials, "_vault", classmethod(lambda cls: vault))
     with TestClient(create_app(), base_url="http://localhost:8000", client=("127.0.0.1", 12345)) as client:
         yield client, vault
 
@@ -108,7 +108,7 @@ def test_saves_local_ollama_endpoint_without_an_api_key(credential_api, monkeypa
     assert response.json()["keyRef"] == "building-agent-harness:ollama:endpoint"
     assert not vault.keys
     assert requests
-    assert credentials.load_provider_credentials("ollama") == (None, "http://127.0.0.1:11434/v1")
+    assert credentials.ProviderCredentials.load("ollama") == (None, "http://127.0.0.1:11434/v1")
 
     monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
     model = provider_registry.create_model("ollama", model="llama3.2", registry=ToolRegistry())
@@ -140,7 +140,7 @@ def test_rotates_and_keeps_previous_key_on_failure(credential_api, monkeypatch):
     failed = save("second-secret")
     assert failed.status_code == 502
     assert "second-secret" not in failed.text
-    assert credentials.load_provider_credentials("deepseek") == ("first-secret", "http://127.0.0.1:9090/v1")
+    assert credentials.ProviderCredentials.load("deepseek") == ("first-secret", "http://127.0.0.1:9090/v1")
     vault.locked = False
 
     def fail_replace(self, target):

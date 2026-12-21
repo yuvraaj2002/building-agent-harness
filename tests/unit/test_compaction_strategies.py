@@ -1,6 +1,4 @@
-"""Compaction can use any text model, with optional schema integration fallback."""
-
-from types import SimpleNamespace
+"""Compaction uses normal text generation without capability gates."""
 
 import pytest
 
@@ -10,8 +8,7 @@ from harness.types import Message, ToolCall
 
 
 class TextOnlyModel:
-    def __init__(self, *, structured=False):
-        self.metadata = SimpleNamespace(supports_structured_output=structured)
+    def __init__(self):
         self.calls = []
 
     def generate(self, messages, *, model=None):
@@ -36,54 +33,6 @@ def test_text_only_model_needs_no_preflight_estimator_or_capabilities():
     prompt = model.calls[0][0][0].content
     for literal in ["exact file paths", "commands that passed", "failing test names", "error snippets", "rejected approaches"]:
         assert literal in prompt
-
-
-@pytest.mark.parametrize("supported,enabled", [(False, True), (True, False)])
-def test_structured_integration_requires_both_metadata_and_explicit_opt_in(supported, enabled):
-    def forbidden(*args):
-        pytest.fail("Structured callback must not run without both gates")
-
-    model = TextOnlyModel(structured=supported)
-    summary = ContextCompactor(
-        model, model="any", prefer_structured=enabled, structured_summarizer=forbidden,
-    ).compact(history())
-    assert summary.text.startswith("## What is left")
-    assert len(model.calls) == 1
-
-
-@pytest.mark.parametrize("failure", [ValueError("bad JSON"), TypeError("invalid fields"), NotImplementedError("unsupported")])
-def test_structured_errors_fall_back_to_normal_markdown(failure):
-    def invalid(*args):
-        raise failure
-
-    model = TextOnlyModel(structured=True)
-    summary = ContextCompactor(
-        model, model="any", prefer_structured=True, structured_summarizer=invalid,
-    ).compact(history())
-    assert summary.text.startswith("## What is left")
-    assert len(model.calls) == 1
-
-
-@pytest.mark.parametrize("result", [{"invalid": []}, '{"malformed":', {"text": "  ", "summarized_through_message_index": 100}])
-def test_structured_parse_or_schema_failure_falls_back_to_markdown(result):
-    model = TextOnlyModel(structured=True)
-    summary = ContextCompactor(
-        model, model="any", prefer_structured=True, structured_summarizer=lambda *_: result,
-    ).compact(history())
-    assert summary.summarized_through_message_index == 1
-    assert summary.text.startswith("## What is left")
-    assert len(model.calls) == 1
-
-
-def test_valid_structured_integration_cannot_choose_the_coverage_boundary():
-    model = TextOnlyModel(structured=True)
-    summary = ContextCompactor(
-        model, model="any", prefer_structured=True,
-        structured_summarizer=lambda *_: {"text": "Verified summary", "summarized_through_message_index": 500},
-    ).compact(history())
-    assert summary.summarized_through_message_index == 1
-    assert summary.text == "Verified summary"
-    assert model.calls == []
 
 
 def tool_history():
@@ -151,43 +100,3 @@ def test_preview_does_not_require_estimation_capability_and_closes_on_failure(mo
     with pytest.raises(RuntimeError, match="summary generation failed"):
         preview(history(), snapshot)
     assert closed == [True]
-
-
-@pytest.mark.parametrize("status,error", [
-    (404, {"message": "Endpoint not found"}),
-    (400, {"code": "unsupported_response_format"}),
-    (422, {"message": "JSON schema output is unsupported"}),
-])
-def test_unsupported_structured_http_mode_falls_back_to_markdown(status, error):
-    import httpx
-
-    def unsupported(*args):
-        response = httpx.Response(status, json={"error": error}, request=httpx.Request("POST", "https://provider.test/schema"))
-        response.raise_for_status()
-
-    model = TextOnlyModel(structured=True)
-    summary = ContextCompactor(
-        model, model="any", prefer_structured=True, structured_summarizer=unsupported,
-    ).compact(history())
-    assert summary.text.startswith("## What is left")
-    assert len(model.calls) == 1
-
-
-@pytest.mark.parametrize("status,error", [
-    (401, {"message": "Structured output requires authentication"}),
-    (429, {"message": "Quota exhausted"}),
-    (400, {"code": "context_length_exceeded"}),
-])
-def test_unrelated_structured_http_errors_are_not_hidden(status, error):
-    import httpx
-
-    def rejected(*args):
-        response = httpx.Response(status, json={"error": error}, request=httpx.Request("POST", "https://provider.test/schema"))
-        response.raise_for_status()
-
-    model = TextOnlyModel(structured=True)
-    with pytest.raises(httpx.HTTPStatusError):
-        ContextCompactor(
-            model, model="any", prefer_structured=True, structured_summarizer=rejected,
-        ).compact(history())
-    assert model.calls == []

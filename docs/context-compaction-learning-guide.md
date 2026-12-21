@@ -44,9 +44,8 @@ from that history.
 - The [summarizer](../src/harness/memory/context_compaction.py) uses normal text
   generation and Markdown sections through the same provider/model with no
   tools. Large old tool outputs can be excerpted without changing the transcript.
-  An explicit optional structured callback is gated by metadata and falls back
-  to Markdown for invalid or unsupported output; ordinary adapters need no
-  structured-generation endpoint.
+  The prompt requests the required sections; no schema extraction or
+  structured-generation endpoint is involved.
 - A candidate summary is activated only if the rebuilt request fits. A recognized
   provider context-length rejection triggers one compaction and retry per run.
   An uncompressible active turn or failed summary pauses safely. Completed older

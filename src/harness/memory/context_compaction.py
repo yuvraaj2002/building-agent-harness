@@ -5,7 +5,6 @@ from collections import deque
 from collections.abc import Callable
 from math import ceil
 
-import httpx
 from pydantic import BaseModel, Field
 
 from harness.enums import RoleEnum
@@ -37,20 +36,11 @@ class ContextCompaction(BaseModel):
 
 
 class ContextCompactor:
-    """Summarize a caller-selected transcript prefix through normal generation.
-
-    A structured_summarizer is an optional application integration, not a
-    provider requirement. It returns a ContextCompaction-compatible value and
-    signals unsupported output modes with NotImplementedError. Parse/schema
-    errors and explicit unsupported-format HTTP errors fall back to Markdown;
-    authentication and transport errors propagate.
-    """
+    """Summarize a transcript prefix as prompt-guided Markdown text."""
 
     def __init__(
         self, engine: ModelAdapter, *, model: str,
         max_tool_output_chars: int | None = 12_000,
-        prefer_structured: bool = False,
-        structured_summarizer: Callable[[list[Message], str], object] | None = None,
     ) -> None:
         if (max_tool_output_chars is not None
                 and (type(max_tool_output_chars) is not int or max_tool_output_chars < 256)):
@@ -58,10 +48,6 @@ class ContextCompactor:
         self.engine = engine
         self.model = model
         self.max_tool_output_chars = max_tool_output_chars
-        # An opt-in integration may parse fields for its own UI/metrics. Normal
-        # providers need only generate text; this is not a provider protocol API.
-        self.prefer_structured = prefer_structured
-        self.structured_summarizer = structured_summarizer
 
     def select_prefix(
         self,
@@ -128,24 +114,6 @@ class ContextCompactor:
         system_prompt: str = CONTEXT_COMPACTION_SYSTEM_PROMPT,
     ) -> ContextCompaction:
         prompt_messages = self._prompt_messages(messages, system_prompt)
-        metadata = getattr(self.engine, "metadata", None)
-        if (self.prefer_structured and self.structured_summarizer is not None
-                and getattr(metadata, "supports_structured_output", False)):
-            try:
-                summary = ContextCompaction.model_validate(self.structured_summarizer(prompt_messages, self.model))
-                if not summary.text.strip():
-                    raise ValueError("Empty structured summary")
-                return summary.model_copy(update={
-                    "summarized_through_message_index": len(messages) - 1,
-                    "text": summary.text.strip(),
-                })
-            except httpx.HTTPStatusError as exc:
-                if not self._unsupported_structured_mode(exc.response):
-                    raise
-            except (ValueError, TypeError, NotImplementedError):
-                # A schema integration must not make session continuity depend on
-                # schema support. Retry through the ordinary Markdown completion.
-                pass
         response = self.engine.generate(prompt_messages, model=self.model)
         if response.stop_reason or response.tool_calls or not response.content.strip():
             raise RuntimeError("Context compaction did not return a complete text summary")
@@ -153,26 +121,6 @@ class ContextCompactor:
             summarized_through_message_index=len(messages) - 1,
             text=response.content.strip(),
         )
-
-    @staticmethod
-    def _unsupported_structured_mode(response: httpx.Response) -> bool:
-        # An absent optional endpoint is unsupported. For validation errors,
-        # require evidence that the rejected input was the output format.
-        if response.status_code == 404:
-            return True
-        if response.status_code not in {400, 422}:
-            return False
-        try:
-            description = response.text.lower()
-        except httpx.ResponseNotRead:
-            return False
-        has_format = any(field in description for field in (
-            "response_format", "json_schema", "json schema", "structured_output", "structured output",
-        ))
-        rejected_format = any(reason in description for reason in (
-            "unsupported", "not support", "not available", "not allowed", "invalid", "unknown", "unrecognized",
-        ))
-        return has_format and rejected_format
 
     def _prompt_messages(
         self, messages: list[Message], system_prompt: str = CONTEXT_COMPACTION_SYSTEM_PROMPT,

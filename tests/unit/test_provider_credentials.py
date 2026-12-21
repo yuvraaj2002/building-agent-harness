@@ -28,7 +28,7 @@ class FakeBackend(KeyringBackend):
 def _fake_loader(monkeypatch, selection):
     calls = []
 
-    def load(module_name, class_name):
+    def load(cls, module_name, class_name):
         calls.append((module_name, class_name))
         result = selection.get((module_name, class_name))
         if isinstance(result, Exception):
@@ -37,22 +37,22 @@ def _fake_loader(monkeypatch, selection):
             raise ImportError(f"{module_name}.{class_name} is unavailable")
         return result
 
-    monkeypatch.setattr(credentials, "_load_backend", load)
+    monkeypatch.setattr(credentials.ProviderCredentials, "_load_backend", classmethod(load))
     return calls
 
 
 def test_backend_specs_cover_macos_windows_and_linux(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
-    assert credentials._backend_specs() == (("keyring.backends.macOS", "Keyring"),)
+    assert credentials.ProviderCredentials._backend_specs() == (("keyring.backends.macOS", "Keyring"),)
 
     monkeypatch.setattr(sys, "platform", "win32")
-    assert credentials._backend_specs() == (("keyring.backends.Windows", "WinVaultKeyring"),)
+    assert credentials.ProviderCredentials._backend_specs() == (("keyring.backends.Windows", "WinVaultKeyring"),)
 
     monkeypatch.setattr(sys, "platform", "linux")
-    assert credentials._backend_specs() == (("keyring.backends.SecretService", "Keyring"),)
+    assert credentials.ProviderCredentials._backend_specs() == (("keyring.backends.SecretService", "Keyring"),)
 
     monkeypatch.setattr(sys, "platform", "freebsd")
-    assert credentials._backend_specs() == ()
+    assert credentials.ProviderCredentials._backend_specs() == ()
 
 
 def test_vault_selects_macos_keychain(monkeypatch):
@@ -60,7 +60,7 @@ def test_vault_selects_macos_keychain(monkeypatch):
     backend = FakeBackend(5)
     calls = _fake_loader(monkeypatch, {("keyring.backends.macOS", "Keyring"): backend})
 
-    assert credentials._vault() is backend
+    assert credentials.ProviderCredentials._vault() is backend
     assert calls == [("keyring.backends.macOS", "Keyring")]
 
 
@@ -69,7 +69,7 @@ def test_vault_selects_windows_credential_manager(monkeypatch):
     backend = FakeBackend(5)
     calls = _fake_loader(monkeypatch, {("keyring.backends.Windows", "WinVaultKeyring"): backend})
 
-    assert credentials._vault() is backend
+    assert credentials.ProviderCredentials._vault() is backend
     assert calls == [("keyring.backends.Windows", "WinVaultKeyring")]
 
 
@@ -80,7 +80,7 @@ def test_vault_selects_linux_secret_service(monkeypatch):
         ("keyring.backends.SecretService", "Keyring"): secret_service,
     })
 
-    assert credentials._vault() is secret_service
+    assert credentials.ProviderCredentials._vault() is secret_service
     assert calls == [("keyring.backends.SecretService", "Keyring")]
 
 
@@ -94,7 +94,7 @@ def test_vault_skips_unavailable_backends(monkeypatch, platform):
     })
 
     with pytest.raises(credentials.CredentialStorageError, match="No supported OS credential vault"):
-        credentials._vault()
+        credentials.ProviderCredentials._vault()
 
 
 def test_vault_rejects_unsupported_platform(monkeypatch):
@@ -102,7 +102,7 @@ def test_vault_rejects_unsupported_platform(monkeypatch):
     _fake_loader(monkeypatch, {})
 
     with pytest.raises(credentials.CredentialStorageError, match="No supported OS credential vault"):
-        credentials._vault()
+        credentials.ProviderCredentials._vault()
 
 
 def test_vault_does_not_use_keyring_automatic_selection(monkeypatch):
@@ -119,16 +119,16 @@ def test_vault_does_not_use_keyring_automatic_selection(monkeypatch):
     backend = FakeBackend(5)
     calls = _fake_loader(monkeypatch, {("keyring.backends.macOS", "Keyring"): backend})
 
-    assert credentials._vault() is backend
+    assert credentials.ProviderCredentials._vault() is backend
     assert calls == [("keyring.backends.macOS", "Keyring")]
 
 
 def test_vault_returns_native_backend_on_supported_platform():
-    specs = credentials._backend_specs()
+    specs = credentials.ProviderCredentials._backend_specs()
     if not specs:
         pytest.skip("OS credential vault is not supported on this platform")
     try:
-        backend = credentials._vault()
+        backend = credentials.ProviderCredentials._vault()
     except credentials.CredentialStorageError:
         pytest.skip("OS credential vault is unavailable in this environment")
     assert type(backend).__module__ in {module for module, _ in specs}
@@ -153,7 +153,7 @@ def test_locked_config_uses_windows_file_locking(monkeypatch, tmp_path):
     calls = _install_fake_msvcrt(monkeypatch)
     path = tmp_path / "deepseek.json"
 
-    with credentials._locked_config(path):
+    with credentials.ProviderCredentials._locked_config(path):
         assert path.with_suffix(".lock").exists()
         assert [call[1:] for call in calls] == [(1, 1, 0)]
     assert [call[1:] for call in calls] == [
@@ -169,6 +169,6 @@ def test_locked_config_releases_windows_lock_on_error(monkeypatch, tmp_path):
     path = tmp_path / "deepseek.json"
 
     with pytest.raises(RuntimeError, match="boom"):
-        with credentials._locked_config(path):
+        with credentials.ProviderCredentials._locked_config(path):
             raise RuntimeError("boom")
     assert [(call[1], call[2]) for call in calls] == [(1, 1), (3, 1)]
