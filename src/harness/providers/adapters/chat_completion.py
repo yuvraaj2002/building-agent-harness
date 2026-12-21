@@ -38,7 +38,7 @@ class ChatCompletionAdapter(ABC):
         return self.model_metadata()
 
     def model_metadata(self, model: str | None = None) -> ModelMetadata:
-        return self._metadata_override or resolve_model_metadata(self.provider, model or self.model)
+        return self._metadata_override or resolve_model_metadata(self.provider, model or self.model, self.base_url)
 
     def _context_window(self, model: str) -> int:
         return self.model_metadata(model).context_window

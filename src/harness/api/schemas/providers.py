@@ -37,6 +37,11 @@ class ProviderKeyStatus(BaseModel):
 
 
 class ProviderCatalogModel(BaseModel):
+    context_window: int = Field(default=32768, serialization_alias="contextWindow")
+    max_output_tokens: int = Field(default=4096, serialization_alias="maxOutputTokens")
+    context_window_source: str = Field(default="fallback", serialization_alias="contextWindowSource")
+    max_output_tokens_source: str = Field(default="fallback", serialization_alias="maxOutputTokensSource")
+
     provider: str
     model_id: str = Field(alias="modelId")
     display_name: str = Field(alias="displayName")

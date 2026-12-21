@@ -349,3 +349,26 @@ just formatting failures.
 
 These are implementation decisions, not behavior currently guaranteed by the
 runtime.
+
+### Resolving model limits
+
+Limits resolve locally: per-model override → existing global environment override
+→ last discovered provider catalog values → known-model defaults → fallback.
+Catalog limits are cached in memory for the exact provider, model and endpoint;
+model discovery refreshes them, and inference never fetches a catalog. Restarting
+without discovery uses known defaults or fallback. Providers that do not publish
+limits require explicit configuration for accurate budgeting.
+
+Set `HARNESS_MODEL_LIMITS` to a JSON object, for example:
+
+```json
+{"ollama/llama3.2": {"context_window": 8192, "max_output_tokens": 1024}}
+```
+
+The output value remains the requested generation cap and context reserve.
+The model catalog API exposes `contextWindow`, `maxOutputTokens`, and a source
+for each (`override`, `environment`, `catalog`, `known`, or `fallback`). Unknown
+models retain the 32768/4096 fallback; these are assumptions, not discovered
+capacity. A fallback output reserve is reduced to one eighth of the window if
+it would not fit a smaller discovered window. Explicit invalid limits fail
+validation instead of silently changing the user's configuration.

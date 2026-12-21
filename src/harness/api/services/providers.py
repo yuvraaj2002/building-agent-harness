@@ -20,6 +20,7 @@ from harness.api.schemas.providers import (
 )
 from harness.providers.credentials import CredentialStorageError, ProviderCredentials
 from harness.providers.registry import provider_registry
+from harness.providers.model_metadata import record_catalog_limits, resolve_model_metadata
 
 # OpenRouter's public catalog accepts unauthenticated requests, so validation
 # uses its user-filtered list. Ollama exposes the same path without auth locally.
@@ -142,6 +143,7 @@ class ProviderService:
             if not isinstance(model_id, str) or not model_id.strip() or not _is_chat_model(entry, model_id):
                 continue
             model_id = model_id.strip()
+            record_catalog_limits(provider, model_id, endpoint, entry)
             models.append(ProviderCatalogModel(
                 provider=provider,
                 modelId=model_id,
@@ -176,6 +178,12 @@ class ProviderService:
                     capabilities=["chat", "tools"],
                     status=status,
                 )
+        for model in model_map.values():
+            limits = resolve_model_metadata(provider, model.model_id, endpoint)
+            model.context_window = limits.context_window
+            model.max_output_tokens = limits.max_output_tokens
+            model.context_window_source = limits.context_window_source
+            model.max_output_tokens_source = limits.max_output_tokens_source
         available = discovered or (provider == "deepseek" and configured)
         status = "unavailable" if storage_unavailable else (
             "not_configured" if not configured else "available" if available else "offline"

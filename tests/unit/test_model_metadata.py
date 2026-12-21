@@ -109,3 +109,59 @@ def test_plain_text_context_rejection_is_typed():
         model = OllamaAdapter(model="test", api_key="fixture-key", client=client)
         with pytest.raises(ContextLengthExceeded):
             model.generate([Message(role=RoleEnum.USER, content="Hello")])
+
+
+def test_catalog_limits_are_endpoint_scoped_and_overridable(monkeypatch):
+    from harness.providers.model_metadata import record_catalog_limits
+
+    monkeypatch.setattr('harness.providers.model_metadata.CATALOG_LIMITS', {})
+    record_catalog_limits('openrouter', 'test-model', 'https://one/v1/', {
+        'context_length': 100000, 'top_provider': {'max_completion_tokens': 8000},
+    })
+    limits = resolve_model_metadata('openrouter', 'test-model', 'https://one/v1')
+    assert (limits.context_window, limits.max_output_tokens) == (100000, 8000)
+    assert limits.context_window_source == 'catalog'
+    assert resolve_model_metadata('openrouter', 'test-model', 'https://two/v1').context_window_source == 'fallback'
+    monkeypatch.setenv('HARNESS_CONTEXT_WINDOW', '50000')
+    monkeypatch.setenv('HARNESS_MODEL_LIMITS', json.dumps({
+        'openrouter/test-model': {'context_window': 60000, 'max_output_tokens': 1000},
+    }))
+    limits = resolve_model_metadata('openrouter', 'test-model', 'https://one/v1')
+    assert (limits.context_window, limits.max_output_tokens) == (60000, 1000)
+    assert limits.context_window_source == 'override'
+    assert resolve_model_metadata('groq', 'test-model').context_window == 50000
+
+
+@pytest.mark.parametrize('entry', [
+    {'context_length': True}, {'context_length': -100},
+    {'context_length': '10000'}, {'top_provider': []},
+])
+def test_invalid_catalog_fields_use_clear_fallback(monkeypatch, entry):
+    from harness.providers.model_metadata import record_catalog_limits
+
+    monkeypatch.setattr('harness.providers.model_metadata.CATALOG_LIMITS', {})
+    record_catalog_limits('example', 'test', 'endpoint', entry)
+    limits = resolve_model_metadata('example', 'test', 'endpoint')
+    assert limits.context_window == 32768
+    assert limits.context_window_source == 'fallback'
+
+
+def test_partial_small_catalog_window_reserves_valid_output(monkeypatch):
+    from harness.providers.model_metadata import record_catalog_limits
+
+    monkeypatch.setattr('harness.providers.model_metadata.CATALOG_LIMITS', {})
+    record_catalog_limits('example', 'test', 'endpoint', {'context_length': 2048})
+    limits = resolve_model_metadata('example', 'test', 'endpoint')
+    assert limits.context_window == 2048
+    assert limits.max_output_tokens == 256
+    assert limits.max_output_tokens_source == 'fallback'
+
+
+@pytest.mark.parametrize('override', [
+    {'context_window': 0}, {'max_output_tokens': True},
+    {'context_window': 4000, 'max_output_tokens': 4000},
+])
+def test_invalid_per_model_overrides_fail_explicitly(monkeypatch, override):
+    monkeypatch.setenv('HARNESS_MODEL_LIMITS', json.dumps({'example/test': override}))
+    with pytest.raises(ValueError):
+        resolve_model_metadata('example', 'test')
