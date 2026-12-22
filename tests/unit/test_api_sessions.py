@@ -19,8 +19,11 @@ from harness.types import Message, ToolCall, ToolSpec
 from harness.types.context import ContextSnapshot
 
 
-def session_payload(workspace):
-    return {"provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace)}
+def session_payload(workspace, client):
+    from harness.session_events import workspace_id
+    canonical = Path(workspace).resolve()
+    WorkspaceSettingsStore(client.app.state.sessions.data_root).register(canonical)
+    return {"workspace_id": workspace_id(canonical)}
 
 
 def commit_repo(repo):
@@ -62,9 +65,11 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_
     )
     app = create_app()
     with TestClient(app) as client, ThreadPoolExecutor(max_workers=3) as pool:
-        session_id = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
-        other_id = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
+        session_id = client.post("/sessions", json=session_payload(sample_workspace, client)).json()["id"]
+        other_id = client.post("/sessions", json=session_payload(sample_workspace, client)).json()["id"]
         path = f"/sessions/{session_id}"
+        assert client.patch(path, json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
+        WorkspaceSettingsStore(app.state.transcripts.data_root).save(sample_workspace, WorkspaceSettings())
         stream = pool.submit(client.post, f"{path}/messages", json={"content": "Start"})
         try:
             assert running.wait(timeout=5)
@@ -195,9 +200,10 @@ def test_tool_approval_api_gates_exact_call_and_allows_run_to_continue(
         TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 12345)) as client,
         ThreadPoolExecutor(max_workers=2) as pool,
     ):
-        session = client.post("/sessions", json=session_payload(sample_workspace)).json()
+        session = client.post("/sessions", json=session_payload(sample_workspace, client)).json()
         session_id = session["id"]
-        other_id = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
+        other_id = client.post("/sessions", json=session_payload(sample_workspace, client)).json()["id"]
+        assert client.patch(f"/sessions/{session_id}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
         WorkspaceSettingsStore(app.state.transcripts.data_root).save(
             session["workspace"],
             WorkspaceSettings(tool_approval=ToolApprovalPolicy(mode="selected", tools=["gated"])),
@@ -309,8 +315,9 @@ def test_stream_disconnect_cancels_pending_approval(monkeypatch, sample_workspac
     )
     app = create_app()
     with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
-        session_id = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
+        session_id = client.post("/sessions", json=session_payload(sample_workspace, client)).json()["id"]
         assert client.post("/workspaces", json={"path": str(sample_workspace)}).status_code == 200
+        assert client.patch(f"/sessions/{session_id}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
         path = f"/sessions/{session_id}/messages"
         scope = {
             "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},
@@ -356,12 +363,12 @@ def test_create_session_reopens_from_only_jsonl(sample_workspace) -> None:
     app = create_app()
 
     with TestClient(app) as client:
-        response = client.post("/sessions", json=session_payload(sample_workspace))
+        response = client.post("/sessions", json=session_payload(sample_workspace, client))
         assert response.status_code == 201
         body = response.json()
         assert body["id"]
-        assert body["model"] == DEFAULT_MODEL
-        assert body["provider"] == "deepseek"
+        assert body["model"] is None
+        assert body["provider"] is None
         assert body["workspace"] == str(sample_workspace.resolve())
         assert {"source_repo", "baseline_sha", "context"}.isdisjoint(body)
         assert body["messages"] == []
@@ -369,7 +376,7 @@ def test_create_session_reopens_from_only_jsonl(sample_workspace) -> None:
         assert body["output_tokens"] == 0
         assert body["total_tokens"] == 0
         files = [path for path in app.state.transcripts.data_root.rglob("*") if path.is_file()]
-        assert {path.name for path in files} == {"events.jsonl", "workspace.json", "meta.json"}
+        assert {path.name for path in files} == {"events.jsonl", "workspace.json", "meta.json", "settings.json"}
         events = next(path for path in files if path.name == "events.jsonl")
         assert (events.parent / "blobs").is_dir()
         (events.parent / "meta.json").unlink()  # Replay depends only on events.
@@ -384,7 +391,7 @@ def test_session_context_reports_saved_measurement_and_totals(sample_workspace) 
     app = create_app()
 
     with TestClient(app) as client:
-        created = client.post("/sessions", json=session_payload(sample_workspace)).json()
+        created = client.post("/sessions", json=session_payload(sample_workspace, client)).json()
         url = f"/sessions/{created['id']}/context"
         empty = client.get(url)
         assert empty.status_code == 200
@@ -429,39 +436,38 @@ def test_session_context_reports_saved_measurement_and_totals(sample_workspace) 
 
 def test_explicit_session_selections_survive_other_session_creation(sample_workspace):
     with TestClient(create_app()) as client:
-        first = client.post("/sessions", json={"provider": "openrouter", "model": "example/model:free", "workspace_path": str(sample_workspace)})
+        payload = session_payload(sample_workspace, client)
+        first = client.post("/sessions", json=payload)
         assert first.status_code == 201
         saved = first.json()
-        assert (saved["provider"], saved["model"]) == ("openrouter", "example/model:free")
-
-        second = client.post("/sessions", json=session_payload(sample_workspace))
+        assert (saved["provider"], saved["model"]) == (None, None)
+        selected = client.patch(f"/sessions/{saved['id']}", json={"provider": "openrouter", "model": "example/model:free"})
+        assert selected.status_code == 200
+        assert (selected.json()["provider"], selected.json()["model"]) == ("openrouter", "example/model:free")
+        second = client.post("/sessions", json=payload)
         assert second.status_code == 201
-        assert (second.json()["provider"], second.json()["model"]) == ("deepseek", DEFAULT_MODEL)
-        assert client.get(f"/sessions/{saved['id']}").json() == {**saved, "context": None}
-
-        unsupported = client.post("/sessions", json={"provider": "local", "model": DEFAULT_MODEL, "workspace_path": str(sample_workspace)})
-        assert unsupported.status_code == 422
+        assert (second.json()["provider"], second.json()["model"]) == (None, None)
+        assert (client.get(f"/sessions/{saved['id']}").json()["provider"], client.get(f"/sessions/{saved['id']}").json()["model"]) == ("openrouter", "example/model:free")
+        assert client.patch(f"/sessions/{saved['id']}", json={"provider": "local", "model": DEFAULT_MODEL}).status_code == 422
 
 
 def test_current_session_model_switch_updates_that_session(sample_workspace):
     with TestClient(create_app()) as client:
-        created = client.post("/sessions", json=session_payload(sample_workspace)).json()
+        created = client.post("/sessions", json=session_payload(sample_workspace, client)).json()
+        assert client.patch(f"/sessions/{created['id']}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
         response = client.patch(f"/sessions/{created['id']}", json={"model": "deepseek-v4-pro"})
         assert response.status_code == 200
         assert (response.json()["id"], response.json()["provider"], response.json()["model"]) == (
-            created["id"], created["provider"], "deepseek-v4-pro",
+            created["id"], "deepseek", "deepseek-v4-pro",
         )
         assert client.get(f"/sessions/{created['id']}").json()["model"] == "deepseek-v4-pro"
 
 
-@pytest.mark.parametrize("missing", ["provider", "model", "workspace_path"])
+@pytest.mark.parametrize("missing", ["workspace_id"])
 def test_session_creation_requires_explicit_setup(sample_workspace, missing):
-    body = session_payload(sample_workspace)
-    del body[missing]
     with TestClient(create_app()) as client:
-        response = client.post("/sessions", json=body)
+        response = client.post("/sessions", json={})
         assert response.status_code == 422
-        assert any(error["loc"] == ["body", missing] for error in response.json()["detail"])
 
 
 @pytest.mark.parametrize(("name", "detail"), [
@@ -470,8 +476,8 @@ def test_session_creation_requires_explicit_setup(sample_workspace, missing):
 ])
 def test_create_session_rejects_invalid_workspace(tmp_path: Path, name, detail) -> None:
     (tmp_path / "file.txt").touch()
-    with TestClient(create_app()) as client:
-        response = client.post("/sessions", json=session_payload(tmp_path / name))
+    with TestClient(create_app(), base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
+        response = client.post("/workspaces", json={"path": str(tmp_path / name)})
         assert response.status_code == 400
         assert detail in response.json()["detail"]
 
@@ -486,7 +492,7 @@ def test_workspace_path_search_limits_matches_and_can_include_folders(tmp_path: 
     commit_repo(repo)
 
     with TestClient(create_app()) as client:
-        response = client.post("/sessions", json=session_payload(repo))
+        response = client.post("/sessions", json=session_payload(repo, client))
         assert response.status_code == 201
         session = response.json()
         workspace = Path(session["workspace"])
@@ -518,8 +524,8 @@ def test_workspace_path_search_tracks_live_changes_in_separate_workspaces(tmp_pa
     other = tmp_path / "other"
     other.mkdir()
     with TestClient(create_app()) as client:
-        first = client.post("/sessions", json=session_payload(repo)).json()
-        second = client.post("/sessions", json=session_payload(other)).json()
+        first = client.post("/sessions", json=session_payload(repo, client)).json()
+        second = client.post("/sessions", json=session_payload(other, client)).json()
         first_workspace = Path(first["workspace"])
         first_route = f"/sessions/{first['id']}/files/search"
         second_route = f"/sessions/{second['id']}/files/search"
@@ -562,9 +568,9 @@ def test_delete_session_removes_persisted_history_only(tmp_path: Path) -> None:
     source.write_text("print('keep me')\n")
     app = create_app()
     with TestClient(app) as client:
-        session = client.post("/sessions", json=session_payload(workspace)).json()
+        session = client.post("/sessions", json=session_payload(workspace, client)).json()
         sid = session["id"]
-        survivor = client.post("/sessions", json=session_payload(workspace)).json()["id"]
+        survivor = client.post("/sessions", json=session_payload(workspace, client)).json()["id"]
         transcript = app.state.transcripts.open_session(workspace_root=session["workspace"], session_id=sid)
         message = Message(role=RoleEnum.USER, content="Private conversation")
         transcript.append(SessionEvent(
@@ -590,7 +596,7 @@ def test_delete_session_removes_persisted_history_only(tmp_path: Path) -> None:
 def test_delete_missing_session_returns_404(sample_workspace) -> None:
     with TestClient(create_app()) as client:
         assert client.delete("/sessions/missing").status_code == 404
-        sid = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
+        sid = client.post("/sessions", json=session_payload(sample_workspace, client)).json()["id"]
         assert client.delete(f"/sessions/{sid}").status_code == 204
         assert client.delete(f"/sessions/{sid}").status_code == 404
 
@@ -598,7 +604,7 @@ def test_delete_missing_session_returns_404(sample_workspace) -> None:
 def test_delete_busy_session_is_rejected_until_run_ends(sample_workspace) -> None:
     app = create_app()
     with TestClient(app) as client:
-        sid = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
+        sid = client.post("/sessions", json=session_payload(sample_workspace, client)).json()["id"]
         assert app.state.sessions.reserve_run(sid)
         response = client.delete(f"/sessions/{sid}")
         assert response.status_code == 409
@@ -611,7 +617,7 @@ def test_delete_busy_session_is_rejected_until_run_ends(sample_workspace) -> Non
 def test_delete_before_run_claim_cannot_resurrect_session(monkeypatch, sample_workspace) -> None:
     app = create_app()
     with TestClient(app) as client:
-        sid = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
+        sid = client.post("/sessions", json=session_payload(sample_workspace, client)).json()["id"]
         store = app.state.sessions
         original_reserve_run = store.reserve_run
 
@@ -634,7 +640,7 @@ def test_session_transcripts_use_selected_workspace_and_delete_with_session(tmp_
     repo.mkdir()
     app = create_app()
     with TestClient(app) as client:
-        body = session_payload(repo)
+        body = session_payload(repo, client)
         first = client.post("/sessions", json=body).json()
         second = client.post("/sessions", json=body).json()
         directory = app.state.transcripts.data_root / "workspaces" / workspace_id(repo) / "sessions"
@@ -669,7 +675,7 @@ def test_transcript_write_failure_does_not_create_session_or_change_workspace(tm
     monkeypatch.setattr(Transcript, "append", fail)
     app = create_app()
     with TestClient(app, raise_server_exceptions=False) as client:
-        response = client.post("/sessions", json=session_payload(repo))
+        response = client.post("/sessions", json=session_payload(repo, client))
         assert response.status_code == 500
         assert not list(app.state.transcripts.data_root.rglob("events.jsonl"))
         assert source.read_text() == "keep me"

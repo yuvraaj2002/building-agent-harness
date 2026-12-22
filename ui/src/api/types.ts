@@ -28,7 +28,7 @@ export interface ApiMessage {
 }
 
 export interface ApiSession {
-  provider: string;
+  provider: string | null;
   id: string;
   messages: ApiMessage[];
   created_at: string;

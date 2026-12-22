@@ -9,8 +9,9 @@ from harness.session_events import transcript_store as transcript_storage
 from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsStore
 
 
-def session_payload(workspace):
-    return {"provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace)}
+def session_payload(workspace, client):
+    workspace_id, _ = WorkspaceSettingsStore(client.app.state.sessions.data_root).register(workspace)
+    return {"workspace_id": workspace_id}
 
 
 def local_client(app):
@@ -26,9 +27,9 @@ def test_delete_workspace_preserves_files_and_other_chats(tmp_path):
     other.mkdir()
     app = create_app()
     with local_client(app) as client:
-        first = client.post("/sessions", json=session_payload(workspace)).json()["id"]
-        second = client.post("/sessions", json=session_payload(workspace)).json()["id"]
-        unrelated = client.post("/sessions", json=session_payload(other)).json()["id"]
+        first = client.post("/sessions", json=session_payload(workspace, client)).json()["id"]
+        second = client.post("/sessions", json=session_payload(workspace, client)).json()["id"]
+        unrelated = client.post("/sessions", json=session_payload(other, client)).json()["id"]
         unbound = app.state.sessions.create().id
         first_directory = app.state.sessions.open_transcript(first).path.parent
         second_directory = app.state.sessions.open_transcript(second).path.parent
@@ -57,8 +58,8 @@ def test_individual_chat_delete_preserves_settings_but_workspace_delete_removes_
     app = create_app()
     settings = WorkspaceSettings(disabled_tools=["apply_patch"])
     with local_client(app) as client:
-        first = client.post("/sessions", json=session_payload(workspace)).json()["id"]
-        second = client.post("/sessions", json=session_payload(workspace)).json()["id"]
+        first = client.post("/sessions", json=session_payload(workspace, client)).json()["id"]
+        second = client.post("/sessions", json=session_payload(workspace, client)).json()["id"]
         directory = app.state.sessions.open_transcript(first).path.parents[2]
         settings_store = WorkspaceSettingsStore(app.state.sessions.data_root)
         settings_store.save(workspace, settings)
@@ -71,9 +72,9 @@ def test_individual_chat_delete_preserves_settings_but_workspace_delete_removes_
         assert response.json()["deleted_session_ids"] == [second]
         assert not directory.exists()
         assert client.get(f"/workspaces/{directory.name}/settings").status_code == 404
-        assert client.post("/sessions", json=session_payload(workspace)).is_success
-        assert settings_store.load(workspace) == WorkspaceSettings()
-        assert not (directory / "settings.json").exists()
+        assert client.post("/sessions", json=session_payload(workspace, client)).is_success
+        assert settings_store.load(workspace).tool_approval.mode == "always"
+        assert (directory / "settings.json").exists()
 
 
 @pytest.mark.parametrize("project_state", ["present", "moved", "missing"])
@@ -107,7 +108,7 @@ def test_delete_by_id_after_project_path_is_replaced_by_symlink(tmp_path):
     workspace.mkdir()
     app = create_app()
     with local_client(app) as client:
-        sid = client.post("/sessions", json=session_payload(workspace)).json()["id"]
+        sid = client.post("/sessions", json=session_payload(workspace, client)).json()["id"]
         directory = app.state.sessions.open_transcript(sid).path.parents[2]
         workspace.rename(tmp_path / "moved")
         other = tmp_path / "other"
@@ -238,8 +239,8 @@ def test_delete_workspace_rejects_active_runs_before_any_deletion(tmp_path, miss
     workspace.mkdir()
     app = create_app()
     with local_client(app) as client:
-        first = client.post("/sessions", json=session_payload(workspace)).json()["id"]
-        second = client.post("/sessions", json=session_payload(workspace)).json()["id"]
+        first = client.post("/sessions", json=session_payload(workspace, client)).json()["id"]
+        second = client.post("/sessions", json=session_payload(workspace, client)).json()["id"]
         assert app.state.sessions.reserve_run(second)
         transcript = app.state.sessions.open_transcript(second)
         storage_directory = transcript.path.parents[2]

@@ -115,7 +115,7 @@ class SessionRepository:
         self,
         *,
         model: str | None = None,
-        provider: str = DEFAULT_PROVIDER,
+        provider: str | None = DEFAULT_PROVIDER,
         workspace: str | None = None,
         session_id: str | None = None,
     ) -> Session:

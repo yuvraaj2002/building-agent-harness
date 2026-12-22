@@ -13,16 +13,9 @@ from harness.types.context import ContextSnapshot
 class CreateSessionRequest(BaseModel):
     """Body for POST /sessions."""
 
-    provider: Literal["openrouter", "deepseek", "groq", "ollama"] = Field(
-        description="Provider for this session.",
-    )
-    model: str = Field(min_length=1, max_length=200, description="Provider model ID.")
-    workspace_path: str = Field(min_length=1, max_length=4096, description="Resolved workspace directory.")
+    model_config = ConfigDict(extra="forbid")
 
-    @model_validator(mode="after")
-    def normalize_setup(self):
-        self.model = provider_registry.normalize_model_id(self.provider, self.model.strip())
-        return self
+    workspace_id: str = Field(min_length=1, max_length=128, description="Registered workspace ID.")
 
 
 class CreateMessageRequest(BaseModel):

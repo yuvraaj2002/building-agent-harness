@@ -17,6 +17,7 @@ from harness.api.schemas.sessions import (
 )
 from harness.api.services.session_creation import SessionCreationService
 from harness.api.services.session_execution import SessionExecutionService
+from harness.settings.workspace import WorkspaceSettingsError, WorkspaceSettingsNotFoundError
 from harness.api.store import SessionInUseError, SessionRepository
 from harness.types import Session
 
@@ -72,7 +73,12 @@ def create_session(
     store: SessionRepository = Depends(get_session_store),
 ) -> Session:
     """Create a workspace-bound session and persist its start event."""
-    return session_creation_service.create(body, store)
+    try:
+        return session_creation_service.create(body, store)
+    except WorkspaceSettingsNotFoundError:
+        raise HTTPException(status_code=404, detail="Workspace not found.") from None
+    except WorkspaceSettingsError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/{session_id}", response_model=Session)

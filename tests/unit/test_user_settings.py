@@ -1,3 +1,4 @@
+from harness.settings.workspace import WorkspaceSettingsStore
 import json
 from pathlib import Path
 
@@ -70,7 +71,9 @@ def test_turn_uses_saved_limits(settings_file, monkeypatch, sample_workspace, tm
         def register(workspace):
             response = client.post("/workspaces", json={"path": str(workspace)})
             assert response.status_code == 200
-            return response.json()["id"]
+            sid = response.json()["id"]
+            assert client.patch(f"/sessions/{sid}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
+            return sid
 
         def set_limits(workspace_id, steps, seconds):
             url = f"/workspaces/{workspace_id}/settings"
@@ -79,9 +82,11 @@ def test_turn_uses_saved_limits(settings_file, monkeypatch, sample_workspace, tm
             assert client.put(url, json=settings).status_code == 200
 
         def create_session(workspace):
-            response = client.post("/sessions", json={"provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace)})
+            response = client.post("/sessions", json={"workspace_id": WorkspaceSettingsStore(client.app.state.sessions.data_root).register(workspace)[0]})
             assert response.status_code == 201
-            return response.json()["id"]
+            sid = response.json()["id"]
+            assert client.patch(f"/sessions/{sid}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
+            return sid
 
         workspace_id = register(sample_workspace)
         other_workspace_id = register(other_workspace)

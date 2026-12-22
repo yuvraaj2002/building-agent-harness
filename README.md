@@ -8,7 +8,16 @@ This is a research and engineering project: study each subsystem, implement it, 
 
 ## Status
 
-Early stage. The product requirements and engineering roadmap live in [`AGENT_HARNESS_ENGINEERING_PRD.md`](./AGENT_HARNESS_ENGINEERING_PRD.md).
+Early stage. The product requirements and engineering roadmap live in [`AGENT_HARNESS_ENGINEERING_PRD.md`](./docs/AGENT_HARNESS_ENGINEERING_PRD.md).
+
+### Completed: workspace-level APIs
+
+- [x] `POST /workspaces` — validate and register a project folder, return its workspace ID, and initialize settings.
+- [x] `GET /workspaces/{workspace_id}/settings` — retrieve saved workspace settings.
+- [x] `PUT /workspaces/{workspace_id}/settings` — replace run limits, disabled tools, and tool-approval settings.
+- [x] `DELETE /workspaces/{workspace_id}` — remove all Harness-owned workspace data, including settings and sessions, without touching project files; block deletion during active runs.
+
+See [Workspace setup](#workspace-setup) for behavior and the [Scalar API reference](http://127.0.0.1:8000/scalar) to test the endpoints.
 
 ## Goals
 
@@ -64,7 +73,7 @@ FastAPI generates the reference from the running backend's OpenAPI schema.
 
 | Document | Description |
 |---|---|
-| [AGENT_HARNESS_ENGINEERING_PRD.md](./AGENT_HARNESS_ENGINEERING_PRD.md) | Product requirements and first-principles engineering roadmap |
+| [AGENT_HARNESS_ENGINEERING_PRD.md](./docs/AGENT_HARNESS_ENGINEERING_PRD.md) | Product requirements and first-principles engineering roadmap |
 
 ## License
 

@@ -77,15 +77,11 @@ export interface SessionOptions {
   model: string;
 }
 
-export async function createSession(opts: SessionOptions): Promise<ApiSession> {
+export async function createSession(workspaceId: string): Promise<ApiSession> {
   const response = await fetch(`${API_BASE}/sessions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      workspace_path: opts.workspace_path,
-      provider: opts.provider,
-      model: opts.model,
-    }),
+    body: JSON.stringify({ workspace_id: workspaceId }),
   });
   if (!response.ok) throw new Error(await parseError(response));
   return (await response.json()) as ApiSession;

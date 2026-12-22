@@ -8,6 +8,12 @@ from harness.api.app import create_app
 from harness.api.runtime_factory import build_runtime_for_session
 from harness.providers import DEFAULT_MODEL
 from harness.types import ToolCall
+from harness.settings.workspace import WorkspaceSettingsStore
+
+
+def session_payload(client, workspace):
+    workspace_id, _ = WorkspaceSettingsStore(client.app.state.sessions.data_root).register(workspace)
+    return {"workspace_id": workspace_id}
 
 
 def git(workspace, *args):
@@ -31,13 +37,14 @@ def test_direct_session_reads_and_edits_live_workspace(tmp_path, has_git):
 
     app = create_app()
     with TestClient(app) as client:
-        response = client.post("/sessions", json={"provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace)})
+        response = client.post("/sessions", json=session_payload(client, workspace))
         assert response.status_code == 201
         body = response.json()
         assert body["workspace"] == str(workspace.resolve())
         if has_git:
             assert git(workspace, "worktree", "list", "--porcelain") == worktrees
 
+        assert client.patch(f"/sessions/{body['id']}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
         session = app.state.sessions.get(body["id"])
         _, model, registry = build_runtime_for_session(session)
         try:
@@ -69,9 +76,7 @@ def test_workspace_files_lists_recursive_files_from_workspace_root(tmp_path):
     (workspace / "src" / "util.py").write_text("util")
 
     with TestClient(create_app()) as client:
-        response = client.post("/sessions", json={
-            "provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace),
-        })
+        response = client.post("/sessions", json=session_payload(client, workspace))
         session_id = response.json()["id"]
         page = client.get(f"/sessions/{session_id}/files", params={"offset": 0}).json()
 
@@ -81,9 +86,7 @@ def test_workspace_files_lists_recursive_files_from_workspace_root(tmp_path):
     }
 
     with TestClient(create_app()) as client:
-        response = client.post("/sessions", json={
-            "provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace),
-        })
+        response = client.post("/sessions", json=session_payload(client, workspace))
         session_id = response.json()["id"]
         scoped = client.get(f"/sessions/{session_id}/files", params={"path": "src"}).json()
 
@@ -92,9 +95,7 @@ def test_workspace_files_lists_recursive_files_from_workspace_root(tmp_path):
 
 def test_session_response_omits_managed_worktree_metadata(sample_workspace):
     with TestClient(create_app()) as client:
-        response = client.post("/sessions", json={
-            "provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(sample_workspace),
-        })
+        response = client.post("/sessions", json=session_payload(client, sample_workspace))
         assert response.status_code == 201
         assert {"source_repo", "baseline_sha"}.isdisjoint(response.json())
 
@@ -126,7 +127,7 @@ def image_workspace(tmp_path):
 
 
 def _image_session(client, workspace):
-    created = client.post("/sessions", json={"provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace)})
+    created = client.post("/sessions", json=session_payload(client, workspace))
     assert created.status_code == 201
     return created.json()["id"], Path(created.json()["workspace"])
 

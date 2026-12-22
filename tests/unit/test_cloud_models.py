@@ -1,3 +1,4 @@
+from harness.settings.workspace import WorkspaceSettingsStore
 import json
 
 import httpx
@@ -140,9 +141,10 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
             original_init(self, client=upstream, **kwargs)
         monkeypatch.setattr(adapter, "__init__", use_fixture)
         with TestClient(create_app()) as client:
-            created = client.post("/sessions", json={"provider": adapter.provider, "model": model, "workspace_path": str(sample_workspace)})
+            created = client.post("/sessions", json={"workspace_id": WorkspaceSettingsStore(client.app.state.sessions.data_root).register(sample_workspace)[0]})
             assert created.status_code == 201, created.text
             path = "/sessions/" + created.json()["id"]
+            assert client.patch(path, json={"provider": adapter.provider, "model": model}).status_code == 200
             response = client.post(f"{path}/messages", json={"content": "Echo both values."})
             assert '"delta": "All "' in response.text
             assert response.text.count('event: thinking\ndata: {"delta": "visible thinking"}') == 2
@@ -157,6 +159,7 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
             assert public["context"]["count_source"] == "provider_reported_usage"
             assert "visible thinking" not in json.dumps(public)
             assert "opaque replay" not in json.dumps(public)
+            assert client.patch(path, json={"provider": adapter.provider, "model": model}).status_code == 200
             response = client.post(f"{path}/messages", json={"content": "Continue."})
             assert '"status": "ok"' in response.text
             replayed = [item for item in requests[2]["messages"] if item["role"] == "assistant"]

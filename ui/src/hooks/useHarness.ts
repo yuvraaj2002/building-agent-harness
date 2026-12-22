@@ -102,6 +102,7 @@ export function useHarness() {
   const controllers = useRef(new Map<string, AbortController>());
   const [connectedSessions, setConnectedSessions] = useState<Set<string>>(() => new Set());
   const thinking = useRef(new Map<string, string>());
+  const unconfiguredSessions = useRef(new Set<string>());
 
   useEffect(() => {
     let alive = true;
@@ -431,14 +432,21 @@ export function useHarness() {
   }, []);
 
   const newSession = useCallback(async (options: SessionOptions) => {
-    const workspace = await registerWorkspace(options.workspace_path);
-    rememberWorkspace(workspace.path, workspace.id);
-    const session = mapApiSession(await createSession({ ...options, workspace_path: workspace.path }));
+    const workspaceId = workspaceIds.get(options.workspace_path)
+      ?? (await registerWorkspace(options.workspace_path)).id;
+    rememberWorkspace(options.workspace_path, workspaceId);
+    const created = await createSession(workspaceId);
+    const session = {
+      ...mapApiSession(created),
+      provider: options.provider,
+      model: options.model,
+    };
+    unconfiguredSessions.current.add(session.id);
     setSessions((previous) => [session, ...previous]);
     setActiveId(session.id);
     setError(null);
-    return workspace.path;
-  }, [rememberWorkspace]);
+    return options.workspace_path;
+  }, [rememberWorkspace, workspaceIds]);
 
   const changeSessionModel = useCallback(async (sid: string, model: string, provider?: KeyProvider) => {
     try {
@@ -531,6 +539,12 @@ export function useHarness() {
       let beforeCompaction: number | undefined;
       let summaryReady = false;
       try {
+        // New backend sessions are deliberately unconfigured; persist the UI's
+        // selected model only when the user actually starts a turn.
+        if (unconfiguredSessions.current.has(sid)) {
+          await updateSessionModel(sid, session.model, session.provider as KeyProvider);
+          unconfiguredSessions.current.delete(sid);
+        }
         await postMessageStream(sid, text, {
           signal: controller.signal,
           skillNames,

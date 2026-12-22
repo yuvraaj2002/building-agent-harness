@@ -410,7 +410,7 @@ def test_registration_reports_unborn_and_detached_git_worktrees(sample_workspace
 
 def _create_chat(client, workspace):
     response = client.post("/sessions", json={
-        "provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(workspace),
+        "workspace_id": WorkspaceSettingsStore(client.app.state.sessions.data_root).register(workspace)[0],
     })
     assert response.status_code == 201
     return f"/sessions/{response.json()['id']}"

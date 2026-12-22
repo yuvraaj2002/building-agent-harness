@@ -26,9 +26,9 @@ class Session(BaseModel):
         default_factory=_utc_now,
         description="UTC time of the last message append or metadata change.",
     )
-    provider: str = Field(
+    provider: str | None = Field(
         default="openrouter",
-        description="Provider integration selected for subsequent model calls.",
+        description="Provider integration selected for subsequent model calls, if configured.",
     )
     model: str | None = Field(
         default=None,

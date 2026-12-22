@@ -1,3 +1,4 @@
+from harness.settings.workspace import WorkspaceSettingsStore
 import subprocess
 
 from fastapi.testclient import TestClient
@@ -56,7 +57,7 @@ def test_changes_endpoint_resolves_session_workspace(tmp_path):
     git(root, "init")
     (root / "new.py").write_text("new")
     with TestClient(create_app()) as client:
-        session_id = client.post("/sessions", json={"provider": "deepseek", "model": DEFAULT_MODEL, "workspace_path": str(root)}).json()["id"]
+        session_id = client.post("/sessions", json={"workspace_id": WorkspaceSettingsStore(client.app.state.sessions.data_root).register(root)[0]}).json()["id"]
         response = client.get(f"/sessions/{session_id}/files/changes")
         assert response.status_code == 200
         assert response.json()["changes"] == [{"path": "new.py", "status": "untracked"}]

@@ -141,8 +141,58 @@ class WorkspaceSettingsStore:
             settings = self._read(path)
             if settings is None:
                 raise WorkspaceSettingsError(f"Workspace settings disappeared after publication at {path}")
-        # The shared transcript namespace is keyed by workspace_id(canonical_path).
+        canonical = Path(workspace_root).expanduser().resolve(strict=True)
+        self._publish_metadata(path.parent, canonical)
+        if self.resolve_by_id(path.parent.name) != canonical:
+            raise WorkspaceSettingsError(f"Workspace metadata does not match {canonical}")
         return path.parent.name, settings
+
+    def _publish_metadata(self, directory: Path, canonical: Path) -> None:
+        metadata = directory / "workspace.json"
+        try:
+            self._check_directories(directory / "settings.json")
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, prefix=".workspace-", delete=False) as file:
+                temporary = Path(file.name)
+                try:
+                    json.dump({"path": str(canonical)}, file)
+                    file.write("\n")
+                    file.flush()
+                    os.fsync(file.fileno())
+                except BaseException:
+                    temporary.unlink(missing_ok=True)
+                    raise
+            try:
+                try:
+                    os.link(temporary, metadata)
+                except FileExistsError:
+                    pass
+            finally:
+                temporary.unlink(missing_ok=True)
+        except (OSError, ValueError) as exc:
+            raise WorkspaceSettingsError(f"Could not publish workspace metadata at {metadata}: {exc}") from exc
+
+    def resolve_by_id(self, workspace_id: str) -> Path:
+        """Resolve a registered ID only from validated app-owned metadata."""
+        self.load_by_id(workspace_id)
+        metadata = self._path_for_id(workspace_id).parent / "workspace.json"
+        try:
+            self._check_directories(metadata)
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            with os.fdopen(os.open(metadata, flags), encoding="utf-8") as file:
+                if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                    raise ValueError("metadata is not a regular file")
+                data = json.load(file)
+            value = data["path"]
+            if not isinstance(value, str) or not value or not Path(value).is_absolute():
+                raise ValueError("invalid workspace path")
+            canonical = Path(value)
+            if workspace_storage_directory(self.data_root, canonical).name != workspace_id:
+                raise ValueError("workspace path does not match its ID")
+            if canonical != canonical.resolve():
+                raise ValueError("workspace path is not canonical")
+            return canonical
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            raise WorkspaceSettingsError(f"Invalid or missing workspace metadata at {metadata}: {exc}") from exc
 
     def load_by_id(self, workspace_id: str) -> WorkspaceSettings:
         settings = self._read(self._path_for_id(workspace_id))

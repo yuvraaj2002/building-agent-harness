@@ -1,3 +1,4 @@
+from harness.settings.workspace import WorkspaceSettingsStore
 import httpx
 import pytest
 
@@ -149,9 +150,10 @@ def test_text_compaction_endpoint_persists_summary_and_continues(monkeypatch, tm
         monkeypatch.setattr(DeepSeekAdapter, "__init__", init)
         with TestClient(create_app()) as client:
             created = client.post("/sessions", json={
-                "provider": "deepseek", "model": "deepseek-flash", "workspace_path": str(sample_workspace),
+                "workspace_id": WorkspaceSettingsStore(client.app.state.sessions.data_root).register(sample_workspace)[0],
             })
             assert created.status_code == 201
+            assert client.patch(f"/sessions/{created.json()['id']}", json={"provider": "deepseek", "model": "deepseek-flash"}).status_code == 200
             route = f'/sessions/{created.json()["id"]}'
             response = client.post(f"{route}/messages", json={"content": "Fix the parser"})
             assert '"status": "ok"' in response.text
