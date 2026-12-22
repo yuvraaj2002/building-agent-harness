@@ -5,8 +5,8 @@ possible additions; it does not commit us to implementing every capability.
 
 ## Available tools
 
-`ToolRegistry.from_workspace()` registers the tools below. Without a workspace,
-the registry is empty. Git tools require `git_enabled=True`; editing requires
+`ToolRegistry.with_workspace_tools(workspace)` creates a registry with the tools
+below. Without a workspace, the registry is empty. Git tools require `git_enabled=True`; editing requires
 `allow_edits=True`. The API sets these flags based on workspace availability and
 whether the workspace is a Git work tree.
 

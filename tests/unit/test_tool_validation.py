@@ -3,8 +3,13 @@ from unittest.mock import Mock
 import pytest
 from jsonschema.exceptions import SchemaError
 
-from harness.tools import ToolRegistry, from_workspace
+from harness.tools import ToolRegistry
 from harness.types import ToolCall, ToolSpec
+
+
+@pytest.fixture
+def workspace_specs(tmp_path):
+    return {spec.name: spec for spec in ToolRegistry.with_workspace_tools(tmp_path).specs()}
 
 
 @pytest.mark.parametrize(('name', 'arguments'), [
@@ -42,8 +47,8 @@ from harness.types import ToolCall, ToolSpec
     ('read_file', {'path': 'a', 'unexpected': True}),
     ('search_files', {'pattern': 'x', 'unexpected': True}),
 ])
-def test_invalid_arguments_never_reach_handler(tmp_path, name, arguments):
-    spec = from_workspace(tmp_path).get(name)
+def test_invalid_arguments_never_reach_handler(workspace_specs, name, arguments):
+    spec = workspace_specs[name]
     handler = Mock(side_effect=AssertionError('handler must not run'))
     registry = ToolRegistry()
     registry.register(ToolSpec(name, spec.description, spec.parameters, handler))
@@ -73,8 +78,8 @@ def test_invalid_arguments_never_reach_handler(tmp_path, name, arguments):
     ('search_files', {'pattern': 'x', 'max_matches': 1}),
     ('search_files', {'pattern': 'x', 'max_matches': 50}),
 ])
-def test_valid_arguments_reach_handler_unchanged(tmp_path, name, arguments):
-    spec = from_workspace(tmp_path).get(name)
+def test_valid_arguments_reach_handler_unchanged(workspace_specs, name, arguments):
+    spec = workspace_specs[name]
     handler = Mock(return_value='ok')
     registry = ToolRegistry()
     registry.register(ToolSpec(name, spec.description, spec.parameters, handler))

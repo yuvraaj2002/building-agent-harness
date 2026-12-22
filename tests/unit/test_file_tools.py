@@ -6,12 +6,15 @@ from harness.types import ToolCall
 
 def test_default_registry_without_workspace_is_empty() -> None:
     registry = from_workspace()
-    assert registry.names() == []
+    assert registry.specs() == []
 
 
 def test_default_registry_with_workspace_registers_file_tools(tmp_path: Path) -> None:
     registry = from_workspace(workspace=tmp_path)
-    assert registry.names() == ["git_diff", "git_log", "git_show", "git_status", "glob_files", "list_files", "read_file", "read_files", "search_files"]
+    assert [spec.name for spec in registry.specs()] == [
+        "git_diff", "git_log", "git_show", "git_status", "glob_files",
+        "list_files", "read_file", "read_files", "search_files",
+    ]
 
 
 def test_list_files_lists_workspace_entries(sample_workspace: Path) -> None:

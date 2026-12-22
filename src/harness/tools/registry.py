@@ -98,39 +98,29 @@ class ToolRegistry:
         return ToolResult(tool_call_id=tool_call.id, result=result)
 
     @classmethod
-    def from_workspace(
+    def with_workspace_tools(
         cls, workspace: Path | None = None, *, allow_edits: bool = False, git_enabled: bool = True,
     ) -> Self:
-        """Build workspace tools with optional edits."""
+        """Create a registry with the enabled built-in tools for a workspace."""
+        # Create the object of tool registry class
         registry = cls()
 
         if workspace is None:
             return registry
 
+        # Get the workspace absolute path
         root = workspace.resolve()
         if not root.is_dir():
             raise ValueError(f"workspace is not a directory: {root}")
 
-        specs = cls._file_tool_specs(root)
-        if git_enabled:
-            specs.extend(cls._git_tool_specs(root))
-        if allow_edits:
-            specs.append(cls._patch_tool_spec(root))
-
-        for spec in specs:
-            registry.register(spec)
-        return registry
-
-    # Load tool implementations only when building a workspace registry.
-    @staticmethod
-    def _file_tool_specs(root: Path) -> list[ToolSpec]:
+        # Load tool implementations only when building a workspace registry.
         from harness.tools.glob_files import GLOB_FILES_PARAMETERS, make_glob_files
         from harness.tools.list_files import LIST_FILES_PARAMETERS, make_list_files
         from harness.tools.read_file import READ_FILE_PARAMETERS, make_read_file
         from harness.tools.read_files import READ_FILES_PARAMETERS, make_read_files
         from harness.tools.search_files import SEARCH_FILES_PARAMETERS, make_search_files
 
-        return [
+        specs = [
             ToolSpec(
                 name="glob_files",
                 description=(
@@ -184,60 +174,65 @@ class ToolRegistry:
             ),
         ]
 
-    @staticmethod
-    def _git_tool_specs(root: Path) -> list[ToolSpec]:
-        from harness.tools.git_diff import GIT_DIFF_PARAMETERS, make_git_diff
-        from harness.tools.git_log import GIT_LOG_PARAMETERS, make_git_log
-        from harness.tools.git_show import GIT_SHOW_PARAMETERS, make_git_show
-        from harness.tools.git_status import GIT_STATUS_PARAMETERS, make_git_status
+        if git_enabled:
+            from harness.tools.git_diff import GIT_DIFF_PARAMETERS, make_git_diff
+            from harness.tools.git_log import GIT_LOG_PARAMETERS, make_git_log
+            from harness.tools.git_show import GIT_SHOW_PARAMETERS, make_git_show
+            from harness.tools.git_status import GIT_STATUS_PARAMETERS, make_git_status
 
-        return [
-            ToolSpec(
-                name="git_log",
-                description=(
-                    "Browse recent workspace commits or history for a relative path. "
-                    "Returns commit IDs for git_show. Paginate with next_offset."
+            specs.extend([
+                ToolSpec(
+                    name="git_log",
+                    description=(
+                        "Browse recent workspace commits or history for a relative path. "
+                        "Returns commit IDs for git_show. Paginate with next_offset."
+                    ),
+                    parameters=GIT_LOG_PARAMETERS,
+                    handler=make_git_log(root),
                 ),
-                parameters=GIT_LOG_PARAMETERS,
-                handler=make_git_log(root),
-            ),
-            ToolSpec(
-                name="git_diff",
-                description=(
-                    "Show git diff for the workspace (unstaged by default, or staged). "
-                    "Requires the workspace to be inside a git work tree. "
-                    "Gather change evidence for code review and bug investigation."
+                ToolSpec(
+                    name="git_diff",
+                    description=(
+                        "Show git diff for the workspace (unstaged by default, or staged). "
+                        "Requires the workspace to be inside a git work tree. "
+                        "Gather change evidence for code review and bug investigation."
+                    ),
+                    parameters=GIT_DIFF_PARAMETERS,
+                    handler=make_git_diff(root),
                 ),
-                parameters=GIT_DIFF_PARAMETERS,
-                handler=make_git_diff(root),
-            ),
-            ToolSpec(
-                name="git_status",
-                description=(
-                    "List staged, unstaged, and untracked paths in the workspace. "
-                    "Narrow path if the result is truncated."
+                ToolSpec(
+                    name="git_status",
+                    description=(
+                        "List staged, unstaged, and untracked paths in the workspace. "
+                        "Narrow path if the result is truncated."
+                    ),
+                    parameters=GIT_STATUS_PARAMETERS,
+                    handler=make_git_status(root),
                 ),
-                parameters=GIT_STATUS_PARAMETERS,
-                handler=make_git_status(root),
-            ),
-            ToolSpec(
-                name="git_show",
-                description=(
-                    "Inspect a commit and its workspace-scoped patch, or read a tracked text file "
-                    "at HEAD or a commit ID. Use git_diff for current uncommitted changes."
+                ToolSpec(
+                    name="git_show",
+                    description=(
+                        "Inspect a commit and its workspace-scoped patch, or read a tracked text file "
+                        "at HEAD or a commit ID. Use git_diff for current uncommitted changes."
+                    ),
+                    parameters=GIT_SHOW_PARAMETERS,
+                    handler=make_git_show(root),
                 ),
-                parameters=GIT_SHOW_PARAMETERS,
-                handler=make_git_show(root),
-            ),
-        ]
+            ])
 
-    @staticmethod
-    def _patch_tool_spec(root: Path) -> ToolSpec:
-        from harness.tools.apply_patch import APPLY_PATCH_PARAMETERS, make_apply_patch
+        if allow_edits:
+            from harness.tools.apply_patch import APPLY_PATCH_PARAMETERS, make_apply_patch
 
-        return ToolSpec(
-            name="apply_patch",
-            description="Apply a unified diff to create, update, or delete workspace text files.",
-            parameters=APPLY_PATCH_PARAMETERS,
-            handler=make_apply_patch(root),
-        )
+            specs.append(ToolSpec(
+                name="apply_patch",
+                description="Apply a unified diff to create, update, or delete workspace text files.",
+                parameters=APPLY_PATCH_PARAMETERS,
+                handler=make_apply_patch(root),
+            ))
+
+        for spec in specs:
+            registry.register(spec)
+        return registry
+
+    # Keep the original entry point for existing callers.
+    from_workspace = with_workspace_tools

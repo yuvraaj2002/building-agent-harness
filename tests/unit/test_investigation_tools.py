@@ -83,13 +83,20 @@ def test_schema_bounds(workspace, name, args):
     assert invoke(ToolRegistry.from_workspace(workspace), name, **args).error_code == "invalid_arguments"
 
 
-def test_registry_gates(workspace):
-    assert ToolRegistry.from_workspace().names() == []
-    registry = ToolRegistry.from_workspace(workspace, git_enabled=False)
-    assert "read_files" in registry.names()
-    assert "glob_files" in registry.names()
-    assert "git_log" not in registry.names()
-    assert "apply_patch" not in registry.names()
+def test_registry_without_workspace_is_empty():
+    assert ToolRegistry.with_workspace_tools(allow_edits=True).specs() == []
+
+
+@pytest.mark.parametrize("git_enabled", [False, True])
+@pytest.mark.parametrize("allow_edits", [False, True])
+def test_registry_gates(workspace, git_enabled, allow_edits):
+    registry = ToolRegistry.with_workspace_tools(workspace, git_enabled=git_enabled, allow_edits=allow_edits)
+    expected = {"glob_files", "list_files", "read_file", "read_files", "search_files"}
+    if git_enabled:
+        expected.update({"git_diff", "git_log", "git_show", "git_status"})
+    if allow_edits:
+        expected.add("apply_patch")
+    assert {spec.name for spec in registry.specs()} == expected
 
 
 def test_git_history_pagination(workspace):
