@@ -65,6 +65,8 @@ export type SseEventName =
   | "thinking"
   | "tool_call"
   | "tool_result"
+  | "tool_approval_requested"
+  | "tool_approval_resolved"
   | "assistant"
   | "done"
   | "error";
@@ -72,6 +74,29 @@ export type SseEventName =
 export interface SseEvent {
   event: SseEventName | string;
   data: Record<string, unknown>;
+}
+
+export type ToolApprovalDecision = "approve" | "deny";
+
+export interface WorkspaceSettings {
+  disabled_tools: string[];
+  tool_approval: {
+    mode: "never" | "always" | "selected";
+    tools: string[];
+  };
+  agent: {
+    max_steps: number;
+    max_run_seconds: number;
+  };
+}
+
+export interface RegisteredWorkspace {
+  id: string;
+  path: string;
+  git_available: boolean;
+  is_git_repo: boolean;
+  branch: string | null;
+  settings: WorkspaceSettings;
 }
 
 export interface ModelContext {

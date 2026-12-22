@@ -9,6 +9,7 @@ import {
   postMessageStream,
   postSteer,
   mutateSteer,
+  registerWorkspace,
   updateSessionModel,
   type KeyProvider,
   type SessionOptions,
@@ -19,7 +20,7 @@ import {
   optimisticUserMessage,
   stripLeakedThinking,
 } from "../api/map";
-import { readPreferences, uid } from "../config";
+import { uid } from "../config";
 import type {
   ContextSnapshot,
   Message,
@@ -29,6 +30,7 @@ import type {
   ToolCall,
 } from "../types";
 import type { ApiMessage, SseEvent } from "../api/types";
+import { useToolApprovals } from "./useToolApprovals";
 
 type SteerStatus = "Sending" | "Pending" | "Saving…" | "Deleting…" | "Unsent" | "Delivery unknown";
 
@@ -54,7 +56,7 @@ interface SteeringRun {
 
 const HISTORY_KEY = "harness.chats.v2";
 const ACTIVE_KEY = "harness.active-chat.v2";
-function readHistory(): { id: string; title: string }[] {
+function readHistory(): { id: string; title: string; workspaceId?: string }[] {
   try {
     const saved: unknown = JSON.parse(
       localStorage.getItem(HISTORY_KEY) || "[]",
@@ -89,10 +91,12 @@ export function useHarness() {
   >(null);
 
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [workspaceIds, setWorkspaceIds] = useState<Map<string, string>>(() => new Map());
   const [activeId, setActiveId] = useState("");
   const [runs, setRuns] = useState<Record<string, RunState | undefined>>({});
   const [steers, setSteers] = useState<Record<string, SteerDisplay | undefined>>({});
   const steeringRuns = useRef(new Map<string, SteeringRun>());
+  const { approvals, applyApprovalEvent, clearApproval, decideApproval } = useToolApprovals();
   const [booting, setBooting] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const controllers = useRef(new Map<string, AbortController>());
@@ -109,19 +113,16 @@ export function useHarness() {
             mapApiSession(await getSession(s.id), s.title),
           ),
         );
-        let chats = loaded.flatMap((result) =>
-          result.status === "fulfilled" ? [result.value] : [],
-        );
-        if (!chats.length) {
-          const preferences = readPreferences();
-          if (preferences.repo) {
-            chats = [mapApiSession(await createSession({
-              workspace_path: preferences.repo,
-              provider: preferences.provider as KeyProvider,
-              model: preferences.model,
-            }))];
+        const restoredIds = new Map<string, string>();
+        const chats = loaded.flatMap((result, index) => {
+          if (result.status !== "fulfilled") return [];
+          const chat = result.value;
+          const id = saved[index].workspaceId;
+          if (chat.workspace && typeof id === "string" && /^[0-9a-f]{64}$/.test(id)) {
+            restoredIds.set(chat.workspace, id);
           }
-        }
+          return [chat];
+        });
         if (alive) {
           let remembered = "";
           try {
@@ -130,6 +131,7 @@ export function useHarness() {
             /* optional */
           }
           setSessions(chats);
+          setWorkspaceIds(restoredIds);
           setActiveId(chats.find((chat) => chat.id === remembered)?.id || chats[0]?.id || "");
           setError(null);
         }
@@ -149,12 +151,14 @@ export function useHarness() {
     try {
       localStorage.setItem(
         HISTORY_KEY,
-        JSON.stringify(sessions.map(({ id, title }) => ({ id, title }))),
+        JSON.stringify(sessions.map(({ id, title, workspace }) => ({
+          id, title, workspaceId: workspace ? workspaceIds.get(workspace) : undefined,
+        }))),
       );
     } catch {
       /* Browsing without storage still supports live sessions. */
     }
-  }, [sessions, booting]);
+  }, [sessions, workspaceIds, booting]);
 
   useEffect(() => {
     if (booting) return;
@@ -200,6 +204,10 @@ export function useHarness() {
         }));
         return;
       }
+      if (event.event === "tool_approval_requested" || event.event === "tool_approval_resolved") {
+        applyApprovalEvent(sid, steeringRuns.current.get(sid)?.id, event);
+        return;
+      }
       if (event.event === "user_message" && data.source === "steer") {
         const run = steeringRuns.current.get(sid);
         const [message] = mapApiMessages([data.message as ApiMessage]);
@@ -223,6 +231,7 @@ export function useHarness() {
         return;
       }
       if (event.event === "done") {
+        clearApproval(sid);
         const run = steeringRuns.current.get(sid);
         steeringRuns.current.delete(sid);
         const submission = run?.submission;
@@ -405,6 +414,7 @@ export function useHarness() {
         });
       }
       if (event.event === "error") {
+        clearApproval(sid);
         append(sid, {
           id: uid(),
           role: "system",
@@ -413,21 +423,22 @@ export function useHarness() {
         });
       }
     },
-    [append, updateMessages],
+    [append, applyApprovalEvent, clearApproval, updateMessages],
   );
 
-  const newSession = useCallback(async (options: SessionOptions) => {
-    setError(null);
-    try {
-      const session = mapApiSession(await createSession(options));
-      setSessions((previous) => [session, ...previous]);
-      setActiveId(session.id);
-      return true;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      return false;
-    }
+  const rememberWorkspace = useCallback((path: string, id: string) => {
+    setWorkspaceIds(previous => previous.get(path) === id ? previous : new Map(previous).set(path, id));
   }, []);
+
+  const newSession = useCallback(async (options: SessionOptions) => {
+    const workspace = await registerWorkspace(options.workspace_path);
+    rememberWorkspace(workspace.path, workspace.id);
+    const session = mapApiSession(await createSession({ ...options, workspace_path: workspace.path }));
+    setSessions((previous) => [session, ...previous]);
+    setActiveId(session.id);
+    setError(null);
+    return workspace.path;
+  }, [rememberWorkspace]);
 
   const changeSessionModel = useCallback(async (sid: string, model: string, provider?: KeyProvider) => {
     try {
@@ -516,7 +527,7 @@ export function useHarness() {
         ...previous,
         [sid]: { startedAt, phase: "thinking", step: 1 },
       }));
-      const streamed: SseEvent[] = [];
+      const streamErrors: string[] = [];
       let beforeCompaction: number | undefined;
       let summaryReady = false;
       try {
@@ -526,7 +537,8 @@ export function useHarness() {
           provider: session.provider,
           model: session.model,
           onEvent: (event) => {
-            streamed.push(event);
+            if (controller.signal.aborted) return;
+            if (event.event === "error") streamErrors.push(String(event.data.message ?? "The run failed."));
             if (event.event === "compaction_required") {
               beforeCompaction = Number(event.data.input_tokens);
               summaryReady = false;
@@ -540,6 +552,7 @@ export function useHarness() {
             applyEvent(sid, event, startedAt);
           },
         });
+        clearApproval(sid);
         // Hydrate persisted budget metadata and actual results; retain thinking,
         // which the current API does not persist.
         const api = await getSession(sid);
@@ -560,11 +573,11 @@ export function useHarness() {
                 : m,
             );
             // Provider/stream failures are not necessarily part of the persisted history.
-            for (const event of streamed.filter((e) => e.event === "error"))
+            for (const message of streamErrors)
               messages.push({
                 id: uid(),
                 role: "system",
-                content: String(event.data.message),
+                content: message,
                 created_at: Date.now(),
               });
             return { ...mapped, messages };
@@ -583,6 +596,7 @@ export function useHarness() {
           created_at: Date.now(),
         });
       } finally {
+        clearApproval(sid);
         controllers.current.delete(sid);
         setConnectedSessions(current => {
           const next = new Set(current);
@@ -602,7 +616,7 @@ export function useHarness() {
         );
       }
     },
-    [activeId, sessions, append, applyEvent, updateMessages],
+    [activeId, sessions, append, applyEvent, clearApproval, updateMessages],
   );
 
   const steer = (sid: string, text: string): boolean => {
@@ -730,12 +744,13 @@ export function useHarness() {
       }
       return true;
     },
-    [activeId, sessions, newSession],
+    [activeId, sessions],
   );
 
   const disconnect = useCallback(() => {
     controllers.current.get(activeId)?.abort();
-  }, [activeId]);
+    clearApproval(activeId);
+  }, [activeId, clearApproval]);
   const removeWorkspace = useCallback(async (path: string): Promise<boolean> => {
     const localIds = sessions.filter((item) => item.workspace === path).map((item) => item.id);
     if (localIds.some((id) => controllers.current.has(id))) {
@@ -758,13 +773,17 @@ export function useHarness() {
       setError(err instanceof Error ? err.message : String(err));
       return false;
     }
-  }, [activeId, sessions, newSession]);
+  }, [activeId, sessions]);
 
   return {
     sessions,
+    workspaceIds,
+    rememberWorkspace,
     activeSession: sessions.find((s) => s.id === activeId),
     runs,
     activeRun: runs[activeId],
+    activeApproval: approvals.get(activeId),
+    decideApproval,
     canDisconnect: connectedSessions.has(activeId),
     booting,
     error,

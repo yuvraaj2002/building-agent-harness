@@ -9,9 +9,9 @@ export function WelcomeScreen({ booting, onStart }: {
     <section className="onboarding" aria-labelledby="welcome-title">
       <Landscape />
       <h1 id="welcome-title">Open a workspace</h1>
-      <p>Choose a local Git repository. Chats use the repository directly.</p>
+      <p>Choose a local folder to use as your workspace.</p>
       <button className="primary-button" onClick={onStart} disabled={booting}>
-        <FolderOpen size={17} /> {booting ? "Connecting…" : "Choose repository"}
+        <FolderOpen size={17} /> {booting ? "Connecting…" : "Choose folder"}
       </button>
     </section>
   );

@@ -310,9 +310,7 @@ def test_stream_disconnect_cancels_pending_approval(monkeypatch, sample_workspac
     app = create_app()
     with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
         session_id = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
-        assert client.put(
-            "/workspaces/settings", params={"path": str(sample_workspace)}, json={"tool_approval": {"mode": "always"}},
-        ).status_code == 200
+        assert client.post("/workspaces", json={"path": str(sample_workspace)}).status_code == 200
         path = f"/sessions/{session_id}/messages"
         scope = {
             "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},

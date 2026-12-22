@@ -23,6 +23,7 @@ import type { Session } from "./types";
 import { SLASH_COMMANDS, type SlashCommandName } from "./lib/commands";
 import { ContextDialog } from "./components/ContextDialog";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { ToolApprovalCard } from "./components/ToolApprovalCard";
 import { WorkspaceAgents } from "./components/WorkspaceAgents";
 import { WorkspaceFiles } from "./components/WorkspaceFiles";
 import { WorkspaceList } from "./components/WorkspaceList";
@@ -61,12 +62,14 @@ function WorkspaceDialog({
   newChat,
   preferences,
   catalog,
+  initialError = "",
   onSave,
   onClose,
 }: {
   newChat: boolean;
   preferences: Preferences;
   catalog: ModelCatalog;
+  initialError?: string;
   onSave: (prefs: Preferences) => Promise<void>;
   onClose: () => void;
 }) {
@@ -75,7 +78,8 @@ function WorkspaceDialog({
 
   const [saving, setSaving] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
+  const locked = saving || picking;
   const desktop = isTauri();
   useEffect(() => {
     const el = dialog.current;
@@ -87,9 +91,9 @@ function WorkspaceDialog({
       className="settings-dialog"
       aria-label={newChat ? "New chat" : "Set up a workspace"}
       ref={dialog}
-      onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}
+      onCancel={(event) => { event.preventDefault(); if (!locked) onClose(); }}
       onClick={(e) => {
-        if (e.target === dialog.current && !saving) onClose();
+        if (e.target === dialog.current && !locked) onClose();
       }}
     >
       <div className="dialog-heading">
@@ -99,7 +103,7 @@ function WorkspaceDialog({
         <button
           className="icon-button"
           onClick={onClose}
-          disabled={saving}
+          disabled={locked}
           aria-label="Close workspace setup"
         >
           <X size={18} />
@@ -108,17 +112,17 @@ function WorkspaceDialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (saving || !values.repo.trim()) return;
+          if (locked || !values.repo.trim()) return;
           setSaving(true);
           setError("");
-          void onSave({ ...values, repo: values.repo.trim() })
+          void onSave({ ...values, repo: newChat ? values.repo : values.repo.trim() })
             .catch((err: unknown) =>
               setError(err instanceof Error ? err.message : String(err)),
             )
             .finally(() => setSaving(false));
         }}
       >
-        {!newChat && <><div className="settings-field">
+        {!newChat && <div className="settings-field">
           <label htmlFor="workspace-path">Workspace path</label>
           <div className="workspace-path-row">
             <input
@@ -126,16 +130,16 @@ function WorkspaceDialog({
               aria-label="Workspace path"
               autoFocus
               required
-              disabled={saving}
+              disabled={locked}
               value={values.repo}
-              onChange={(e) => setValues({ ...values, repo: e.target.value })}
+              onChange={(e) => { setValues({ ...values, repo: e.target.value }); setError(""); }}
               placeholder="/path/to/your/project"
             />
             {desktop && (
               <button
                 type="button"
                 className="secondary-button"
-                disabled={picking || saving}
+                disabled={locked}
                 onClick={() => {
                   setPicking(true);
                   setError("");
@@ -166,10 +170,10 @@ function WorkspaceDialog({
               ? "Choose a folder on this Mac, or paste a path. The harness server must be running locally."
               : "A local directory accessible to the harness server."}
           </small>
-        </div></>}
+        </div>}
         <div className="settings-field">
           <label htmlFor="workspace-model">Model</label>
-          <select id="workspace-model" value={values.model} disabled={saving}
+          <select id="workspace-model" value={values.model} disabled={locked}
             onChange={event => {
               const model = catalog.providers.flatMap(item => item.models).find(option => option.modelId === event.target.value);
               if (model) setValues(current => ({ ...current, model: model.modelId, provider: model.provider }));
@@ -186,10 +190,10 @@ function WorkspaceDialog({
           </p>
         )}
         <div className="dialog-footer">
-          <button type="button" className="secondary-button" disabled={saving} onClick={onClose}>
+          <button type="button" className="secondary-button" disabled={locked} onClick={onClose}>
             Cancel
           </button>
-          <button className="primary-button" disabled={saving || !values.repo.trim()}>
+          <button className="primary-button" disabled={locked || !values.repo.trim()}>
             {saving ? "Starting…" : "Start in this folder"}
             <ArrowRight size={14} />
           </button>
@@ -221,8 +225,11 @@ export default function App() {
   const [agentsOpen, setAgentsOpen] = useState(false);
   const filesToggle = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [workspaceOpen, setWorkspaceOpen] = useState<"setup" | "chat" | null>(null);
-  const [selectedWorkspace, setSelectedWorkspace] = useState<string | null>(null);
+  const [workspaceDialog, setWorkspaceDialog] = useState<{
+    kind: "setup" | "chat";
+    path?: string;
+    error?: string;
+  } | null>(null);
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(readCollapsedWorkspaces);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] = useState<string | null>(null);
@@ -236,6 +243,7 @@ export default function App() {
     sessions,
     activeSession: session,
     activeRun,
+    activeApproval,
     runs,
     booting,
     error,
@@ -262,10 +270,6 @@ export default function App() {
   const currentRepo = session?.workspace || preferences.repo;
   const currentModel = session?.model || preferences.model;
   const chatSessions = sessions.filter((item) => item.workspace || item.messages.length);
-  const access = session?.workspace ? "Read only" : "No workspace";
-  const accessTitle = session?.workspace
-    ? "Read-only tools for this workspace."
-    : "Choose a workspace to start.";
 
   useEffect(() => {
     saveCollapsedWorkspaces(collapsedWorkspaces);
@@ -295,15 +299,14 @@ export default function App() {
   }, [searchOpen]);
   const openNewChat = useCallback((workspace?: string) => {
     const target = workspace ?? currentRepo;
-    setSelectedWorkspace(target || null);
-    setWorkspaceOpen(target ? "chat" : "setup");
+    setWorkspaceDialog(target ? { kind: "chat", path: target } : { kind: "setup" });
     setNavOpen(false);
     expandWorkspace(target);
   }, [currentRepo, expandWorkspace]);
   const startNew = () => openNewChat();
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
-      if (settingsOpen || workspaceOpen || deleteTarget || deleteWorkspaceTarget || modelDialogOpen || contextSessionId) return;
+      if (settingsOpen || workspaceDialog || pickingWorkspace || deleteTarget || deleteWorkspaceTarget || modelDialogOpen || contextSessionId) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen(true);
@@ -326,7 +329,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [openNewChat, settingsOpen, workspaceOpen, deleteTarget, deleteWorkspaceTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
+  }, [openNewChat, settingsOpen, workspaceDialog, pickingWorkspace, deleteTarget, deleteWorkspaceTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
   const executeCommand = (name: SlashCommandName) => {
     if (!session || busy) return;
     const commands: Record<SlashCommandName, () => void | Promise<void>> = {
@@ -359,37 +362,44 @@ export default function App() {
     void send(draft, skillNames);
     setDraft("");
   };
-  const chooseWorkspace = async () => {
-    if (pickingWorkspace) return;
-    if (!isTauri()) {
-      setWorkspaceOpen("setup");
-      return;
-    }
-    setPickingWorkspace(true);
-    try {
-      const folder = await pickWorkspaceDirectory();
-      if (!folder) return;
-      await createWorkspace({ ...preferences, repo: folder });
-    } finally {
-      setPickingWorkspace(false);
-    }
-  };
   const createWorkspace = async (values: Preferences) => {
-    if (!(await newSession({
+    const path = await newSession({
       workspace_path: values.repo,
-      provider: values.provider as KeyProvider,
+      provider: values.provider,
       model: values.model,
-    }))) throw new Error("Could not create the session. Check the connection and recheck the repository before retrying.");
-    expandWorkspace(values.repo);
+    });
+    const updated = { ...values, repo: path };
+    expandWorkspace(path);
     setDraft("");
-    setPreferences(values);
+    setPreferences(updated);
     try {
-      localStorage.setItem("harness.preferences", JSON.stringify(values));
+      localStorage.setItem("harness.preferences", JSON.stringify(updated));
     } catch {
       /* optional */
     }
-    setSelectedWorkspace(null);
-    setWorkspaceOpen(null);
+    setWorkspaceDialog(null);
+  };
+  const chooseWorkspace = async () => {
+    if (booting || pickingWorkspace) return;
+    if (!isTauri()) {
+      setWorkspaceDialog({ kind: "setup" });
+      return;
+    }
+    setPickingWorkspace(true);
+    let folder: string | null = null;
+    try {
+      folder = await pickWorkspaceDirectory();
+      if (!folder) return;
+      await createWorkspace({ ...preferences, repo: folder });
+    } catch (cause) {
+      setWorkspaceDialog({
+        kind: "setup",
+        path: folder ?? undefined,
+        error: cause instanceof Error ? cause.message : String(cause),
+      });
+    } finally {
+      setPickingWorkspace(false);
+    }
   };
 
   return (
@@ -426,7 +436,7 @@ export default function App() {
           <button
             className="nav-item new-chat"
             onClick={() => void startNew()}
-            disabled={booting}
+            disabled={booting || pickingWorkspace}
           >
             <Plus size={17} />
             <span>New chat</span>
@@ -468,7 +478,7 @@ export default function App() {
           <button
             className="icon-button"
             onClick={() => void chooseWorkspace()}
-            disabled={pickingWorkspace}
+            disabled={booting || pickingWorkspace}
             aria-label="Add workspace"
             title="Add workspace"
           >
@@ -567,7 +577,7 @@ export default function App() {
             </div>
             <button
               className="secondary-button"
-              onClick={() => setWorkspaceOpen("setup")}
+              onClick={() => setWorkspaceDialog({ kind: "setup" })}
             >
               Choose workspace
             </button>
@@ -649,6 +659,10 @@ export default function App() {
               session && <Conversation key={session.id} session={session} run={activeRun} />
             )}
             {(!empty || session?.workspace) && <div className="bottom-zone">
+              {session && activeApproval && (
+                <ToolApprovalCard key={activeApproval.id} prompt={activeApproval}
+                  onDecision={decision => void harness.decideApproval(session.id, activeApproval.runId, activeApproval.id, decision)} />
+              )}
               <Composer
                 sessionId={session?.id}
                 key={session?.id}
@@ -680,8 +694,6 @@ export default function App() {
                 } : undefined}
                 disabled={booting || !session?.workspace || pickingWorkspace}
                 model={currentModel}
-                access={access}
-                accessTitle={accessTitle}
                 context={session?.context}
                 onContextClick={session ? () => setContextSessionId(session.id) : undefined}
                 onModelClick={() => setModelDialogOpen(current => !current)}
@@ -759,19 +771,20 @@ export default function App() {
         />
       )}
       {settingsOpen && (
-        <SettingsScreen access={access} accessTitle={accessTitle}
+        <SettingsScreen workspacePath={session?.workspace}
+          workspaceId={session?.workspace ? harness.workspaceIds.get(session.workspace) : undefined}
+          onRegister={harness.rememberWorkspace}
+          onChooseWorkspace={() => { setSettingsOpen(false); void chooseWorkspace(); }}
           onClose={() => setSettingsOpen(false)} />
       )}
-      {workspaceOpen && (
+      {workspaceDialog && (
         <WorkspaceDialog
-          newChat={workspaceOpen === "chat"}
-          preferences={{
-            ...preferences,
-            repo: selectedWorkspace ?? currentRepo,
-          }}
+          newChat={workspaceDialog.kind === "chat"}
+          preferences={{ ...preferences, repo: workspaceDialog.path ?? currentRepo }}
           catalog={modelCatalog}
+          initialError={workspaceDialog.error}
           onSave={createWorkspace}
-          onClose={() => { setWorkspaceOpen(null); setSelectedWorkspace(null); }}
+          onClose={() => setWorkspaceDialog(null)}
         />
       )}
     </div>

@@ -22,7 +22,6 @@ from harness.providers.model_adapter import ModelAdapter
 from harness.providers.credentials import CredentialStorageError
 from harness.runtime import ContextCountingUnavailable
 from harness.providers.registry import provider_registry
-from harness.settings import SettingsError, SettingsStore
 from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsError, WorkspaceSettingsStore
 from harness.session_events.events import (
     RuntimeEvent,
@@ -156,8 +155,6 @@ class SessionExecutionService:
             session = store.get(session_id)
             assert session is not None  # The run guard prevents deletion.
             turn_start = len(session.messages)
-            # Loadding the settings of harness from settings.json file
-            limits = SettingsStore().load().agent
             run_session = session
             
             # If provider and model are sent as per message overrides then use them
@@ -166,8 +163,9 @@ class SessionExecutionService:
                 model_id = provider_registry.normalize_model_id(provider, (body.model or session.model or "").strip())
                 run_session = session.model_copy(update={"provider": provider, "model": model_id})
             
-            # Snapshot both workspace policies before writing to the transcript.
+            # Snapshot workspace settings before writing to the transcript.
             settings = _load_workspace_settings(session.workspace, store)
+            limits = settings.agent
             approval_policy = settings.tool_approval
             runtime, model, _registry = build_runtime_for_session(
                 run_session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds,
@@ -190,7 +188,7 @@ class SessionExecutionService:
                     SessionExecutionService._close_model(model)
                 finally:
                     store.release_run(session_id)
-            if isinstance(exc, (SettingsError, WorkspaceSettingsError)):
+            if isinstance(exc, WorkspaceSettingsError):
                 raise HTTPException(500, detail=str(exc)) from exc
             if isinstance(exc, ToolError):
                 status_code = 404 if exc.code == "not_found" else 422

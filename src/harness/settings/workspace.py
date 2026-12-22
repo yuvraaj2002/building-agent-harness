@@ -1,7 +1,8 @@
-"""Persist tool settings in the same app-data namespace as workspace transcripts."""
+"""Persist workspace settings in the same app-data namespace as workspace transcripts."""
 
 import json
 import os
+import re
 import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -9,10 +10,16 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
-from harness.session_events.transcript_store import application_storage_root, workspace_storage_directory
+from harness.session_events.transcript_store import (
+    application_storage_root,
+    check_storage_directory,
+    workspace_storage_directory,
+)
+from harness.settings.models import AgentSettings
 
 
 _ToolName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")]
+_WORKSPACE_ID = re.compile(r"[0-9a-f]{64}")
 
 
 class ToolApprovalPolicy(BaseModel):
@@ -39,12 +46,13 @@ class ToolApprovalPolicy(BaseModel):
 
 
 class WorkspaceSettings(BaseModel):
-    """Workspace tool policy; membership in the live catalog is checked by the API."""
+    """Workspace agent limits and tool policy; the API checks tool catalog membership."""
 
     model_config = ConfigDict(extra="forbid", strict=True, revalidate_instances="always")
 
     disabled_tools: list[_ToolName] = Field(default_factory=list)
     tool_approval: ToolApprovalPolicy = Field(default_factory=ToolApprovalPolicy)
+    agent: AgentSettings = Field(default_factory=AgentSettings)
 
     @field_validator("disabled_tools")
     @classmethod
@@ -54,6 +62,10 @@ class WorkspaceSettings(BaseModel):
 
 class WorkspaceSettingsError(RuntimeError):
     """The workspace settings could not be loaded or saved safely."""
+
+
+class WorkspaceSettingsNotFoundError(LookupError):
+    """The workspace ID does not name a registered workspace."""
 
 
 class WorkspaceSettingsStore:
@@ -66,9 +78,21 @@ class WorkspaceSettingsStore:
     def _path(self, workspace_root: str | Path) -> Path:
         # Verify it still names a real directory. API-specific access checks and
         # catalog validation stay at the API boundary.
-        return workspace_storage_directory(
-            self.data_root, workspace_root, require_directory=True,
-        ) / "settings.json"
+        try:
+            return workspace_storage_directory(
+                self.data_root, workspace_root, require_directory=True,
+            ) / "settings.json"
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise WorkspaceSettingsError(f"Could not locate workspace settings for {workspace_root}: {exc}") from exc
+
+    def _path_for_id(self, workspace_id: str) -> Path:
+        if not _WORKSPACE_ID.fullmatch(workspace_id):
+            raise WorkspaceSettingsNotFoundError(workspace_id)
+        return self.data_root / "workspaces" / workspace_id / "settings.json"
+
+    def _check_directories(self, path: Path) -> None:
+        for component in (self.data_root, path.parent.parent, path.parent):
+            check_storage_directory(component)
 
     @staticmethod
     def _has_regular_file(path: Path) -> bool:
@@ -80,18 +104,18 @@ class WorkspaceSettingsStore:
             raise ValueError(f"Unsafe workspace settings file: {path} (expected a regular file, not a link)")
         return True
 
-    def load(self, workspace_root: str | Path) -> WorkspaceSettings:
+    def _read(self, path: Path) -> WorkspaceSettings | None:
         try:
-            path = self._path(workspace_root)
+            self._check_directories(path)
             if not self._has_regular_file(path):
-                return WorkspaceSettings()
+                return None
             flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
             with os.fdopen(os.open(path, flags), encoding="utf-8") as file:
                 if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
                     raise ValueError(f"Unsafe workspace settings file: {path}")
                 data = file.read()
         except (OSError, RuntimeError, ValueError) as exc:
-            raise WorkspaceSettingsError(f"Could not read workspace settings for {workspace_root}: {exc}") from exc
+            raise WorkspaceSettingsError(f"Could not read workspace settings at {path}: {exc}") from exc
 
         try:
             settings = WorkspaceSettings.model_validate_json(data)
@@ -101,20 +125,55 @@ class WorkspaceSettingsStore:
         except ValueError as exc:
             raise WorkspaceSettingsError(f"Invalid workspace settings in {path}: {exc}") from exc
 
+    def load(self, workspace_root: str | Path) -> WorkspaceSettings:
+        settings = self._read(self._path(workspace_root))
+        return settings if settings is not None else WorkspaceSettings()
+
     def save(self, workspace_root: str | Path, settings: WorkspaceSettings) -> None:
+        self._write(self._path(workspace_root), settings, mode="upsert")
+
+    def register(self, workspace_root: str | Path) -> tuple[str, WorkspaceSettings]:
+        path = self._path(workspace_root)
+        settings = self._read(path)
+        if settings is None:
+            defaults = WorkspaceSettings(tool_approval=ToolApprovalPolicy(mode="always"))
+            self._write(path, defaults, mode="create")
+            settings = self._read(path)
+            if settings is None:
+                raise WorkspaceSettingsError(f"Workspace settings disappeared after publication at {path}")
+        # The shared transcript namespace is keyed by workspace_id(canonical_path).
+        return path.parent.name, settings
+
+    def load_by_id(self, workspace_id: str) -> WorkspaceSettings:
+        settings = self._read(self._path_for_id(workspace_id))
+        if settings is None:
+            raise WorkspaceSettingsNotFoundError(workspace_id)
+        return settings
+
+    def save_by_id(self, workspace_id: str, settings: WorkspaceSettings) -> None:
+        self._write(self._path_for_id(workspace_id), settings, mode="replace")
+
+    def _write(
+        self, path: Path, settings: WorkspaceSettings, *, mode: Literal["create", "replace", "upsert"],
+    ) -> None:
         try:
-            validated = WorkspaceSettings.model_validate(settings)
+            validated = WorkspaceSettings.model_validate(settings.model_dump(warnings=False))
         except ValidationError as exc:
-            raise WorkspaceSettingsError(f"Invalid workspace settings for {workspace_root}: {exc}") from exc
+            raise WorkspaceSettingsError(f"Invalid workspace settings for {path}: {exc}") from exc
 
         try:
             # History deletion can rmdir an empty workspace namespace between
             # mkdir and temp-file creation. Once created, the temp file keeps
-            # the namespace non-empty until it is replaced by settings.json.
+            # the namespace non-empty until settings.json is published.
             for attempt in range(2):
-                path = self._path(workspace_root)
-                self._has_regular_file(path)
-                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                self._check_directories(path)
+                if mode == "replace":
+                    if not self._has_regular_file(path):
+                        raise WorkspaceSettingsNotFoundError(path.parent.name)
+                else:
+                    if mode == "upsert":
+                        self._has_regular_file(path)
+                    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 try:
                     file = NamedTemporaryFile(
                         mode="w", encoding="utf-8", dir=path.parent, prefix=".settings-", delete=False,
@@ -130,9 +189,17 @@ class WorkspaceSettingsStore:
                         file.write("\n")
                         file.flush()
                         os.fsync(file.fileno())
-                    temporary.replace(path)
+                    if mode == "create":
+                        # Publish the complete file only if the name is still
+                        # free. A competing registration or edit wins otherwise.
+                        try:
+                            os.link(temporary, path)
+                        except FileExistsError:
+                            pass
+                    else:
+                        temporary.replace(path)
                 finally:
                     temporary.unlink(missing_ok=True)
                 return
         except (OSError, RuntimeError, ValueError) as exc:
-            raise WorkspaceSettingsError(f"Could not save workspace settings for {workspace_root}: {exc}") from exc
+            raise WorkspaceSettingsError(f"Could not save workspace settings for {path}: {exc}") from exc

@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  ArrowUp, ChevronDown, CornerUpRight, FileText, Folder, Pencil, Search, ShieldCheck,
+  ArrowUp, ChevronDown, CornerUpRight, FileText, Folder, Pencil, Search,
   Sparkles, Square, Trash2, UserRound, X,
 } from "lucide-react";
 import { listSkills, searchWorkspacePaths, type SkillSummary } from "../api/client";
@@ -161,8 +161,6 @@ interface Props {
   };
   disabled: boolean;
   model: string;
-  access?: string;
-  accessTitle?: string;
   context?: ContextSnapshot | null;
   onContextClick?: () => void;
   onModelClick?: () => void;
@@ -185,8 +183,6 @@ export function Composer({
   pendingSteer,
   disabled,
   model,
-  access,
-  accessTitle,
   context,
   onContextClick,
   onModelClick,
@@ -655,15 +651,6 @@ export function Composer({
           }}
         />
         <div className="composer-toolbar">
-          <div className="composer-options">
-            {access && (
-              <span className="composer-access" title={accessTitle}>
-                <ShieldCheck size={14} aria-hidden="true" />
-                <span>{access}</span>
-              </span>
-            )}
-
-          </div>
           <div className="composer-actions">
             {onContextClick && (
               <button type="button" className="composer-context-meter" onClick={onContextClick}

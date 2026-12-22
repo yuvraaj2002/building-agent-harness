@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Keyboard, Laptop, Palette, ShieldCheck, Boxes } from "lucide-react";
+import { ArrowLeft, FolderOpen, Keyboard, Palette, ShieldCheck, Boxes } from "lucide-react";
 import { ProviderSettings } from "./ProviderSettings";
-import { AgentSettings } from "./AgentSettings";
+import { WorkspaceSettingsPanel } from "./WorkspaceSettingsPanel";
 import "../styles/settings.css";
 
 const sections = [
@@ -19,9 +19,11 @@ const shortcuts = [
   ["Close settings", "Esc"],
 ];
 
-export function SettingsScreen({ access, accessTitle, onClose }: {
-  access: string;
-  accessTitle: string;
+export function SettingsScreen({ workspacePath, workspaceId, onRegister, onChooseWorkspace, onClose }: {
+  workspacePath?: string;
+  workspaceId?: string;
+  onRegister: (path: string, id: string) => void;
+  onChooseWorkspace: () => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -57,7 +59,7 @@ export function SettingsScreen({ access, accessTitle, onClose }: {
               <h2>{page}</h2>
               <p>{page === "General" ? "Personalize your Harness workspace."
                 : page === "Providers" ? "Manage connections to your model providers."
-                  : "Configure run limits and review workspace access."}</p>
+                  : "Configure run limits and tool permissions for your workspace."}</p>
             </header>
             {page === "General" && <>
               <section className="preferences-section" aria-labelledby="shortcuts-heading">
@@ -69,26 +71,18 @@ export function SettingsScreen({ access, accessTitle, onClose }: {
               </section>
             </>}
             {page === "Providers" && <ProviderSettings />}
-            {page === "Agent & access" && <>
-              <AgentSettings />
+            {page === "Agent & access" && (workspacePath ? (
+              <WorkspaceSettingsPanel key={workspacePath} workspacePath={workspacePath}
+                workspaceId={workspaceId} onRegister={onRegister} />
+            ) : (
               <section className="preferences-section">
-                <h3>Workspace access</h3>
-                <div className="preference-group">
-                  <div className="preference-row">
-                    <span className="access-symbol"><ShieldCheck size={20} /></span>
-                    <span className="access-copy"><strong>{access}</strong><small>{accessTitle}</small></span>
-                  </div>
-                </div>
+                <h3>No workspace selected</h3>
+                <p>Open a workspace to configure its run limits, disabled tools, and tool approvals.</p>
+                <button type="button" className="secondary-button" onClick={onChooseWorkspace}>
+                  <FolderOpen size={16} />Choose workspace
+                </button>
               </section>
-              <section className="preferences-section">
-                <h3>How access works</h3>
-                <div className="preference-group">
-                  <div className="preference-row"><span className="access-copy"><strong>Workspace tools</strong>
-                    <small>File and Git inspection are available when a workspace is attached.</small></span></div>
-                </div>
-                <p className="preferences-note"><Laptop size={15} />Access is determined by the current session.</p>
-              </section>
-            </>}
+            ))}
           </div>
         </main>
       </div>

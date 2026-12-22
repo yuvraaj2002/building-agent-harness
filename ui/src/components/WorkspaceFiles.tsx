@@ -154,7 +154,6 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
     >
       <div className="workspace-files-heading">
         <h2 id="workspace-files-title">Workspace files</h2>
-        {expanded && <span className="workspace-read-only">Read only</span>}
         <button className="icon-button" onClick={() => setRevision((value) => value + 1)} aria-label="Refresh files" title="Refresh files">
           <RefreshCw size={15} />
         </button>
@@ -224,7 +223,7 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
                 {!expanded && <button className="icon-button" aria-label="Back to changes" onClick={() => setChange(undefined)}><ArrowLeft size={15} /></button>}
                 <WorkspacePathIcon path={change} />
                 <code title={change}>{change}</code>
-                <span className="workspace-read-only">Diff</span>
+                <span className="workspace-file-label">Diff</span>
               </div>
               <WorkspaceDiffPreview sessionId={sessionId} path={change} revision={revision} expanded={expanded} />
             </>

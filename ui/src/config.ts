@@ -39,7 +39,11 @@ export const STATIC_MODEL_CATALOG: ModelCatalog = {
 export const MODEL_OPTIONS = STATIC_MODEL_CATALOG.providers.flatMap((provider) =>
   provider.models.map((model) => ({ id: model.modelId, label: model.displayName, provider: model.provider })),
 );
-export const TOOLS = ["list_files", "read_files", "search_files", "git_diff"];
+// The settings API does not expose a tool catalog. Include stored names as well as these built-ins in the editor.
+export const BUILTIN_TOOL_NAMES = [
+  "apply_patch", "git_diff", "git_log", "git_show", "git_status",
+  "glob_files", "list_files", "read_files", "search_files",
+];
 export interface Preferences {
   repo: string;
   model: string;

@@ -1,4 +1,5 @@
 import json
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -13,7 +14,8 @@ from harness.enums import RoleEnum
 from harness.providers import DEFAULT_MODEL
 from harness.providers.adapters.chat_completion import ChatCompletionAdapter
 from harness.runtime import AgentRuntime
-from harness.session_events import TranscriptStore
+from harness.session_events import TranscriptStore, workspace_id
+from harness.settings.models import AgentSettings
 from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsError, WorkspaceSettingsStore
 from harness.tools import ToolRegistry, apply_patch, from_workspace
 from harness.types import Message, ToolCall
@@ -30,7 +32,10 @@ def storage(tmp_path):
 
 def test_missing_settings_are_defaults_without_creating_data(storage):
     workspace, transcripts, _ = storage
-    assert WorkspaceSettingsStore(transcripts.data_root).load(workspace) == WorkspaceSettings()
+    settings = WorkspaceSettingsStore(transcripts.data_root).load(workspace)
+    assert settings == WorkspaceSettings()
+    assert settings.tool_approval.mode == "never"
+    assert settings.agent == AgentSettings()
     assert not transcripts.data_root.exists()
 
 
@@ -55,7 +60,7 @@ def test_settings_share_transcript_namespace_and_round_trip_through_alias(storag
 @pytest.mark.parametrize("content", [
     b"not JSON", b"\xff", b"{}", b"[]", b'{"disabled_tools": null}', b'{"disabled_tools": "git_log"}',
     b'{"disabled_tools": [42]}', b'{"disabled_tools": [" git_log"]}',
-    b'{"disabled_tools": [], "unexpected": true}',
+    b'{"disabled_tools": [], "unexpected": true}', b'{"disabled_tools": [], "agent": {"max_steps": 0}}',
 ])
 def test_invalid_settings_do_not_fall_back_to_defaults(storage, content):
     workspace, transcripts, directory = storage
@@ -90,6 +95,17 @@ def test_save_validates_mutated_policy_and_preserves_existing_file(storage):
     with pytest.raises(WorkspaceSettingsError, match="Invalid workspace settings"):
         store.save(workspace, policy)
     assert store.load(workspace).disabled_tools == ["apply_patch"]
+
+
+def test_save_revalidates_mutated_agent_limits(storage):
+    workspace, transcripts, _ = storage
+    store = WorkspaceSettingsStore(transcripts.data_root)
+    settings = WorkspaceSettings()
+    store.save(workspace, settings)
+    settings.agent.max_steps = 0
+    with pytest.raises(WorkspaceSettingsError, match="Invalid workspace settings"):
+        store.save(workspace, settings)
+    assert store.load(workspace).agent == AgentSettings()
 
 
 def test_failed_atomic_replace_preserves_old_settings_and_cleans_up(storage, monkeypatch):
@@ -132,6 +148,12 @@ def test_unsafe_symlink_is_never_read_or_written(storage, tmp_path, component, d
         store.load(workspace)
     with pytest.raises(WorkspaceSettingsError, match="Unsafe"):
         store.save(workspace, WorkspaceSettings(disabled_tools=["apply_patch"]))
+    with pytest.raises(WorkspaceSettingsError, match="Unsafe"):
+        store.register(workspace)
+    with pytest.raises(WorkspaceSettingsError, match="Unsafe"):
+        store.load_by_id(workspace_id(workspace))
+    with pytest.raises(WorkspaceSettingsError, match="Unsafe"):
+        store.save_by_id(workspace_id(workspace), WorkspaceSettings())
     assert path.is_symlink()
     if dangling:
         assert not target.exists()
@@ -197,6 +219,36 @@ def test_save_retries_when_history_delete_removes_empty_directory(storage, monke
     assert store.load(workspace).disabled_tools == ["apply_patch"]
 
 
+def test_registration_publishes_complete_settings_without_overwriting_a_concurrent_edit(storage, monkeypatch):
+    workspace, transcripts, directory = storage
+    store = WorkspaceSettingsStore(transcripts.data_root)
+    at_publish, resume = Event(), Event()
+    link = workspace_settings.os.link
+
+    def delay_first_publication(source, destination):
+        if not at_publish.is_set():
+            at_publish.set()
+            assert resume.wait(timeout=5)
+        return link(source, destination)
+
+    monkeypatch.setattr(workspace_settings.os, "link", delay_first_publication)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(store.register, workspace)
+        try:
+            assert at_publish.wait(timeout=5)
+            assert not (directory / "settings.json").exists()
+            registered_id, defaults = store.register(workspace)
+            assert registered_id == workspace_id(workspace)
+            assert defaults.tool_approval.mode == "always"
+            edited = WorkspaceSettings(disabled_tools=["apply_patch"])
+            store.save_by_id(registered_id, edited)
+        finally:
+            resume.set()
+        assert first.result(timeout=5) == (registered_id, edited)
+    assert store.load_by_id(registered_id) == edited
+    assert list(directory.iterdir()) == [directory / "settings.json"]
+
+
 def test_registry_skips_disabled_handler_and_respects_availability(tmp_path, monkeypatch):
     make_handler = Mock()
     monkeypatch.setattr(apply_patch, "make_apply_patch", make_handler)
@@ -216,34 +268,141 @@ def _local_client():
     return TestClient(create_app(), base_url="http://127.0.0.1", client=("127.0.0.1", 1234))
 
 
+def _register(client, workspace):
+    response = client.post("/workspaces", json={"path": str(workspace)})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def test_settings_api_validation_and_persistence(tmp_path, sample_workspace):
-    url = "/workspaces/settings"
-    params = {"path": str(sample_workspace)}
-    other_workspace = tmp_path / "other"
-    other_workspace.mkdir()
-    defaults = {"disabled_tools": [], "tool_approval": {"mode": "never", "tools": []}}
+    registration = {"path": str(sample_workspace)}
+    alias = tmp_path / "alias"
+    alias.symlink_to(sample_workspace, target_is_directory=True)
+    defaults = WorkspaceSettings().model_dump()
     with _local_client() as client:
-        assert client.get(url, params=params).json() == defaults
+        assert client.post("/workspaces", json=registration, headers={"origin": "https://example.com"}).status_code == 403
+        created = _register(client, alias)
+        assert created == {
+            "id": workspace_id(sample_workspace),
+            "path": str(sample_workspace.resolve()),
+            "git_available": True,
+            "is_git_repo": False,
+            "branch": None,
+            "settings": {**defaults, "tool_approval": {"mode": "always", "tools": []}},
+        }
+        url = f"/workspaces/{created['id']}/settings"
+        assert client.get(url).json() == created["settings"]
         for payload in (
             {"disabled_tools": ["unknown"]}, {"disabled_tools": "apply_patch"},
             {"tool_approval": {"mode": "selected", "tools": ["unknown"]}},
             {"tool_approval": {"mode": "never", "tools": ["apply_patch"]}},
             {"tool_approval": {"mode": "invalid", "tools": []}},
+            {"agent": {"max_steps": 0}}, {"agent": {"max_run_seconds": "5"}},
         ):
-            assert client.put(url, params=params, json=payload).status_code == 422
+            assert client.put(url, json=payload).status_code == 422
         policy = {"disabled_tools": ["git_log", "apply_patch", "git_log"],
-                  "tool_approval": {"mode": "selected", "tools": ["git_diff", "git_diff"]}}
-        assert client.put(url, params=params, json=policy, headers={"origin": "https://example.com"}).status_code == 403
-        assert client.put(url, params=params, json=policy).json() == {
-            "disabled_tools": ["apply_patch", "git_log"],
-            "tool_approval": {"mode": "selected", "tools": ["git_diff"]},
-        }
-    with _local_client() as client:
-        stored = {"disabled_tools": ["apply_patch", "git_log"],
+                  "tool_approval": {"mode": "selected", "tools": ["git_diff", "git_diff"]},
+                  "agent": {"max_steps": 17, "max_run_seconds": 45.5}}
+        stored = {**policy, "disabled_tools": ["apply_patch", "git_log"],
                   "tool_approval": {"mode": "selected", "tools": ["git_diff"]}}
-        assert client.get(url, params=params).json() == stored
-        assert client.get(url, params={"path": str(other_workspace)}).json() == defaults
-        assert client.put(url, params=params, json={"disabled_tools": []}).json() == defaults
+        assert client.put(url, json=policy, headers={"origin": "https://example.com"}).status_code == 403
+        assert client.put(url, json=policy).json() == stored
+        assert _register(client, sample_workspace) == {**created, "settings": stored}
+        chat = _create_chat(client, sample_workspace)
+        deleted = client.delete("/workspaces", params=registration)
+        assert deleted.json() == {"deleted_session_ids": [chat.rsplit("/", 1)[1]]}
+        assert client.get(url).json() == stored
+
+    sample_workspace.rename(tmp_path / "moved")
+    with _local_client() as client:
+        assert client.get(url).json() == stored
+        assert client.put(url, json={"disabled_tools": []}).json() == defaults
+
+
+def test_settings_ids_require_settings_not_transcript_metadata(sample_workspace):
+    with _local_client() as client:
+        _create_chat(client, sample_workspace)
+        for invalid in (workspace_id(sample_workspace), "a" * 64, "a" * 63, "G" * 64, "A" * 64):
+            url = f"/workspaces/{invalid}/settings"
+            assert client.get(url).status_code == 404
+            assert client.put(url, json={}).status_code == 404
+        assert not list(client.app.state.transcripts.data_root.glob("workspaces/*/settings.json"))
+
+
+def test_legacy_settings_are_known_without_metadata_and_registration_preserves_file(storage, monkeypatch):
+    workspace, transcripts, directory = storage
+    monkeypatch.setenv("HARNESS_DATA_DIR", str(transcripts.data_root))
+    directory.mkdir(parents=True)
+    settings_file = directory / "settings.json"
+    legacy = b'{"disabled_tools":["retired-tool"],"tool_approval":{"mode":"selected","tools":["old-tool"]}}'
+    settings_file.write_bytes(legacy)
+    settings = json.loads(legacy) | {"agent": AgentSettings().model_dump()}
+    with _local_client() as client:
+        url = f"/workspaces/{workspace_id(workspace)}/settings"
+        assert client.get(url).json() == settings
+        assert _register(client, workspace)["settings"] == settings
+        assert settings_file.read_bytes() == legacy
+        assert not (directory / "workspace.json").exists()
+        assert client.put(url, json=settings).json() == settings
+
+
+def test_registration_and_id_settings_reject_incomplete_file(storage, monkeypatch):
+    workspace, transcripts, directory = storage
+    monkeypatch.setenv("HARNESS_DATA_DIR", str(transcripts.data_root))
+    directory.mkdir(parents=True)
+    settings_file = directory / "settings.json"
+    settings_file.write_text("{}")
+    with _local_client() as client:
+        url = f"/workspaces/{workspace_id(workspace)}/settings"
+        for response in (
+            client.post("/workspaces", json={"path": str(workspace)}),
+            client.get(url),
+            client.put(url, json={"disabled_tools": []}),
+        ):
+            assert response.status_code == 500
+            assert "Invalid workspace settings" in response.json()["detail"]
+    assert settings_file.read_text() == "{}"
+
+
+def test_registration_validates_path_and_permissions(tmp_path, monkeypatch):
+    file = tmp_path / "file"
+    file.touch()
+    with _local_client() as client:
+        for path in (file, tmp_path / "missing"):
+            assert client.post("/workspaces", json={"path": str(path)}).status_code == 400
+
+        def deny_access(path, mode):
+            assert path == tmp_path.resolve()
+            assert mode == workspace_settings.os.R_OK | workspace_settings.os.W_OK | workspace_settings.os.X_OK
+            return False
+
+        monkeypatch.setattr("harness.workspaces.inspection.os.access", deny_access)
+        assert client.post("/workspaces", json={"path": str(tmp_path)}).status_code == 403
+        assert not client.app.state.transcripts.data_root.exists()
+
+
+def test_registration_reports_unavailable_git(sample_workspace, monkeypatch):
+    monkeypatch.setattr("harness.workspaces.git.shutil.which", lambda _: None)
+    with _local_client() as client:
+        registered = _register(client, sample_workspace)
+        assert not registered["git_available"]
+        assert not registered["is_git_repo"]
+        assert registered["branch"] is None
+
+
+def test_registration_reports_unborn_and_detached_git_worktrees(sample_workspace):
+    def git(*args):
+        subprocess.run(["git", "-C", str(sample_workspace), *args], check=True, capture_output=True)
+
+    git("init")
+    git("symbolic-ref", "HEAD", "refs/heads/example")
+    with _local_client() as client:
+        unborn = _register(client, sample_workspace)
+        assert unborn["git_available"] and unborn["is_git_repo"]
+        assert unborn["branch"] == "example"
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init")
+        git("checkout", "--detach", "HEAD")
+        assert _register(client, sample_workspace) == {**unborn, "branch": None}
 
 
 def _create_chat(client, workspace):
@@ -279,15 +438,16 @@ def test_next_run_filters_advertising_and_execution_for_all_workspace_chats(tmp_
         return Message(role=RoleEnum.ASSISTANT, content="Finished")
 
     monkeypatch.setattr(ChatCompletionAdapter, "generate", generate)
-    params = {"path": str(sample_workspace)}
     with _local_client() as client, ThreadPoolExecutor(max_workers=1) as pool:
+        registration = _register(client, sample_workspace)
+        settings_url = f"/workspaces/{registration['id']}/settings"
         first = _create_chat(client, sample_workspace)
         second = _create_chat(client, sample_workspace)
         other = _create_chat(client, other_workspace)
         active = pool.submit(client.post, f"{first}/messages", json={"content": "active"})
         try:
             assert started.wait(timeout=5)
-            assert client.put("/workspaces/settings", params=params, json={"disabled_tools": ["apply_patch"]}).status_code == 200
+            assert client.put(settings_url, json={"disabled_tools": ["apply_patch"]}).status_code == 200
         finally:
             resume.set()
         assert "event: done" in active.result(timeout=5).text
@@ -297,7 +457,7 @@ def test_next_run_filters_advertising_and_execution_for_all_workspace_chats(tmp_
         assert not (sample_workspace / "created.txt").exists()
         assert client.post(f"{second}/messages", json={"content": "second"}).status_code == 200
         assert client.post(f"{other}/messages", json={"content": "other"}).status_code == 200
-        assert client.put("/workspaces/settings", params=params, json={"disabled_tools": []}).status_code == 200
+        assert client.put(settings_url, json={"disabled_tools": []}).status_code == 200
         assert client.post(f"{first}/messages", json={"content": "reset"}).status_code == 200
 
     assert {prompt for prompt, names in advertised.items() if "apply_patch" in names} == {"active", "other", "reset"}

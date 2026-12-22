@@ -1,5 +1,8 @@
 import { readSseStream } from "./sse";
-import type { ApiSession, CompactSessionResponse, ModelContext, SessionContextResponse, SseEvent } from "./types";
+import type {
+  ApiSession, CompactSessionResponse, ModelContext, RegisteredWorkspace,
+  SessionContextResponse, SseEvent, ToolApprovalDecision, WorkspaceSettings,
+} from "./types";
 import { isTauri } from "../desktop";
 import type { ModelCatalog, ProviderId } from "../config";
 
@@ -141,6 +144,36 @@ export async function deleteSession(sessionId: string): Promise<void> {
   if (!response.ok) throw new Error(await parseError(response));
 }
 
+export async function registerWorkspace(path: string, signal?: AbortSignal): Promise<RegisteredWorkspace> {
+  const response = await fetch(`${API_BASE}/workspaces`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path }),
+    signal,
+  });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<RegisteredWorkspace>;
+}
+
+export async function getWorkspaceSettings(id: string, signal?: AbortSignal): Promise<WorkspaceSettings> {
+  const response = await fetch(`${API_BASE}/workspaces/${encodeURIComponent(id)}/settings`, {
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<WorkspaceSettings>;
+}
+
+export async function saveWorkspaceSettings(id: string, settings: WorkspaceSettings): Promise<WorkspaceSettings> {
+  const response = await fetch(`${API_BASE}/workspaces/${encodeURIComponent(id)}/settings`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(settings),
+  });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<WorkspaceSettings>;
+}
+
 export async function deleteWorkspace(path: string): Promise<string[]> {
   const params = new URLSearchParams({ path });
   const response = await fetch(`${API_BASE}/workspaces?${params}`, { method: "DELETE" });
@@ -200,6 +233,22 @@ export async function mutateSteer(sessionId: string, runId: string, steerId: str
   const error = await parseError(response);
   if (response.status >= 500) throw new Error(error);
   return { error, conflict: response.status === 409 };
+}
+
+export async function postToolApprovalDecision(
+  sessionId: string, runId: string, approvalId: string, decision: ToolApprovalDecision,
+): Promise<"accepted" | "not_pending"> {
+  const response = await fetch(
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ decision }),
+    },
+  );
+  if (response.status === 204) return "accepted";
+  if (response.status === 409) return "not_pending";
+  throw new Error(await parseError(response));
 }
 
 export async function postMessageStream(
@@ -329,27 +378,4 @@ export async function searchWorkspacePaths(
   const response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/search?${params}`, { signal });
   if (!response.ok) throw new Error(await parseError(response));
   return response.json();
-}
-
-export interface HarnessSettings {
-  agent: {
-    max_steps: number;
-    max_run_seconds: number;
-  };
-}
-
-export async function getHarnessSettings(signal?: AbortSignal): Promise<HarnessSettings> {
-  const response = await fetch(`${API_BASE}/settings`, { signal, cache: "no-store" });
-  if (!response.ok) throw new Error(await parseError(response));
-  return response.json() as Promise<HarnessSettings>;
-}
-
-export async function saveHarnessSettings(settings: HarnessSettings): Promise<HarnessSettings> {
-  const response = await fetch(`${API_BASE}/settings`, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(settings),
-  });
-  if (!response.ok) throw new Error(await parseError(response));
-  return response.json() as Promise<HarnessSettings>;
 }
