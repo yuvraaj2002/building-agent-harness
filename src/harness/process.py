@@ -6,7 +6,12 @@ import subprocess
 import time
 
 
-def capture_bounded(argv: list[str], limit: int, timeout: float) -> tuple[int, bytes, bytes, bool]:
+def capture_bounded(
+    argv: list[str], limit: int, timeout: float, *, stdout_offset: int = 0,
+) -> tuple[int, bytes, bytes, bool]:
+    """Capture a bounded window; discard preceding stdout without buffering it."""
+    if stdout_offset < 0:
+        raise ValueError("stdout_offset must not be negative")
     with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
         buffers = [bytearray(), bytearray()]
         truncated = False
@@ -21,9 +26,14 @@ def capture_bounded(argv: list[str], limit: int, timeout: float) -> tuple[int, b
                         raise subprocess.TimeoutExpired(argv, timeout)
                     for key, _ in selector.select(remaining):
                         buffer = buffers[key.data]
-                        chunk = os.read(key.fileobj.fileno(), min(8192, limit + 1 - len(buffer)))
+                        skip = stdout_offset if key.data == 0 else 0
+                        size = min(8192, skip if skip else limit + 1 - len(buffer))
+                        chunk = os.read(key.fileobj.fileno(), size)
                         if not chunk:
                             selector.unregister(key.fileobj)
+                            continue
+                        if skip:
+                            stdout_offset -= len(chunk)
                             continue
                         buffer.extend(chunk)
                         if len(buffer) > limit:

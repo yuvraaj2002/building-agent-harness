@@ -1,4 +1,3 @@
-import codecs
 import os
 import re
 import shutil
@@ -6,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from harness.process import capture_bounded
+from harness.tools.git_pagination import GIT_BYTE_OFFSET_PARAMETER, format_git_text
 from harness.tools.tool_limits import ToolLimits
 from harness.types.tool_result import ToolError
 
@@ -19,7 +19,7 @@ GIT_SHOW_PARAMETERS: dict[str, object] = {
         "revision": {
             "type": "string",
             "pattern": r"^(?:HEAD|[0-9a-fA-F]{4,64})$",
-            "description": "HEAD or a Git commit ID (full or abbreviated). Defaults to HEAD.",
+            "description": "HEAD or a Git commit ID. Defaults to HEAD; for later pages reuse the returned commit_id.",
         },
         "path": {
             "type": "string",
@@ -30,6 +30,7 @@ GIT_SHOW_PARAMETERS: dict[str, object] = {
                 "Omit to show commit metadata and a workspace-scoped patch."
             ),
         },
+        "byte_offset": GIT_BYTE_OFFSET_PARAMETER,
         "max_bytes": {
             "type": "integer",
             "minimum": 1,
@@ -41,7 +42,7 @@ GIT_SHOW_PARAMETERS: dict[str, object] = {
 }
 
 
-def make_git_show(workspace: Path) -> Callable[..., str]:
+def make_git_show(workspace: Path) -> Callable[..., str | dict[str, object]]:
     """Inspect Git history without using file contents from the live worktree."""
     root = workspace.resolve()
 
@@ -49,7 +50,8 @@ def make_git_show(workspace: Path) -> Callable[..., str]:
         revision: str = "HEAD",
         path: str | None = None,
         max_bytes: int = DEFAULT_MAX_BYTES,
-    ) -> str:
+        byte_offset: int | None = None,
+    ) -> str | dict[str, object]:
         if _REVISION.fullmatch(revision) is None or not 1 <= max_bytes <= DEFAULT_MAX_BYTES:
             raise ToolError("invalid_arguments", "Expected HEAD or a commit ID and a valid byte limit.")
         if path is not None:
@@ -101,7 +103,9 @@ def make_git_show(workspace: Path) -> Callable[..., str]:
             tree_path = os.fsdecode(prefix.removesuffix(b"\n")) + relative.as_posix()
             command = [*argv, "cat-file", "blob", f"{commit_id}:{tree_path}"]
 
-        code, output, stderr, truncated = capture_bounded(command, max_bytes, ToolLimits.GIT_TIMEOUT_SECONDS)
+        code, output, stderr, truncated = capture_bounded(
+            command, max_bytes, ToolLimits.GIT_TIMEOUT_SECONDS, stdout_offset=byte_offset or 0,
+        )
         if (code and not truncated) or (truncated and stderr):
             if path is not None:
                 raise ToolError("not_found", f"tracked file unavailable at {revision}: {path}")
@@ -109,10 +113,9 @@ def make_git_show(workspace: Path) -> Callable[..., str]:
         if path is not None and b"\0" in output:
             raise ToolError("binary_file", f"binary file rejected: {path}")
 
-        decoder = codecs.getincrementaldecoder("utf-8")("strict" if path is not None else "replace")
-        text = decoder.decode(output, final=not truncated)
-        if truncated:
-            return f"{text}\n\n[truncated: output exceeded {max_bytes} bytes]"
-        return text
+        page = format_git_text(output, truncated, max_bytes, byte_offset, errors="strict" if path is not None else "replace")
+        if isinstance(page, dict):
+            page["commit_id"] = commit_id
+        return page
 
     return git_show

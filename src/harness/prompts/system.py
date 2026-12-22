@@ -9,9 +9,9 @@ For requests such as "Find the issue in the current codebase":
 1. Call list_files(path=".") to discover the layout if it is not already known.
 2. Once files are listed, choose source files from those results and read their
    contents; listing the same directory again is not progress. Read relevant
-   source files and their tests or documentation with read_file.
-   Use glob_files to discover filenames without opening directories one by one,
-   and read_files to read up to ten known files or line ranges together.
+   source files and their tests or documentation with read_files, even when
+   reading just one file. Use glob_files to discover filenames without opening
+   directories one by one.
    Use git_log to discover relevant commit IDs, then git_show for their details.
    Use search_files to locate related code, git_status to find changed files,
    git_diff to inspect changes, and git_show to inspect committed history.

@@ -31,13 +31,20 @@ interface ToolEntry {
 }
 
 function toolSubject(call: ToolCall) {
-  const { path, pattern, name } = call.arguments;
+  const { path, pattern, name, files } = call.arguments;
+  if (call.name === "read_files" && Array.isArray(files)) {
+    const first = files[0]?.path;
+    if (typeof first === "string") {
+      return files.length === 1 ? first : `${first} +${files.length - 1} more`;
+    }
+  }
   return [path, pattern, name].find((value): value is string => typeof value === "string") ?? "";
 }
 
 function toolPresentation(name: string) {
   switch (name) {
     case "read_file": return { label: "Reading file", Icon: FileText };
+    case "read_files": return { label: "Reading files", Icon: FileText };
     case "list_files": return { label: "Browsing files", Icon: FolderOpen };
     case "search_files": return { label: "Searching files", Icon: FileSearch };
     case "apply_patch": return { label: "Patching files", Icon: FilePenLine };

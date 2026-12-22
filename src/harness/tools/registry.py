@@ -117,7 +117,6 @@ class ToolRegistry:
         # Load tool implementations only when building a workspace registry.
         from harness.tools.glob_files import GLOB_FILES_PARAMETERS, make_glob_files
         from harness.tools.list_files import LIST_FILES_PARAMETERS, make_list_files
-        from harness.tools.read_file import READ_FILE_PARAMETERS, make_read_file
         from harness.tools.read_files import READ_FILES_PARAMETERS, make_read_files
         from harness.tools.search_files import SEARCH_FILES_PARAMETERS, make_search_files
 
@@ -134,8 +133,9 @@ class ToolRegistry:
             ToolSpec(
                 name="read_files",
                 description=(
-                    f"Read up to {ToolLimits.BATCH_MAX_FILES} known UTF-8 files, line ranges, or byte pages in one call, "
-                    "with per-file errors and bounded output. Use read_file for larger individual reads."
+                    f"Read one to {ToolLimits.BATCH_MAX_FILES} UTF-8 files or inclusive line ranges, "
+                    "with per-file errors. For exact byte paging, set byte_offset=0 on an item "
+                    "and reuse the next_byte_offset in its content."
                 ),
                 parameters=READ_FILES_PARAMETERS,
                 handler=make_read_files(root),
@@ -150,16 +150,6 @@ class ToolRegistry:
                 ),
                 parameters=LIST_FILES_PARAMETERS,
                 handler=make_list_files(root),
-            ),
-            ToolSpec(
-                name="read_file",
-                description=(
-                    "Read a UTF-8 text file under the workspace with optional inclusive "
-                    "start_line/end_line (1-based) and a byte cap. For exact continuation, "
-                    "pass byte_offset=0 to request a page with next_byte_offset, then reuse that offset."
-                ),
-                parameters=READ_FILE_PARAMETERS,
-                handler=make_read_file(root),
             ),
             ToolSpec(
                 name="search_files",
@@ -195,7 +185,8 @@ class ToolRegistry:
                     description=(
                         "Show git diff for the workspace (unstaged by default, or staged). "
                         "Requires the workspace to be inside a git work tree. "
-                        "Gather change evidence for code review and bug investigation."
+                        "Use byte_offset=0 to start a page and next_byte_offset to continue. "
+                        "Keep the working tree and index unchanged between calls."
                     ),
                     parameters=GIT_DIFF_PARAMETERS,
                     handler=make_git_diff(root),
@@ -204,7 +195,7 @@ class ToolRegistry:
                     name="git_status",
                     description=(
                         "List staged, unstaged, and untracked paths in the workspace. "
-                        "Narrow path if the result is truncated."
+                        "Pass next_offset back as offset to continue with the same path and unchanged workspace."
                     ),
                     parameters=GIT_STATUS_PARAMETERS,
                     handler=make_git_status(root),
@@ -213,7 +204,8 @@ class ToolRegistry:
                     name="git_show",
                     description=(
                         "Inspect a commit and its workspace-scoped patch, or read a tracked text file "
-                        "at HEAD or a commit ID. Use git_diff for current uncommitted changes."
+                        "at HEAD or a commit ID. Start a page with byte_offset=0, then reuse "
+                        "the returned commit_id as revision and next_byte_offset as byte_offset."
                     ),
                     parameters=GIT_SHOW_PARAMETERS,
                     handler=make_git_show(root),

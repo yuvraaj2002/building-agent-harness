@@ -39,7 +39,7 @@ export const STATIC_MODEL_CATALOG: ModelCatalog = {
 export const MODEL_OPTIONS = STATIC_MODEL_CATALOG.providers.flatMap((provider) =>
   provider.models.map((model) => ({ id: model.modelId, label: model.displayName, provider: model.provider })),
 );
-export const TOOLS = ["list_files", "read_file", "search_files", "git_diff"];
+export const TOOLS = ["list_files", "read_files", "search_files", "git_diff"];
 export interface Preferences {
   repo: string;
   model: string;

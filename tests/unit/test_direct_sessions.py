@@ -44,9 +44,11 @@ def test_direct_session_reads_and_edits_live_workspace(tmp_path, has_git):
             names = {spec.name for spec in registry.specs()}
             assert ("git_status" in names) == has_git
             assert "run_check" not in names
-            result = registry.execute(ToolCall(id="read", name="read_file", arguments={"path": "code.py"}))
+            result = registry.execute(ToolCall(
+                id="read", name="read_files", arguments={"files": [{"path": "code.py"}]},
+            ))
             assert result.error is None, result
-            assert result.result == "local change\n"
+            assert result.result["files"][0]["content"] == "local change\n"
 
             patch = "--- a/code.py\n+++ b/code.py\n@@ -1 +1 @@\n-local change\n+updated\n"
             result = registry.execute(ToolCall(id="edit", name="apply_patch", arguments={"patch": patch}))

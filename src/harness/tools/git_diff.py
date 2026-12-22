@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import codecs
 import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
 
 from harness.process import capture_bounded
+from harness.tools.git_pagination import GIT_BYTE_OFFSET_PARAMETER, format_git_text
 from harness.tools.tool_limits import ToolLimits
 from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
@@ -29,6 +29,7 @@ GIT_DIFF_PARAMETERS: dict[str, object] = {
             "type": "boolean",
             "description": "If true, show staged (--cached) diff instead of unstaged.",
         },
+        "byte_offset": GIT_BYTE_OFFSET_PARAMETER,
         "max_bytes": {
             "type": "integer",
             "minimum": 1,
@@ -40,7 +41,7 @@ GIT_DIFF_PARAMETERS: dict[str, object] = {
 }
 
 
-def make_git_diff(workspace: Path) -> Callable[..., str]:
+def make_git_diff(workspace: Path) -> Callable[..., str | dict[str, object]]:
     """Build a git_diff tool bound to a workspace root (requires a git work tree)."""
 
     paths = Workspace(workspace)
@@ -50,7 +51,8 @@ def make_git_diff(workspace: Path) -> Callable[..., str]:
         path: str = ".",
         staged: bool = False,
         max_bytes: int = DEFAULT_MAX_BYTES,
-    ) -> str:
+        byte_offset: int | None = None,
+    ) -> str | dict[str, object]:
         if max_bytes <= 0:
             raise ValueError("max_bytes must be positive")
         if shutil.which("git") is None:
@@ -76,20 +78,19 @@ def make_git_diff(workspace: Path) -> Callable[..., str]:
             argv.append("--cached")
         argv.extend(["--", pathspec])
 
-        code, stdout, stderr, truncated = capture_bounded(argv, max_bytes, ToolLimits.GIT_DIFF_TIMEOUT_SECONDS)
+        code, stdout, stderr, truncated = capture_bounded(
+            argv, max_bytes, ToolLimits.GIT_DIFF_TIMEOUT_SECONDS, stdout_offset=byte_offset or 0,
+        )
         if truncated and stderr:
             raise ToolError("command_failed", stderr.decode("utf-8", errors="replace"))
         if not truncated and code != 0:
             detail = (stderr or stdout or b"git diff failed").decode("utf-8", errors="replace").strip()
             raise ToolError("command_failed", detail)
-        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        text = decoder.decode(stdout, final=not truncated)
-        if truncated:
-            return f"{text}\n\n[truncated: output exceeded {max_bytes} bytes]"
-        if not text.strip():
+        page = format_git_text(stdout, truncated, max_bytes, byte_offset)
+        if not truncated and isinstance(page, str) and not page.strip():
             kind = "staged" if staged else "unstaged"
             return f"(no {kind} changes under {pathspec})"
-        return text
+        return page
 
     return git_diff
 
