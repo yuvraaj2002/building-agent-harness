@@ -73,3 +73,28 @@ def test_empty_file_and_trailing_newline(tmp_path):
     assert read(tmp_path, end_line=1).result == ''
     (tmp_path / 'text').write_bytes(b'a\n')
     assert read(tmp_path, start_line=2).result == ''
+
+
+def test_byte_pages_reassemble_long_line_without_splitting_utf8(tmp_path):
+    text = 'abc€z😀w' * 100
+    (tmp_path / 'text').write_bytes(text.encode())
+    parts = []
+    offset = 0
+    while offset is not None:
+        response = read(tmp_path, byte_offset=offset, max_bytes=5)
+        assert response.error is None
+        page = response.result
+        assert page['byte_offset'] == offset
+        parts.append(page['text'])
+        offset = page['next_byte_offset']
+        if offset is not None:
+            assert offset == sum(len(part.encode()) for part in parts)
+    assert ''.join(parts) == text
+    assert read(tmp_path, byte_offset=len(text.encode())).result['next_byte_offset'] is None
+
+
+def test_byte_page_requires_progress_and_cannot_mix_with_line_mode(tmp_path):
+    (tmp_path / 'text').write_bytes('€a'.encode())
+    assert read(tmp_path, byte_offset=0, max_bytes=2).error_code == 'invalid_arguments'
+    assert read(tmp_path, byte_offset=0, start_line=1).error_code == 'invalid_arguments'
+    assert read(tmp_path, byte_offset=-1).error_code == 'invalid_arguments'

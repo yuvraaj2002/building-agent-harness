@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -73,6 +74,22 @@ def test_search_line_numbers_use_lf_boundaries(tmp_path):
     assert "\u2028" in page["matches"][1]["text"]
     assert "\rstandalone" in page["matches"][1]["text"]
     assert search(tmp_path, pattern="^match first$")["matches"][0]["line"] == 1
+
+
+def test_skips_dependency_trees_before_entering_them(tmp_path, monkeypatch):
+    ignored = tmp_path / 'node_modules'
+    ignored.mkdir()
+    (ignored / 'secret.txt').write_text('match ignored')
+    (tmp_path / 'visible.txt').write_text('match visible')
+
+    scandir = os.scandir
+
+    def guarded_scandir(path):
+        assert Path(path) != ignored
+        return scandir(path)
+
+    monkeypatch.setattr(os, 'scandir', guarded_scandir)
+    assert [row['path'] for row in search(tmp_path)['matches']] == ['visible.txt']
 
 
 def test_no_phantom_match_after_final_lf_or_in_empty_file(tmp_path):

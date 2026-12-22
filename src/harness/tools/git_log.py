@@ -3,15 +3,19 @@ import os
 from pathlib import Path
 
 from harness.process import capture_bounded
-from harness.workspaces.paths import Workspace
+from harness.tools.tool_limits import ToolLimits
 from harness.types.tool_result import ToolError
+from harness.workspaces.paths import Workspace
+
+MAX_OFFSET = ToolLimits.GIT_LOG_MAX_OFFSET
 
 GIT_LOG_PARAMETERS = {
     "type": "object", "additionalProperties": False,
     "properties": {
-        "path": {"type": "string", "minLength": 1, "maxLength": 4096},
-        "offset": {"type": "integer", "minimum": 0, "maximum": 10000},
-        "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+        "path": {"type": "string", "minLength": 1, "maxLength": ToolLimits.PATH_CHARS},
+        "offset": {"type": "integer", "minimum": 0, "maximum": MAX_OFFSET,
+                   "description": "Use next_offset from the previous page with the same path and limit."},
+        "limit": {"type": "integer", "minimum": 1, "maximum": ToolLimits.GIT_LOG_MAX_ENTRIES},
     }, "required": [],
 }
 
@@ -20,7 +24,7 @@ def make_git_log(workspace: Path):
     paths = Workspace(workspace)
     root = paths.root
 
-    def git_log(path: str = ".", offset: int = 0, limit: int = 20):
+    def git_log(path: str = ".", offset: int = 0, limit: int = ToolLimits.GIT_LOG_DEFAULT_ENTRIES):
         target = paths.resolve(path)
         relative = target.relative_to(root).as_posix()
         argv = [
@@ -32,15 +36,24 @@ def make_git_log(workspace: Path):
             "--format=%H%x09%aI%x09%an%x09%s",
             f"--skip={offset}", f"--max-count={limit + 1}", "--", relative,
         ]
-        code, output, stderr, truncated = capture_bounded(argv, 30_000, 10)
+        code, output, stderr, truncated = capture_bounded(
+            argv, ToolLimits.GIT_LOG_MAX_BYTES, ToolLimits.GIT_TIMEOUT_SECONDS,
+        )
         if code and not truncated:
-            raise ToolError("command_failed", stderr.decode("utf-8", errors="replace")[:1000])
-        rows = output.decode("utf-8", errors="replace").splitlines()
+            detail = stderr.decode("utf-8", errors="replace")[:ToolLimits.GIT_LOG_ERROR_CHARS]
+            raise ToolError("command_failed", detail)
+        rows = output.split(b"\n")
+        if truncated or rows[-1] == b"":
+            rows.pop()  # Drop the incomplete record (or the empty tail after a newline).
+        page = rows[:limit]
+        has_more = truncated or len(rows) > limit
+        candidate = offset + len(page)
+        can_continue = has_more and bool(page) and candidate <= MAX_OFFSET
         return {
-            "commits": rows[:limit],
+            "commits": [row.decode("utf-8", errors="replace") for row in page],
             "format": "commit_id TAB authored_at TAB author TAB subject",
-            "next_offset": offset + limit if len(rows) > limit else None,
-            "truncated": truncated,
+            "next_offset": candidate if can_continue else None,
+            "truncated": truncated or (has_more and not can_continue),
         }
 
     return git_log

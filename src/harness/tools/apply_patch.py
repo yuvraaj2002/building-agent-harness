@@ -8,12 +8,13 @@ from collections.abc import Callable
 from pathlib import Path
 from threading import Lock
 
-from harness.workspaces.paths import Workspace
+from harness.tools.tool_limits import ToolLimits
 from harness.types.tool_result import ToolError
+from harness.workspaces.paths import Workspace
 
-MAX_PATCH_BYTES = 100_000
-MAX_TARGETS = 32
-MAX_TARGET_BYTES = 2_000_000
+MAX_PATCH_BYTES = ToolLimits.PATCH_MAX_BYTES
+MAX_TARGETS = ToolLimits.PATCH_MAX_TARGETS
+MAX_TARGET_BYTES = ToolLimits.PATCH_MAX_TARGET_BYTES
 _STAGE_PREFIX = ".harness-patch-"
 
 APPLY_PATCH_PARAMETERS: dict[str, object] = {
@@ -28,7 +29,7 @@ APPLY_PATCH_PARAMETERS: dict[str, object] = {
                 "Unified text diff with a/ and b/ workspace-relative paths and hunk line counts. "
                 "Use /dev/null in the old header to create a file or the new header to delete one. "
                 "Creates, edits and deletes regular files only. Include the expected surrounding "
-                "lines. Maximum 100,000 UTF-8 bytes and 32 files per patch."
+                f"lines. Maximum {MAX_PATCH_BYTES:,} UTF-8 bytes and {MAX_TARGETS} files per patch."
             ),
         },
     },
@@ -84,10 +85,11 @@ def _git_apply(staged: Path, data: bytes, *options: str) -> bytes:
     )
     result = subprocess.run(
         ["git", "apply", "--no-index", "--whitespace=nowarn", *options, "-"],
-        cwd=staged, env=env, input=data, capture_output=True, timeout=10, check=False,
+        cwd=staged, env=env, input=data, capture_output=True,
+        timeout=ToolLimits.PATCH_TIMEOUT_SECONDS, check=False,
     )
     if result.returncode != 0:
-        detail = result.stderr[:4096].decode("utf-8", errors="replace").strip()
+        detail = result.stderr[:ToolLimits.PATCH_ERROR_BYTES].decode("utf-8", errors="replace").strip()
         raise ToolError("command_failed", detail or "Git rejected the patch")
     return result.stdout
 
@@ -202,7 +204,10 @@ def _publish(workspace: Workspace, area: Path, originals: dict[Path, int | None]
         if mode is None and not updated.is_file():
             raise ToolError("command_failed", f"patch did not create expected file: {path}")
         if updated.is_file():
-            new_mode = stat.S_IMODE(updated.stat().st_mode)
+            updated_metadata = updated.stat()
+            if updated_metadata.st_size > MAX_TARGET_BYTES:
+                raise ToolError("invalid_arguments", f"patch result exceeds {MAX_TARGET_BYTES} bytes: {path}")
+            new_mode = stat.S_IMODE(updated_metadata.st_mode)
             if mode is None and new_mode & 0o111:
                 raise ToolError("invalid_arguments", f"adding executable files is unsupported: {path}")
             if mode is not None:

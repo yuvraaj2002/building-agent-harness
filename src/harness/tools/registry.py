@@ -4,6 +4,7 @@ from typing import Self
 
 from jsonschema import Draft202012Validator, validators
 
+from harness.tools.tool_limits import ToolLimits
 from harness.types import ToolCall, ToolResult, ToolSpec
 from harness.types.tool_result import ToolError
 
@@ -133,8 +134,8 @@ class ToolRegistry:
             ToolSpec(
                 name="read_files",
                 description=(
-                    "Read up to ten known UTF-8 files or line ranges in one call, with per-file errors "
-                    "and bounded output. Use read_file for larger individual reads."
+                    f"Read up to {ToolLimits.BATCH_MAX_FILES} known UTF-8 files, line ranges, or byte pages in one call, "
+                    "with per-file errors and bounded output. Use read_file for larger individual reads."
                 ),
                 parameters=READ_FILES_PARAMETERS,
                 handler=make_read_files(root),
@@ -154,9 +155,8 @@ class ToolRegistry:
                 name="read_file",
                 description=(
                     "Read a UTF-8 text file under the workspace with optional inclusive "
-                    "start_line/end_line (1-based) and a byte cap. "
-                    "Inspect source code, tests, and documentation to find bugs "
-                    "and analyze behavior."
+                    "start_line/end_line (1-based) and a byte cap. For exact continuation, "
+                    "pass byte_offset=0 to request a page with next_byte_offset, then reuse that offset."
                 ),
                 parameters=READ_FILE_PARAMETERS,
                 handler=make_read_file(root),

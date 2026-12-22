@@ -4,12 +4,13 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from harness.tools.tool_limits import ToolLimits
 from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 from harness.workspaces.git import GitClient
 
-MAX_ENTRIES = 100
-MAX_PATH_BYTES = 16_384
+MAX_ENTRIES = ToolLimits.GIT_STATUS_MAX_ENTRIES
+MAX_PATH_BYTES = ToolLimits.GIT_STATUS_MAX_PATH_BYTES
 
 GIT_STATUS_PARAMETERS: dict[str, object] = {
     "type": "object",
@@ -18,7 +19,7 @@ GIT_STATUS_PARAMETERS: dict[str, object] = {
         "path": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4096,
+            "maxLength": ToolLimits.PATH_CHARS,
             "description": "Workspace-relative file or directory. Defaults to '.'.",
         },
     },

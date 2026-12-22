@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import codecs
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
 
 from harness.process import capture_bounded
+from harness.tools.tool_limits import ToolLimits
 from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 
-DEFAULT_MAX_BYTES = 50_000
+DEFAULT_MAX_BYTES = ToolLimits.GIT_DIFF_MAX_BYTES
 
 GIT_DIFF_PARAMETERS: dict[str, object] = {
     "type": "object",
@@ -17,7 +20,7 @@ GIT_DIFF_PARAMETERS: dict[str, object] = {
         "path": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4096,
+            "maxLength": ToolLimits.PATH_CHARS,
             "description": (
                 "Workspace-relative file or directory to limit the diff. Defaults to '.'."
             ),
@@ -60,21 +63,27 @@ def make_git_diff(workspace: Path) -> Callable[..., str]:
         else:
             pathspec = rel
 
-        _require_git_work_tree(root)
+        base = [
+            "env", *[f"-u{key}" for key in os.environ if key.startswith("GIT_")],
+            "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "git", "--no-pager",
+            "--literal-pathspecs", "--no-replace-objects", "--no-optional-locks",
+            "-c", "core.fsmonitor=false", "-C", str(root),
+        ]
+        _require_git_work_tree(base)
 
-        argv = ["git", "--literal-pathspecs", "-C", str(root), "diff",
-                "--no-ext-diff", "--no-textconv", "--no-color"]
+        argv = [*base, "diff", "--no-ext-diff", "--no-textconv", "--no-color"]
         if staged:
             argv.append("--cached")
         argv.extend(["--", pathspec])
 
-        code, stdout, stderr, truncated = capture_bounded(argv, max_bytes, 30)
+        code, stdout, stderr, truncated = capture_bounded(argv, max_bytes, ToolLimits.GIT_DIFF_TIMEOUT_SECONDS)
         if truncated and stderr:
             raise ToolError("command_failed", stderr.decode("utf-8", errors="replace"))
         if not truncated and code != 0:
             detail = (stderr or stdout or b"git diff failed").decode("utf-8", errors="replace").strip()
             raise ToolError("command_failed", detail)
-        text = stdout.decode("utf-8", errors="replace")
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        text = decoder.decode(stdout, final=not truncated)
         if truncated:
             return f"{text}\n\n[truncated: output exceeded {max_bytes} bytes]"
         if not text.strip():
@@ -85,9 +94,10 @@ def make_git_diff(workspace: Path) -> Callable[..., str]:
     return git_diff
 
 
-def _require_git_work_tree(root: Path) -> None:
+def _require_git_work_tree(base: list[str]) -> None:
     code, stdout, stderr, truncated = capture_bounded(
-        ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"], 4096, 10,
+        [*base, "rev-parse", "--is-inside-work-tree"],
+        ToolLimits.GIT_METADATA_BYTES, ToolLimits.GIT_TIMEOUT_SECONDS,
     )
     if truncated or code != 0 or stdout.strip() != b"true":
         detail = (stderr or stdout or b"not a git repository").decode("utf-8", errors="replace").strip()

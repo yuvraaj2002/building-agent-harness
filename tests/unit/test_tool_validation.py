@@ -1,6 +1,8 @@
+from inspect import Parameter, signature
 from unittest.mock import Mock
 
 import pytest
+from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 from harness.tools import ToolRegistry
@@ -10,6 +12,21 @@ from harness.types import ToolCall, ToolSpec
 @pytest.fixture
 def workspace_specs(tmp_path):
     return {spec.name: spec for spec in ToolRegistry.with_workspace_tools(tmp_path).specs()}
+
+
+def test_all_builtin_tool_schemas_match_handlers(tmp_path):
+    specs = ToolRegistry.with_workspace_tools(tmp_path, allow_edits=True).specs()
+    assert len(specs) == 10
+    for spec in specs:
+        Draft202012Validator.check_schema(spec.parameters)
+        assert spec.parameters['type'] == 'object', spec.name
+        assert spec.parameters['additionalProperties'] is False, spec.name
+        assert callable(spec.handler), spec.name
+        params = signature(spec.handler).parameters
+        assert set(spec.parameters['properties']) == set(params), spec.name
+        assert set(spec.parameters.get('required', [])) == {
+            name for name, param in params.items() if param.default is Parameter.empty
+        }, spec.name
 
 
 @pytest.mark.parametrize(('name', 'arguments'), [

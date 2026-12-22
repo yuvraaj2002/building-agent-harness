@@ -32,6 +32,18 @@ DELETE = """\
 """
 
 
+def test_rejects_oversize_result_before_publishing_any_file(tmp_path, monkeypatch):
+    monkeypatch.setattr('harness.tools.apply_patch.MAX_TARGET_BYTES', 10)
+    (tmp_path / 'edit.txt').write_text('keep\n')
+    oversized = '--- a/edit.txt\n+++ b/edit.txt\n@@ -1 +1,2 @@\n keep\n+too large\n'
+
+    with pytest.raises(ToolError, match='patch result exceeds'):
+        make_apply_patch(tmp_path)(CREATE + oversized)
+
+    assert (tmp_path / 'edit.txt').read_text() == 'keep\n'
+    assert not (tmp_path / 'new/file.txt').exists()
+
+
 def test_applies_create_update_and_delete(tmp_path):
     (tmp_path / "edit.txt").write_text("keep\nbefore\n")
     (tmp_path / "delete.txt").write_text("delete\n")

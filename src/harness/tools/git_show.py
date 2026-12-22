@@ -6,9 +6,10 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from harness.process import capture_bounded
+from harness.tools.tool_limits import ToolLimits
 from harness.types.tool_result import ToolError
 
-DEFAULT_MAX_BYTES = 50_000
+DEFAULT_MAX_BYTES = ToolLimits.GIT_SHOW_MAX_BYTES
 _REVISION = re.compile(r"HEAD|[0-9a-fA-F]{4,64}")
 
 GIT_SHOW_PARAMETERS: dict[str, object] = {
@@ -23,7 +24,7 @@ GIT_SHOW_PARAMETERS: dict[str, object] = {
         "path": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4096,
+            "maxLength": ToolLimits.PATH_CHARS,
             "description": (
                 "Workspace-relative tracked text file to read at the revision. "
                 "Omit to show commit metadata and a workspace-scoped patch."
@@ -68,13 +69,15 @@ def make_git_show(workspace: Path) -> Callable[..., str]:
         ]
 
         code, inside, _, truncated = capture_bounded(
-            [*argv, "rev-parse", "--is-inside-work-tree"], 4096, 10,
+            [*argv, "rev-parse", "--is-inside-work-tree"],
+            ToolLimits.GIT_METADATA_BYTES, ToolLimits.GIT_TIMEOUT_SECONDS,
         )
         if code or truncated or inside.strip() != b"true":
             raise ToolError("not_git_repository", "workspace is not a Git work tree")
 
         code, revision_output, _, truncated = capture_bounded(
-            [*argv, "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"], 4096, 10,
+            [*argv, "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"],
+            ToolLimits.GIT_METADATA_BYTES, ToolLimits.GIT_TIMEOUT_SECONDS,
         )
         commit = revision_output.strip()
         if code or truncated or not re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", commit):
@@ -90,14 +93,15 @@ def make_git_show(workspace: Path) -> Callable[..., str]:
             ]
         else:
             code, prefix, _, truncated = capture_bounded(
-                [*argv, "rev-parse", "--show-prefix"], 8192, 10,
+                [*argv, "rev-parse", "--show-prefix"],
+                ToolLimits.GIT_PREFIX_BYTES, ToolLimits.GIT_TIMEOUT_SECONDS,
             )
             if code or truncated:
                 raise ToolError("command_failed", "could not locate workspace within Git tree")
             tree_path = os.fsdecode(prefix.removesuffix(b"\n")) + relative.as_posix()
             command = [*argv, "cat-file", "blob", f"{commit_id}:{tree_path}"]
 
-        code, output, stderr, truncated = capture_bounded(command, max_bytes, 10)
+        code, output, stderr, truncated = capture_bounded(command, max_bytes, ToolLimits.GIT_TIMEOUT_SECONDS)
         if (code and not truncated) or (truncated and stderr):
             if path is not None:
                 raise ToolError("not_found", f"tracked file unavailable at {revision}: {path}")

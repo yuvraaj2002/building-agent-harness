@@ -3,29 +3,30 @@ import fnmatch
 import os
 from pathlib import Path
 
+from harness.tools.tool_limits import ToolLimits
 from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 
 GLOB_FILES_PARAMETERS = {
     "type": "object", "additionalProperties": False,
     "properties": {
-        "pattern": {"type": "string", "minLength": 1, "maxLength": 512,
+        "pattern": {"type": "string", "minLength": 1, "maxLength": ToolLimits.GLOB_PATTERN_CHARS,
                     "description": "Glob matched against workspace-relative paths or basenames, e.g. *.py or src/**/*.tsx."},
-        "path": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "path": {"type": "string", "minLength": 1, "maxLength": ToolLimits.PATH_CHARS},
         "offset": {"type": "integer", "minimum": 0},
-        "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+        "limit": {"type": "integer", "minimum": 1, "maximum": ToolLimits.GLOB_MAX_ENTRIES},
     }, "required": ["pattern"],
 }
 # Skip generated/dependency trees, not arbitrary hidden project files.
 IGNORED = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build"}
-MAX_SCANNED = 20_000
+MAX_SCANNED = ToolLimits.GLOB_MAX_SCANNED_FILES
 
 
 def make_glob_files(workspace: Path):
     paths = Workspace(workspace)
     root = paths.root
 
-    def glob_files(pattern: str, path: str = ".", offset: int = 0, limit: int = 100):
+    def glob_files(pattern: str, path: str = ".", offset: int = 0, limit: int = ToolLimits.GLOB_DEFAULT_ENTRIES):
         target = paths.resolve(path)
         if not target.is_dir():
             raise NotADirectoryError(path)

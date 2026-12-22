@@ -3,11 +3,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO
 
-from harness.workspaces.paths import Workspace
+from harness.tools.tool_limits import ToolLimits
 from harness.types.tool_result import ToolError
+from harness.workspaces.paths import Workspace
 
-DEFAULT_MAX_BYTES = 50_000
-MAX_LINE_NUMBER = 1_000_000
+DEFAULT_MAX_BYTES = ToolLimits.READ_MAX_BYTES
+MAX_LINE_NUMBER = ToolLimits.READ_MAX_LINE
 
 READ_FILE_PARAMETERS: dict[str, object] = {
     "type": "object",
@@ -16,7 +17,7 @@ READ_FILE_PARAMETERS: dict[str, object] = {
         "path": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4096,
+            "maxLength": ToolLimits.PATH_CHARS,
             "description": "File path relative to the workspace root.",
         },
         "start_line": {
@@ -31,6 +32,15 @@ READ_FILE_PARAMETERS: dict[str, object] = {
             "maximum": MAX_LINE_NUMBER,
             "description": "Last line to read (inclusive; defaults to end of file).",
         },
+        "byte_offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": ToolLimits.READ_MAX_BYTE_OFFSET,
+            "description": (
+                "Start byte for a structured page. Pass 0 to start, then use next_byte_offset. "
+                "Cannot be combined with start_line or end_line."
+            ),
+        },
         "max_bytes": {
             "type": "integer",
             "minimum": 1,
@@ -42,7 +52,7 @@ READ_FILE_PARAMETERS: dict[str, object] = {
 }
 
 
-def make_read_file(workspace: Path) -> Callable[..., str]:
+def make_read_file(workspace: Path) -> Callable[..., str | dict[str, object]]:
     """Build a read_file tool bound to a workspace root."""
 
     paths = Workspace(workspace)
@@ -50,12 +60,17 @@ def make_read_file(workspace: Path) -> Callable[..., str]:
     def read_file(
         path: str,
         max_bytes: int = DEFAULT_MAX_BYTES,
-        start_line: int = 1,
+        start_line: int | None = None,
         end_line: int | None = None,
-    ) -> str:
+        byte_offset: int | None = None,
+    ) -> str | dict[str, object]:
         if max_bytes <= 0:
             raise ValueError("max_bytes must be positive")
 
+        if byte_offset is not None and (start_line is not None or end_line is not None):
+            raise ToolError("invalid_arguments", "byte_offset cannot be combined with a line range")
+        if start_line is None:
+            start_line = 1
         if start_line < 1 or (end_line is not None and end_line < start_line):
             raise ToolError("invalid_arguments", "end_line must be greater than or equal to start_line (both 1-based)")
 
@@ -66,7 +81,12 @@ def make_read_file(workspace: Path) -> Callable[..., str]:
             raise IsADirectoryError(f"not a file: {path}")
 
         with target.open("rb") as stream:
-            if start_line == 1 and end_line is None:
+            if byte_offset is not None:
+                if byte_offset >= target.stat().st_size:
+                    return {"text": "", "byte_offset": byte_offset, "next_byte_offset": None}
+                stream.seek(byte_offset)
+                data = stream.read(max_bytes + 1)
+            elif start_line == 1 and end_line is None:
                 data = stream.read(max_bytes + 1)
             else:
                 data = _read_lines(stream, start_line, end_line, max_bytes)
@@ -75,11 +95,23 @@ def make_read_file(workspace: Path) -> Callable[..., str]:
             raise ToolError("binary_file", f"binary file rejected: {path}")
 
         chunk = data[:max_bytes]
-        text = codecs.getincrementaldecoder("utf-8")().decode(chunk, final=len(data) <= max_bytes)
-        if len(data) > max_bytes:
+        truncated = len(data) > max_bytes
+        decoder = codecs.getincrementaldecoder("utf-8")()
+        text = decoder.decode(chunk, final=not truncated)
+        if byte_offset is not None:
+            consumed = len(chunk) - len(decoder.getstate()[0])
+            if truncated and not consumed:
+                raise ToolError("invalid_arguments", "max_bytes is too small for the next UTF-8 character; use at least 4")
+            return {
+                "text": text,
+                "byte_offset": byte_offset,
+                "next_byte_offset": byte_offset + consumed if truncated else None,
+            }
+        if truncated:
             if start_line != 1 or end_line is not None:
                 return f"{text}\n\n[truncated: selected lines exceed {max_bytes} bytes]"
-            return f"{text}\n\n[truncated: showing {max_bytes} of {size} bytes]"
+            consumed = len(chunk) - len(decoder.getstate()[0])
+            return f"{text}\n\n[truncated: showing {consumed} of {size} bytes; resume with byte_offset={consumed}]"
         return text
 
     return read_file
@@ -96,7 +128,7 @@ def _read_lines(
     """
     line = 1
     selected = bytearray()
-    while chunk := stream.read(8192):
+    while chunk := stream.read(ToolLimits.READ_SCAN_CHUNK_BYTES):
         cursor = 0
         while cursor < len(chunk):
             newline = chunk.find(b"\n", cursor)

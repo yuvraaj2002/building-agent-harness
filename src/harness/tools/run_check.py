@@ -8,11 +8,12 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from harness.tools.tool_limits import ToolLimits
 from harness.types.tool_result import ToolError
 
-DEFAULT_MAX_BYTES = 50_000
-DEFAULT_TIMEOUT_SECONDS = 30
-MAX_TIMEOUT_SECONDS = 120
+DEFAULT_MAX_BYTES = ToolLimits.CHECK_MAX_BYTES
+DEFAULT_TIMEOUT_SECONDS = ToolLimits.CHECK_DEFAULT_TIMEOUT_SECONDS
+MAX_TIMEOUT_SECONDS = ToolLimits.CHECK_MAX_TIMEOUT_SECONDS
 
 
 def run_check_parameters(checks: Mapping[str, Sequence[str]]) -> dict[str, object]:

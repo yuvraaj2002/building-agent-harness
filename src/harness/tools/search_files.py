@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import codecs
+import os
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from harness.workspaces.paths import Workspace
+from harness.tools.tool_limits import ToolLimits
 from harness.types.tool_result import ToolError
+from harness.workspaces.paths import Workspace
 
-DEFAULT_MAX_MATCHES = 50
-DEFAULT_MAX_FILE_BYTES = 50_000
+DEFAULT_MAX_MATCHES = ToolLimits.SEARCH_MAX_MATCHES
+DEFAULT_MAX_FILE_BYTES = ToolLimits.SEARCH_MAX_FILE_BYTES
 SKIP_DIR_NAMES = {
     ".git",
     ".hg",
@@ -32,13 +34,13 @@ SEARCH_FILES_PARAMETERS: dict[str, object] = {
         "pattern": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4096,
+            "maxLength": ToolLimits.SEARCH_PATTERN_CHARS,
             "description": "Python regex to search for inside text files.",
         },
         "path": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4096,
+            "maxLength": ToolLimits.PATH_CHARS,
             "description": "Workspace-relative directory or file to search under. Defaults to '.'.",
         },
         "offset": {
@@ -108,23 +110,22 @@ def make_search_files(workspace: Path) -> Callable[..., dict[str, object]]:
     return search_files
 
 
-def _iter_text_files(paths: Workspace, start: Path) -> list[Path]:
+def _iter_text_files(paths: Workspace, start: Path) -> Iterator[Path]:
     if start.is_file():
-        return [start]
+        yield start
+        return
+    if any(part in SKIP_DIR_NAMES for part in start.relative_to(paths.root).parts):
+        return
 
-    files: list[Path] = []
-    for path in sorted(start.rglob("*"), key=lambda p: (p.as_posix().casefold(), p.as_posix())):
-        try:
-            checked = paths.resolve(str(path))
-        except (ValueError, OSError, RuntimeError):
-            # Discovered links outside the workspace are not search candidates.
-            continue
-        if not checked.is_file():
-            continue
-        if any(part in SKIP_DIR_NAMES for part in path.relative_to(paths.root).parts):
-            continue
-        files.append(path)
-    return files
+    # Sort one directory at a time and prune ignored trees before descending.
+    def order(name: str) -> tuple[str, str]:
+        return name.casefold(), name
+
+    for directory, dirs, files in os.walk(start, followlinks=False):
+        dirs[:] = sorted((name for name in dirs if name not in SKIP_DIR_NAMES), key=order)
+        for name in sorted(files, key=order):
+            if name not in SKIP_DIR_NAMES:
+                yield Path(directory) / name
 
 
 def _search_file(
@@ -135,6 +136,8 @@ def _search_file(
     try:
         # Recheck at the point of access, including discovered symlink targets.
         target = paths.resolve(str(file_path))
+        if not target.is_file():
+            return iter(()), False
         with target.open("rb") as stream:
             data = stream.read(DEFAULT_MAX_FILE_BYTES + 1)
     except (ValueError, OSError, RuntimeError):
@@ -161,6 +164,6 @@ def _search_file(
         for line_no, line in enumerate(lines, start=1):
             line = line.removesuffix("\r")
             if regex.search(line) is not None:
-                yield {"path": rel, "line": line_no, "text": line.rstrip()[:240]}
+                yield {"path": rel, "line": line_no, "text": line.rstrip()[:ToolLimits.SEARCH_SNIPPET_CHARS]}
 
     return matches(), truncated

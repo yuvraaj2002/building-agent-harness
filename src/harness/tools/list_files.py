@@ -1,10 +1,11 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from harness.tools.tool_limits import ToolLimits
 from harness.workspaces.paths import Workspace
 
 
-DEFAULT_LIMIT = 100
+DEFAULT_LIMIT = ToolLimits.LIST_MAX_ENTRIES
 
 LIST_FILES_PARAMETERS: dict[str, object] = {
     "type": "object",
@@ -16,12 +17,12 @@ LIST_FILES_PARAMETERS: dict[str, object] = {
         },
         "limit": {
             "type": "integer", "minimum": 1, "maximum": DEFAULT_LIMIT,
-            "description": "Maximum entries per page (default and maximum 100).",
+            "description": f"Maximum entries per page (default and maximum {DEFAULT_LIMIT}).",
         },
         "path": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 4096,
+            "maxLength": ToolLimits.PATH_CHARS,
             "description": "Directory relative to the workspace root. Defaults to '.'.",
         },
     },

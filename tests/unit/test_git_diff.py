@@ -43,6 +43,14 @@ def test_git_diff_reports_unstaged_change(git_workspace: Path) -> None:
     assert "+print('hello')" in result.result or "+print(\"hello\")" in result.result
 
 
+def test_git_diff_uses_the_workspace_despite_inherited_git_dir(git_workspace, monkeypatch):
+    (git_workspace / "hello.py").write_text("workspace change\n")
+    monkeypatch.setenv("GIT_DIR", str(git_workspace / "missing-git-directory"))
+    result = from_workspace(git_workspace).execute(ToolCall(id="diff", name="git_diff"))
+    assert result.error is None
+    assert "+workspace change" in result.result
+
+
 def test_git_diff_empty_when_clean(git_workspace: Path) -> None:
     registry = from_workspace(workspace=git_workspace)
     result = registry.execute(ToolCall(id="d2", name="git_diff", arguments={}))

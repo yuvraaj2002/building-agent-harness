@@ -51,6 +51,15 @@ def test_batch_binary_and_byte_cap(workspace):
     assert result.result["files"][1]["error_code"] == "binary_file"
 
 
+def test_batch_byte_pages(workspace):
+    registry = ToolRegistry.with_workspace_tools(workspace)
+    first = invoke(registry, "read_files", files=[{"path": "src/b.py", "byte_offset": 0}], max_bytes_per_file=2)
+    page = first.result["files"][0]["content"]
+    assert page == {"text": "he", "byte_offset": 0, "next_byte_offset": 2}
+    last = invoke(registry, "read_files", files=[{"path": "src/b.py", "byte_offset": page["next_byte_offset"]}])
+    assert last.result["files"][0]["content"] == {"text": "llo", "byte_offset": 2, "next_byte_offset": None}
+
+
 @pytest.mark.parametrize("name,args", [
     ("glob_files", {"pattern": "*.py", "path": ".."}),
     ("git_log", {"path": ".."}),
@@ -116,3 +125,27 @@ def test_git_history_pagination(workspace):
     second = invoke(registry, "git_log", path="src/a.py", offset=1, limit=1)
     assert second.result["commits"][0].endswith("\tfirst")
     assert second.result["next_offset"] is None
+
+
+def test_git_log_byte_cap_skips_partial_record_and_resumes(workspace, monkeypatch):
+    monkeypatch.setattr(
+        "harness.tools.git_log.capture_bounded", lambda *_: (-9, b"complete row\npartial", b"", True),
+    )
+    registry = ToolRegistry.with_workspace_tools(workspace)
+    page = invoke(registry, "git_log", offset=2).result
+    assert page["commits"] == ["complete row"]
+    assert page["next_offset"] == 3
+    assert page["truncated"] is True
+
+
+def test_git_log_does_not_offer_out_of_range_continuation(workspace, monkeypatch):
+    from harness.tools.tool_limits import ToolLimits
+
+    monkeypatch.setattr(
+        "harness.tools.git_log.capture_bounded", lambda *_: (0, b"row\nlookahead\n", b"", False),
+    )
+    registry = ToolRegistry.with_workspace_tools(workspace)
+    page = invoke(registry, "git_log", offset=ToolLimits.GIT_LOG_MAX_OFFSET, limit=1).result
+    assert page["commits"] == ["row"]
+    assert page["next_offset"] is None
+    assert page["truncated"] is True

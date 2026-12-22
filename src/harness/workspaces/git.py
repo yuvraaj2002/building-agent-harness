@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from harness.process import capture_bounded
+from harness.tools.tool_limits import ToolLimits
 
 
 class GitClient:
@@ -38,7 +39,9 @@ class GitClient:
             "-c", "submodule.recurse=false", "-C", str(self.directory), *args,
         ]
         try:
-            code, stdout, _, truncated = capture_bounded(argv, 2_000_000, 10)
+            code, stdout, _, truncated = capture_bounded(
+                argv, ToolLimits.GIT_CLIENT_MAX_BYTES, ToolLimits.GIT_TIMEOUT_SECONDS,
+            )
         except FileNotFoundError:
             raise HTTPException(503, "Git is unavailable.") from None
         except subprocess.TimeoutExpired:

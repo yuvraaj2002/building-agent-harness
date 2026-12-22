@@ -41,8 +41,9 @@ def test_direct_session_reads_and_edits_live_workspace(tmp_path, has_git):
         session = app.state.sessions.get(body["id"])
         _, model, registry = build_runtime_for_session(session)
         try:
-            assert (registry.get("git_status") is not None) == has_git
-            assert registry.get("run_check") is None
+            names = {spec.name for spec in registry.specs()}
+            assert ("git_status" in names) == has_git
+            assert "run_check" not in names
             result = registry.execute(ToolCall(id="read", name="read_file", arguments={"path": "code.py"}))
             assert result.error is None, result
             assert result.result == "local change\n"
