@@ -154,10 +154,9 @@ class ToolRegistry:
             ToolSpec(
                 name="search_files",
                 description=(
-                    "Search workspace text files with a Python regex; "
-                    "returns a page of matches (path, line, text) and next_offset. "
-                    "Pass next_offset as offset with the same pattern/path for more. "
-                    "Locate code relevant to a bug investigation or code review."
+                    "Search workspace text with ripgrep; returns matching paths, line numbers, and bounded snippets. "
+                    "Use literal=true for plain text or glob to narrow the file types. "
+                    "Pass next_offset as offset with unchanged arguments. An incomplete page may omit matches."
                 ),
                 parameters=SEARCH_FILES_PARAMETERS,
                 handler=make_search_files(root),

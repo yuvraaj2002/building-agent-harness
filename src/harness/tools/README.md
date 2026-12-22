@@ -15,7 +15,7 @@ whether the workspace is a Git work tree.
 | `list_files` | List a directory's files and subdirectories with pagination. | Workspace |
 | `glob_files` | Find files by filename or relative-path glob. | Workspace |
 | `read_files` | Read one file or batch up to ten files or line ranges in one call. | Workspace |
-| `search_files` | Search text with a regular expression and paginated results. | Workspace |
+| `search_files` | Find matching text lines with ripgrep, with regex or literal matching and paginated results. | Workspace; requires `rg` on PATH |
 | `git_status` | Inspect staged, unstaged, and untracked paths. | Git enabled |
 | `git_diff` | Inspect staged or unstaged changes. | Git enabled |
 | `git_log` | Browse commit history, optionally for a path. | Git enabled |
@@ -34,7 +34,7 @@ schemas and handlers use those values.
 | `read_files` | One item gets up to 50,000 content bytes; two or more items get up to 4,000 bytes per item. Each item can use inclusive line numbers or a byte offset, not both. Start byte paging with `byte_offset: 0`, then pass back `next_byte_offset` from that item's `content` until it is `null`. Use `max_bytes_per_file` of at least 4 to guarantee progress on UTF-8. Errors remain independent per file. |
 | `list_files` | Pass `next_offset` back with the same directory and page size. The directory is sorted before returning a page. |
 | `glob_files` | Pass `next_offset` back with the same query. A `scan_limited` result can omit later matches; narrow the directory to scan them. |
-| `search_files` | Pass `next_offset` back with the same query. Search walks directories in deterministic order and prunes ignored trees. `files_truncated` means only the prefix of some visited files was searched; another results page does not search past that per-file byte cap. |
+| `search_files` | Ripgrep searches eligible files without a per-file prefix cap. Directory searches respect ignore rules within the searched tree and skip hidden files, known generated directories, and symlinks. Use `glob` to narrow the query or `literal: true` to match plain text. Pass `next_offset` back with the same query; `incomplete: true` means a limit or search error prevented confirming the page or its end. |
 | `git_status` | Capped change records and path bytes. Pass the opaque `next_offset` back as `offset` with the same path. Renames are counted as one change record. |
 | `git_diff` | Returns text by default. Start structured paging with `byte_offset: 0`; use `next_byte_offset` for the next call with the same `path` and `staged` flag. |
 | `git_log` | Returns `next_offset` from the number of commit records returned. A single oversized record still returns its commit ID and date, with a notice instead of the author and subject. |
@@ -45,9 +45,15 @@ Offset-based pages are not snapshots. Keep the query and underlying files or Git
 history unchanged between pages if you need gap-free results. When a Git tool
 returns `truncated: true` without a continuation, the query reached a paging
 limit; narrow the path where supported. Output limits also
-aren't total work limits: later line ranges can scan a long prefix, and Python
-regex searches do not have a separate per-match timeout. Prefer narrow paths for
-large trees.
+aren't total work limits: later line ranges can scan a long prefix, and each search
+page reruns ripgrep. Prefer narrow paths or globs for large trees. The harness
+bounds the search subprocess with a deadline and returns bounded snippets; use
+`read_files` when you need surrounding lines.
+
+Install [ripgrep](https://github.com/BurntSushi/ripgrep#installation) before running
+workspace searches or their tests (`brew install ripgrep` on macOS or
+`sudo apt install ripgrep` on Debian/Ubuntu). Without it, `search_files` returns
+`dependency_missing`.
 
 Run the consolidated workspace-tool tests with:
 

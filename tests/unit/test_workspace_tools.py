@@ -1,6 +1,5 @@
 """Contracts, behavior, and resource limits for the workspace tool registry."""
 
-import os
 import subprocess
 import sys
 from inspect import Parameter, signature
@@ -16,7 +15,6 @@ from harness.tools import ToolRegistry, from_workspace
 from harness.tools.apply_patch import make_apply_patch
 from harness.tools.git_show import make_git_show
 from harness.tools.read_file import READ_FILE_PARAMETERS, make_read_file
-from harness.tools.search_files import DEFAULT_MAX_FILE_BYTES
 from harness.tools.tool_limits import ToolLimits
 from harness.types import ToolCall, ToolSpec
 from harness.types.tool_result import ToolError
@@ -446,12 +444,26 @@ def test_offset_validated_before_execution(tmp_path, offset):
     assert result.error_code == "invalid_arguments"
 
 
-def test_truncated_source_reported_without_claiming_more_matches(tmp_path):
-    (tmp_path / "a").write_bytes(b"match\n" + b"x" * DEFAULT_MAX_FILE_BYTES)
+def test_search_finds_matches_past_old_file_prefix_limit(tmp_path):
+    (tmp_path / "a").write_bytes(b"match first\n" + b"irrelevant filler\n" * 4000 + b"match after 50K\n")
+    page = search(tmp_path, max_matches=1)
+    assert page["matches"][0]["line"] == 1
+    assert page["next_offset"] == 1
+    last = search(tmp_path, max_matches=1, offset=page["next_offset"])
+    assert last["matches"] == [{"path": "a", "line": 4002, "text": "match after 50K"}]
+    assert last["next_offset"] is None
+    assert not last["incomplete"]
+
+
+def test_search_bounds_long_line_snippets_and_handles_newlines_in_paths(tmp_path):
+    (tmp_path / "long\nname").write_text("x" * 60_000 + "match at the end\n")
     page = search(tmp_path)
-    assert len(page["matches"]) == 1
-    assert page["files_truncated"] == 1
-    assert page["next_offset"] is None
+    row, = page["matches"]
+    assert row["path"] == "long\nname"
+    assert row["line"] == 1
+    assert row["snippet_truncated"]
+    assert len(row["text"]) <= ToolLimits.SEARCH_SNIPPET_CHARS
+    assert not page["incomplete"]
 
 
 def test_order_case_collision_is_stable(tmp_path):
@@ -472,20 +484,43 @@ def test_search_line_numbers_use_lf_boundaries(tmp_path):
     assert search(tmp_path, pattern="^match first$")["matches"][0]["line"] == 1
 
 
-def test_skips_dependency_trees_before_entering_them(tmp_path, monkeypatch):
-    ignored = tmp_path / 'node_modules'
-    ignored.mkdir()
-    (ignored / 'secret.txt').write_text('match ignored')
+def test_search_respects_ignore_rules_and_skips_dependency_trees(tmp_path):
+    dependencies = tmp_path / 'node_modules'
+    dependencies.mkdir()
+    (dependencies / 'dependency.txt').write_text('match ignored')
+    (tmp_path / '.gitignore').write_text('ignored.txt\n')
+    (tmp_path / 'ignored.txt').write_text('match ignored')
+    (tmp_path / '.hidden').write_text('match hidden')
     (tmp_path / 'visible.txt').write_text('match visible')
-
-    scandir = os.scandir
-
-    def guarded_scandir(path):
-        assert Path(path) != ignored
-        return scandir(path)
-
-    monkeypatch.setattr(os, 'scandir', guarded_scandir)
     assert [row['path'] for row in search(tmp_path)['matches']] == ['visible.txt']
+
+
+def test_search_supports_literal_patterns_and_glob_filters(tmp_path):
+    (tmp_path / 'one.py').write_text('a.b\naxb\n')
+    (tmp_path / 'two.txt').write_text('a.b\n')
+    page = search(tmp_path, pattern='a.b', literal=True, glob='*.py')
+    assert page['matches'] == [{'path': 'one.py', 'line': 1, 'text': 'a.b'}]
+
+
+def test_search_binary_file_is_not_a_match(tmp_path):
+    (tmp_path / 'binary').write_bytes(b'\0match\n')
+    page = search(tmp_path, path='binary')
+    assert page['matches'] == []
+    assert not page['incomplete']
+
+
+def test_search_reports_missing_ripgrep(tmp_path, monkeypatch):
+    monkeypatch.setattr('harness.tools.search_files.shutil.which', lambda _: None)
+    result = invoke(from_workspace(tmp_path), 'search_files', pattern='test')
+    assert result.error_code == 'dependency_missing'
+
+
+def test_search_reports_incomplete_on_timeout(tmp_path, monkeypatch):
+    (tmp_path / 'a').write_text('match\n')
+    monkeypatch.setattr(ToolLimits, 'SEARCH_TIMEOUT_SECONDS', 0)
+    page = search(tmp_path)
+    assert page['incomplete'] and page['incomplete_reason'] == 'timeout'
+    assert page['next_offset'] is None
 
 
 def test_no_phantom_match_after_final_lf_or_in_empty_file(tmp_path):
@@ -996,23 +1031,10 @@ def test_tools_reject_outside_paths(linked_workspace, name, path):
         assert 'escapes workspace' in result.error
 
 
-def test_search_never_opens_discovered_outside_link(linked_workspace, monkeypatch):
-    original = Path.open
-    opened = []
-
-    def guarded_read(path, *args, **kwargs):
-        resolved = path.resolve()
-        assert resolved.is_relative_to(linked_workspace)
-        opened.append(resolved)
-        return original(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, 'open', guarded_read)
-    result = from_workspace(linked_workspace).execute(ToolCall(
-        id='search', name='search_files', arguments={'pattern': 'evidence|secret'}))
-    assert result.error is None
-    assert opened
-    assert result.result["matches"]
-    assert all('secret' not in row['text'] for row in result.result["matches"])
+def test_search_does_not_follow_discovered_links(linked_workspace):
+    page = search(linked_workspace, pattern='evidence|secret')
+    assert page['matches'] == [{'path': 'inside.txt', 'line': 1, 'text': 'inside evidence'}]
+    assert not page['incomplete']
 
 
 def test_listing_omits_outside_links(linked_workspace):
@@ -1078,7 +1100,7 @@ def test_read_files_item_error_codes(tmp_path, path, code):
     assert item['error']
 
 
-def test_file_reads_are_bounded(tmp_path, monkeypatch):
+def test_read_files_bounds_python_reads(tmp_path, monkeypatch):
     (tmp_path / 'large').write_bytes(b'a' * 200_000)
     original = Path.open
     reads = []
@@ -1103,10 +1125,8 @@ def test_file_reads_are_bounded(tmp_path, monkeypatch):
     read = registry.execute(ToolCall(
         id='r', name='read_files', arguments={'files': [{'path': 'large'}], 'max_bytes_per_file': 20},
     ))
-    search = registry.execute(ToolCall(id='s', name='search_files', arguments={'pattern': 'a'}))
     assert read.error is None and 'truncated' in read.result['files'][0]['content']
-    assert search.error is None and search.result["matches"]
-    assert reads == [21, 50_001]
+    assert reads == [21]
 
 
 def test_truncation_does_not_break_utf8(tmp_path):

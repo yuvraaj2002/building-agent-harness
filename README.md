@@ -29,6 +29,9 @@ Place project skills in `.agents/skills/<skill-name>/SKILL.md` in the original p
 
 ## Docs
 
+Install [ripgrep (`rg`)](https://github.com/BurntSushi/ripgrep#installation) for the
+[`search_files` workspace tool](src/harness/tools/README.md) and its tests.
+
 Run `uv run harness` and open the [Scalar API reference](http://127.0.0.1:8000/scalar).
 FastAPI generates the reference from the running backend's OpenAPI schema.
 
