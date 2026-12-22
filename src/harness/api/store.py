@@ -173,14 +173,14 @@ class SessionRepository:
             transcript.delete()
             return True
 
-    def delete_workspace(self, path: str) -> list[str]:
-        """Delete workspace chat history, preserving all files in the workspace."""
+    def delete_workspace(self, workspace_id: str) -> list[str]:
+        """Delete all app-owned workspace data after an all-or-nothing busy check."""
         with self._lock:
-            transcripts = self.transcripts.workspace_transcripts(path)
-            for session_id in transcripts:
+            session_ids = self.transcripts.workspace_session_ids(workspace_id)
+            for session_id in session_ids:
                 self._ensure_idle(session_id)
-            self.transcripts.delete_workspace(path)
-            return list(transcripts)
+            self.transcripts.delete_workspace(workspace_id)
+            return session_ids
 
     def clear_history(self, session_id: str) -> Session | None:
         """Clear conversation and context while retaining the session header."""

@@ -9,6 +9,8 @@ import os
 import re
 import stat
 import sys
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from shutil import rmtree
@@ -18,6 +20,7 @@ from harness.session_events.transcript_file import Transcript
 
 
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+_WORKSPACE_ID = re.compile(r"[0-9a-f]{64}")
 
 
 def application_data_dir() -> Path:
@@ -77,8 +80,15 @@ def workspace_storage_directory(
         raise ValueError("workspace_root must be a directory")
     if data_root.is_relative_to(root):
         raise ValueError("app-data directory must be outside the workspace")
+    return workspace_storage_directory_by_id(data_root, _workspace_key(root))
+
+
+def workspace_storage_directory_by_id(data_root: Path, workspace_id: str) -> Path:
+    """Validate an app-owned namespace without resolving or accessing the project."""
+    if not _WORKSPACE_ID.fullmatch(workspace_id):
+        raise ValueError("Invalid workspace ID")
     workspaces = data_root / "workspaces"
-    directory = workspaces / _workspace_key(root)
+    directory = workspaces / workspace_id
     for component in (data_root, workspaces, directory):
         check_storage_directory(component)
     return directory
@@ -162,22 +172,51 @@ class TranscriptStore:
                 transcripts[session_id] = Transcript(path)
         return transcripts
 
-    def delete_workspace(self, workspace_root: str | Path) -> None:
-        """Remove history and transcript metadata, not shared workspace settings."""
-        sessions = self._sessions_directory(workspace_root)
-        try:
-            rmtree(sessions)
-        except FileNotFoundError:
-            pass
+    @contextmanager
+    def _open_workspace_directory(self, workspace_id: str) -> Iterator[tuple[int, int]]:
+        """Pin validated app-owned ancestors; never follow a substituted symlink."""
+        directory = workspace_storage_directory_by_id(self.data_root, workspace_id)
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        with ExitStack() as stack:
+            parent_fd = None
+            for component in (self.data_root, "workspaces", workspace_id):
+                try:
+                    fd = os.open(component, flags, dir_fd=parent_fd)
+                except OSError as exc:
+                    if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                        raise ValueError(f"Unsafe app-data directory: {directory}") from exc
+                    raise
+                stack.callback(os.close, fd)
+                if component == "workspaces":
+                    workspaces_fd = fd
+                parent_fd = fd
+            yield workspaces_fd, fd
 
-        directory = sessions.parent
-        (directory / "workspace.json").unlink(missing_ok=True)
-        try:
-            directory.rmdir()
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            # Only remove an empty namespace. Settings or their in-progress
-            # temporary file can appear at any point during history deletion.
-            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+    def workspace_session_ids(self, workspace_id: str) -> list[str]:
+        """List session namespaces by ID, without reading or following their contents."""
+        with self._open_workspace_directory(workspace_id) as (_, directory_fd):
+            try:
+                sessions_fd = os.open(
+                    "sessions", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                    dir_fd=directory_fd,
+                )
+            except FileNotFoundError:
+                return []
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise ValueError("Unsafe app-data directory: sessions") from exc
                 raise
+            try:
+                with os.scandir(sessions_fd) as entries:
+                    # Include IDs even if a damaged/partial session has no event log,
+                    # so it cannot bypass the repository's active-run preflight.
+                    return sorted(entry.name for entry in entries if _SESSION_ID.fullmatch(entry.name))
+            finally:
+                os.close(sessions_fd)
+
+    def delete_workspace(self, workspace_id: str) -> None:
+        """Remove the entire app-owned namespace, never the actual project directory."""
+        if not rmtree.avoids_symlink_attacks:
+            raise OSError("Safe workspace deletion is not supported on this platform")
+        with self._open_workspace_directory(workspace_id) as (workspaces_fd, _):
+            rmtree(workspace_id, dir_fd=workspaces_fd)

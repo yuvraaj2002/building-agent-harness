@@ -174,9 +174,8 @@ export async function saveWorkspaceSettings(id: string, settings: WorkspaceSetti
   return response.json() as Promise<WorkspaceSettings>;
 }
 
-export async function deleteWorkspace(path: string): Promise<string[]> {
-  const params = new URLSearchParams({ path });
-  const response = await fetch(`${API_BASE}/workspaces?${params}`, { method: "DELETE" });
+export async function deleteWorkspace(id: string): Promise<string[]> {
+  const response = await fetch(`${API_BASE}/workspaces/${encodeURIComponent(id)}`, { method: "DELETE" });
   if (response.status === 404) return [];
   if (response.status === 409) throw new Error("Wait for workspace runs to finish before deleting.");
   if (!response.ok) throw new Error(await parseError(response));

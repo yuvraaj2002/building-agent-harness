@@ -185,30 +185,31 @@ def test_store_rejects_app_data_inside_workspace(storage):
     assert not store.data_root.exists()
 
 
-def test_history_delete_during_settings_write_preserves_pending_replacement(storage, monkeypatch):
+def test_session_delete_during_settings_write_preserves_pending_replacement(storage, monkeypatch):
     workspace, transcripts, directory = storage
-    transcripts.open_session(workspace_root=workspace, session_id="s")
+    transcript = transcripts.open_session(workspace_root=workspace, session_id="s")
     fsync = workspace_settings.os.fsync
 
     def delete_while_temp_file_exists(fd):
         assert list(directory.glob(".settings-*"))
-        transcripts.delete_workspace(workspace)
+        transcript.delete()
         fsync(fd)
 
     monkeypatch.setattr(workspace_settings.os, "fsync", delete_while_temp_file_exists)
     store = WorkspaceSettingsStore(transcripts.data_root)
     store.save(workspace, WorkspaceSettings(disabled_tools=["apply_patch"]))
     assert store.load(workspace).disabled_tools == ["apply_patch"]
-    assert sorted(path.name for path in directory.iterdir()) == ["settings.json"]
+    assert not transcript.path.parent.exists()
+    assert (directory / "workspace.json").is_file()
 
 
-def test_save_retries_when_history_delete_removes_empty_directory(storage, monkeypatch):
+def test_save_retries_when_workspace_delete_removes_directory_before_write(storage, monkeypatch):
     workspace, transcripts, directory = storage
     transcripts.open_session(workspace_root=workspace, session_id="s")
     create_temp = workspace_settings.NamedTemporaryFile
 
     def delete_before_creating_temp(*args, **kwargs):
-        transcripts.delete_workspace(workspace)
+        transcripts.delete_workspace(workspace_id(workspace))
         assert not directory.exists()
         monkeypatch.setattr(workspace_settings, "NamedTemporaryFile", create_temp)
         return create_temp(*args, **kwargs)
@@ -309,14 +310,16 @@ def test_settings_api_validation_and_persistence(tmp_path, sample_workspace):
         assert client.put(url, json=policy).json() == stored
         assert _register(client, sample_workspace) == {**created, "settings": stored}
         chat = _create_chat(client, sample_workspace)
-        deleted = client.delete("/workspaces", params=registration)
-        assert deleted.json() == {"deleted_session_ids": [chat.rsplit("/", 1)[1]]}
+        assert client.delete(chat).status_code == 204
         assert client.get(url).json() == stored
 
     sample_workspace.rename(tmp_path / "moved")
     with _local_client() as client:
         assert client.get(url).json() == stored
         assert client.put(url, json={"disabled_tools": []}).json() == defaults
+        deleted = client.delete(f"/workspaces/{created['id']}")
+        assert deleted.json() == {"deleted_session_ids": []}
+        assert client.get(url).status_code == 404
 
 
 def test_settings_ids_require_settings_not_transcript_metadata(sample_workspace):

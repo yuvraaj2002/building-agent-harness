@@ -1,6 +1,6 @@
-"""Workspace registration, settings, and chat-history management."""
+"""Workspace registration, settings, and app-owned data management."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from harness.api.deps import get_session_store
@@ -84,20 +84,20 @@ def update_workspace_settings(
     return body
 
 
-@router.delete("")
+@router.delete("/{workspace_id}")
 def delete_workspace(
-    path: str = Query(min_length=1, max_length=4096),
+    workspace_id: str,
+    request: Request,
     store: SessionRepository = Depends(get_session_store),
 ) -> dict[str, list[str]]:
-    """Delete a workspace's chat histories while preserving its files."""
+    """Delete all harness-owned data for an ID, never the project's files."""
+    require_local_settings_write(request)
     try:
-        deleted = store.delete_workspace(path)
+        deleted = store.delete_workspace(workspace_id)
     except SessionInUseError:
         raise HTTPException(409, detail={"error": "run_in_progress"}) from None
-    except ValueError as exc:
-        raise HTTPException(400, detail=str(exc)) from exc
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(404, "Workspace not found.") from None
     except OSError as exc:
-        raise HTTPException(500, "Could not delete workspace history.") from exc
-    if not deleted:
-        raise HTTPException(404, "Workspace history not found.")
+        raise HTTPException(500, "Could not delete workspace data.") from exc
     return {"deleted_session_ids": deleted}

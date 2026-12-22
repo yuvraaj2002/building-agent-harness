@@ -758,9 +758,17 @@ export function useHarness() {
       return false;
     }
     try {
-      const deleted = new Set([...localIds, ...await deleteWorkspace(path)]);
+      // Older saved chats may predate workspace IDs. Resolve via registration;
+      // never send a project path to the destructive endpoint.
+      const workspaceId = workspaceIds.get(path) ?? (await registerWorkspace(path)).id;
+      const deleted = new Set([...localIds, ...await deleteWorkspace(workspaceId)]);
       const remaining = sessions.filter((item) => !deleted.has(item.id));
       setSessions((previous) => previous.filter((item) => !deleted.has(item.id)));
+      setWorkspaceIds((previous) => {
+        const next = new Map(previous);
+        next.delete(path);
+        return next;
+      });
       for (const id of deleted) thinking.current.delete(id);
       setSteers((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !deleted.has(id))));
       setRuns((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !deleted.has(id))));
@@ -773,7 +781,7 @@ export function useHarness() {
       setError(err instanceof Error ? err.message : String(err));
       return false;
     }
-  }, [activeId, sessions]);
+  }, [activeId, sessions, workspaceIds]);
 
   return {
     sessions,

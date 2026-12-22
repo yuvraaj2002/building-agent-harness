@@ -46,7 +46,7 @@ export function DeleteChatDialog({
       </div>
       <p className="delete-chat-description">
         {kind === "workspace"
-          ? `All chats for “${title}” will be permanently deleted. The workspace folder and its files will stay untouched.`
+          ? `All chats, settings, and other Harness data for “${title}” will be permanently deleted. The workspace folder and its files will stay untouched.`
           : `“${title}” and its messages will be permanently deleted. Files in your workspace will stay untouched.`}
       </p>
       {failed && (

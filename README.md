@@ -42,6 +42,18 @@ Changes take effect on the next run. The former global `/settings` API is remove
 workspaces without saved run limits use the built-in defaults. Session creation
 still takes `workspace_path` for now.
 
+`DELETE /workspaces/{workspace_id}` permanently removes the entire
+`<app-data>/workspaces/<workspace_id>/` namespace: settings, sessions (including
+artifacts), metadata, and any other Harness-owned workspace data. It **never
+removes the project folder or its files**, and works by ID even if the project
+was moved or is missing. A registered workspace with no chats can also be deleted
+(success returns `{"deleted_session_ids": []}`). Unknown or invalid IDs return
+404. Active runs return 409 before any data is removed. Like settings writes,
+workspace deletion requires local loopback access and an allowed browser origin;
+linked app-data namespaces/ancestors are rejected. The old
+`DELETE /workspaces?path=…` contract is removed. Deleting an individual session
+still preserves workspace settings.
+
 ## Docs
 
 Install [ripgrep (`rg`)](https://github.com/BurntSushi/ripgrep#installation) for the
