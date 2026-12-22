@@ -1,7 +1,12 @@
 """HTTP endpoints for session management and inference."""
 
+import threading
+from collections.abc import AsyncIterator
+
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from harness.api.deps import get_session_store
 from harness.api.schemas.sessions import (
@@ -18,6 +23,42 @@ from harness.types import Session
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 session_creation_service = SessionCreationService()
 session_execution_service = SessionExecutionService()
+
+
+class _SessionEventStream(StreamingResponse):
+    def __init__(self, events: AsyncIterator[str], disconnected: threading.Event) -> None:
+        super().__init__(
+            events,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+        self.disconnected = disconnected
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # Listen even on ASGI 2.4+, where StreamingResponse otherwise relies on
+        # send failures. There may be nothing to send while waiting for approval.
+        async with anyio.create_task_group() as tasks:
+            async def watch_disconnect() -> None:
+                await self.listen_for_disconnect(receive)
+                self.disconnected.set()
+                tasks.cancel_scope.cancel()
+
+            tasks.start_soon(watch_disconnect)
+            try:
+                await self.stream_response(send)
+            except OSError:
+                # ASGI may report a closed connection through send first.
+                pass
+            finally:
+                self.disconnected.set()
+                tasks.cancel_scope.cancel()
+
+        if self.background is not None:
+            await self.background()
 
 
 @router.post(
@@ -142,7 +183,7 @@ def delete_session(
         502: {"description": "Saved provider credentials could not be read"},
     },
 )
-def post_message(
+async def post_message(
     session_id: str,
     body: CreateMessageRequest,
     store: SessionRepository = Depends(get_session_store),
@@ -152,16 +193,11 @@ def post_message(
     Each frame contains an `event` name and a JSON `data` payload. A
     `run_started` frame carries the run and session IDs. The stream can include
     `thinking` and `assistant` deltas, `tool_call` and `tool_result` events,
-    and `context_updated` snapshots. Watch for `done` to get the run ID,
-    outcome, and token usage. An in-stream failure emits `error` before `done`.
+    `tool_approval_requested` and `tool_approval_resolved` events, and
+    `context_updated` snapshots. Watch for `done` to get the run ID, outcome,
+    and token usage. An in-stream failure emits `error` before `done`.
     """
     print("UV : Message recieved with skill names,message, provider and model id")
-    return StreamingResponse(
-        session_execution_service.stream(session_id, body, store),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    disconnected = threading.Event()
+    events = await session_execution_service.stream(session_id, body, store, disconnected)
+    return _SessionEventStream(events, disconnected)

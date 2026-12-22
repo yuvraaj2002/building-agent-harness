@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 import subprocess
 from threading import Event
@@ -12,6 +13,7 @@ from harness.enums import RoleEnum
 from harness.providers import DEFAULT_MODEL
 from harness.runtime import AgentRuntime
 from harness.session_events.events import SessionEventType
+from harness.settings.workspace import ToolApprovalPolicy, WorkspaceSettings, WorkspaceSettingsStore
 from harness.tools import ToolRegistry
 from harness.types import Message, ToolCall, ToolSpec
 from harness.types.context import ContextSnapshot
@@ -152,6 +154,204 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_
         rejected = client.post(url, json={**payload, "content": "Too late"})
         assert rejected.status_code == 409
         assert rejected.json()["detail"]["error"] == "run_not_active"
+
+
+@pytest.mark.parametrize("decision", ["approve", "deny"])
+def test_tool_approval_api_gates_exact_call_and_allows_run_to_continue(
+    monkeypatch, sample_workspace, decision,
+):
+    gated_calls = []
+    ungated_calls = []
+
+    class ApprovalModel:
+        def generate(self, messages, *, on_token=None):
+            if not any(message.role == RoleEnum.TOOL for message in messages):
+                return Message(role=RoleEnum.ASSISTANT, tool_calls=[
+                    ToolCall(id="gated-call-1", name="gated", arguments={"value": "exact argument"}),
+                    ToolCall(id="open-call-1", name="open"),
+                ])
+            return Message(role=RoleEnum.ASSISTANT, content="Finished")
+
+    registry = ToolRegistry()
+    registry.register(ToolSpec(
+        name="gated", description="Requires approval",
+        parameters={"type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"]},
+        handler=lambda value: gated_calls.append(value) or "gated result",
+    ))
+    registry.register(ToolSpec(
+        name="open", description="Does not require approval", parameters={},
+        handler=lambda: ungated_calls.append("executed") or "open result",
+    ))
+    model = ApprovalModel()
+    monkeypatch.setattr(
+        "harness.api.services.session_execution.build_runtime_for_session",
+        # Bound the worker even if polling fails before we learn the approval ID.
+        lambda *args, **kwargs: (
+            AgentRuntime(model=model, registry=registry, max_run_seconds=10), model, registry,
+        ),
+    )
+    app = create_app()
+    with (
+        TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 12345)) as client,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        session = client.post("/sessions", json=session_payload(sample_workspace)).json()
+        session_id = session["id"]
+        other_id = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
+        WorkspaceSettingsStore(app.state.transcripts.data_root).save(
+            session["workspace"],
+            WorkspaceSettings(tool_approval=ToolApprovalPolicy(mode="selected", tools=["gated"])),
+        )
+        stream = pool.submit(client.post, f"/sessions/{session_id}/messages", json={"content": "Run tools"})
+        run_id = approval_id = None
+        try:
+            deadline = monotonic() + 5
+            approval_event = None
+            while monotonic() < deadline:
+                events = app.state.sessions.open_transcript(session_id).read_events()
+                approval_event = next(
+                    (event for event in events if event.type == SessionEventType.TOOL_APPROVAL_REQUESTED), None,
+                )
+                if approval_event is not None:
+                    break
+                sleep(0.02)
+            assert approval_event is not None, "run did not announce its pending tool approval"
+            data = approval_event.payload
+            assert data["session_id"] == session_id
+            assert data["tool_call_id"] == "gated-call-1"
+            assert data["name"] == "gated"
+            assert data["arguments"] == {"value": "exact argument"}
+            assert gated_calls == []
+            assert ungated_calls == []
+            assert not stream.done()
+            run_id, approval_id = data["run_id"], data["approval_id"]
+            approval_url = f"/sessions/{session_id}/runs/{run_id}/approvals/{approval_id}"
+
+            # A browser from outside the local UI origins cannot decide the request.
+            nonlocal_origin = client.post(
+                approval_url,
+                json={"decision": decision},
+                headers={"Origin": "https://attacker.example"},
+            )
+            assert nonlocal_origin.status_code == 403
+            wrong_session = client.post(
+                f"/sessions/{other_id}/runs/{run_id}/approvals/{approval_id}", json={"decision": decision},
+            )
+            wrong_run = client.post(
+                f"/sessions/{session_id}/runs/not-this-run/approvals/{approval_id}", json={"decision": decision},
+            )
+            wrong_approval = client.post(
+                f"/sessions/{session_id}/runs/{run_id}/approvals/not-this-approval", json={"decision": decision},
+            )
+            for rejected in (wrong_session, wrong_run, wrong_approval):
+                assert rejected.status_code == 409
+                assert rejected.json()["detail"]["error"] == "approval_not_pending"
+            assert gated_calls == []
+            assert ungated_calls == []
+            assert not stream.done()
+
+            accepted = client.post(
+                approval_url, json={"decision": decision}, headers={"Origin": "http://localhost:8000"},
+            )
+            assert accepted.status_code == 204
+            duplicate = client.post(approval_url, json={"decision": decision})
+            assert duplicate.status_code == 409
+            assert duplicate.json()["detail"]["error"] == "approval_not_pending"
+
+            response = stream.result(timeout=5)
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/event-stream")
+            sse_events = [
+                (lines[0].removeprefix("event: "), json.loads(lines[1].removeprefix("data: ")))
+                for block in response.text.strip().split("\n\n")
+                if (lines := block.splitlines()) and lines[0].startswith("event: ")
+            ]
+            requested = [payload for name, payload in sse_events if name == "tool_approval_requested"]
+            assert requested == [data]
+            assert [name for name, _ in sse_events].count("tool_approval_resolved") == 1
+            assert sse_events[-1][0] == "done"
+            assert sse_events[-1][1]["status"] == "ok"
+            assert gated_calls == (["exact argument"] if decision == "approve" else [])
+            assert ungated_calls == ["executed"]
+            resolved = [
+                event for event in app.state.sessions.open_transcript(session_id).read_events()
+                if event.type == SessionEventType.TOOL_APPROVAL_RESOLVED
+            ]
+            assert len(resolved) == 1
+            assert resolved[0].payload["approval_id"] == approval_id
+            assert resolved[0].payload["decision"] == ("approved" if decision == "approve" else "denied")
+            assert [payload for name, payload in sse_events if name == "tool_approval_resolved"] == [
+                resolved[0].payload,
+            ]
+        finally:
+            # Never leave the blocking SSE request behind if an assertion fails.
+            if not stream.done() and run_id is not None and approval_id is not None:
+                app.state.sessions.approvals.submit_decision(session_id, run_id, approval_id, "deny")
+
+
+def test_stream_disconnect_cancels_pending_approval(monkeypatch, sample_workspace):
+    import asyncio
+
+    invoked = Event()
+
+    class Model:
+        def generate(self, messages, *, on_token=None):
+            if messages[-1].role == RoleEnum.TOOL:
+                return Message(role=RoleEnum.ASSISTANT, content="Finished")
+            return Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="one", name="gated")])
+
+    registry = ToolRegistry()
+    registry.register(ToolSpec(name="gated", description="Requires approval", parameters={}, handler=invoked.set))
+    model = Model()
+    monkeypatch.setattr(
+        "harness.api.services.session_execution.build_runtime_for_session",
+        lambda *args, **kwargs: (AgentRuntime(model, registry, max_run_seconds=10), model, registry),
+    )
+    app = create_app()
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
+        session_id = client.post("/sessions", json=session_payload(sample_workspace)).json()["id"]
+        assert client.put(
+            "/workspaces/settings", params={"path": str(sample_workspace)}, json={"tool_approval": {"mode": "always"}},
+        ).status_code == 200
+        path = f"/sessions/{session_id}/messages"
+        scope = {
+            "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "method": "POST", "scheme": "http", "path": path, "root_path": "", "query_string": b"",
+            "headers": [(b"content-type", b"application/json")],
+            "client": ("127.0.0.1", 12345), "server": ("localhost", 80),
+        }
+
+        async def disconnect_at_prompt():
+            inbound = asyncio.Queue()
+            inbound.put_nowait({"type": "http.request", "body": b'{"content":"Run gated tool"}'})
+            prompt = None
+
+            async def send(message):
+                nonlocal prompt
+                frame = message.get("body", b"")
+                if frame.startswith(b"event: tool_approval_requested\n"):
+                    prompt = json.loads(frame.splitlines()[1].removeprefix(b"data: "))
+                    # A real receive-side disconnect with no later send failure.
+                    inbound.put_nowait({"type": "http.disconnect"})
+
+            await asyncio.wait_for(app(scope, inbound.get, send), timeout=3)
+            return prompt
+
+        prompt = asyncio.run(disconnect_at_prompt())
+        assert prompt is not None
+        decision_url = f"/sessions/{session_id}/runs/{prompt['run_id']}/approvals/{prompt['approval_id']}"
+        assert client.post(decision_url, json={"decision": "approve"}).status_code == 409
+        store = app.state.sessions
+        deadline = monotonic() + 3
+        while not store.reserve_run(session_id):
+            assert monotonic() < deadline, "disconnect left the run reserved"
+            sleep(0.02)
+        store.release_run(session_id)
+        assert not invoked.is_set()
+        events = store.open_transcript(session_id).read_events()
+        resolution = next(event for event in events if event.type == SessionEventType.TOOL_APPROVAL_RESOLVED)
+        assert resolution.payload["decision"] == "cancelled"
+        assert any(event.payload.get("error_code") == "approval_cancelled" for event in events)
 
 
 def test_create_session_reopens_from_only_jsonl(sample_workspace) -> None:

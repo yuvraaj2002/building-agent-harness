@@ -32,14 +32,16 @@ def update_workspace_settings(
     path: str = Query(min_length=1, max_length=4096),
     store: SessionRepository = Depends(get_session_store),
 ) -> WorkspaceSettings:
-    """Replace workspace settings for subsequent runs."""
+    """Replace workspace settings for subsequent runs; omitted tool_approval resets to never."""
     require_local_settings_write(request)
     workspace = WorkspaceInspector(path).directory
     try:
         settings_store = WorkspaceSettingsStore(store.data_root)
         current = settings_store.load(workspace)
-        # Obsolete names may round-trip, but clients cannot add new unknown names.
-        unknown = set(body.disabled_tools) - ToolRegistry.builtin_tool_names() - set(current.disabled_tools)
+        # Obsolete names may round-trip in the same field, but not be newly added.
+        catalog = ToolRegistry.builtin_tool_names()
+        unknown = set(body.disabled_tools) - catalog - set(current.disabled_tools)
+        unknown |= set(body.tool_approval.tools) - catalog - set(current.tool_approval.tools)
         if unknown:
             raise HTTPException(422, detail=f"Unknown tool names: {', '.join(sorted(unknown))}")
         settings_store.save(workspace, body)

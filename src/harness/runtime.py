@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, wait
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 from harness.enums import RoleEnum
 from harness.memory import context_config
@@ -17,11 +17,12 @@ from harness.providers.model_metadata import ModelMetadata
 from harness.providers.model_adapter import ModelAdapter
 from harness.session_events.events import RuntimeEvent, SessionEventType
 from harness.tools import ToolRegistry
-from harness.types import Message, Session, TokenUsage, ToolCall
+from harness.types import Message, Session, TokenUsage, ToolCall, ToolResult
 from harness.types.context import ContextSnapshot
 from harness.types.steer import PendingSteer
 
 EventSink = Callable[[RuntimeEvent], None]
+ToolApprovalDecision = Literal["approved", "denied", "expired", "cancelled"]
 CompactionPreview = Callable[[list[Message], ContextSnapshot], ContextCompaction | None]
 
 
@@ -232,8 +233,13 @@ class AgentRuntime:
     def advance(
         self, session: Session, *, on_event: EventSink | None = None,
         take_pending_steer: Callable[[], PendingSteer | None] | None = None,
+        approve_tool: Callable[[ToolCall, float], ToolApprovalDecision] | None = None,
     ) -> list[Message]:
-        """Process one user turn by alternating model calls and tool results."""
+        """Process one user turn by alternating model calls and tool results.
+
+        Approval callbacks run synchronously and must honor the absolute monotonic
+        deadline passed as their second argument.
+        """
         produced: list[Message] = []
         model_responses: list[Message] = []
         self.last_run_usage = None
@@ -303,6 +309,58 @@ class AgentRuntime:
                 emit(SessionEventType.ASSISTANT_MESSAGE, record)
             session.append_message(message)
             produced.append(message)
+
+        def append_tool_result(
+            call: ToolCall, *, result: object = None, error: str | None = None,
+            error_code: str | None = None,
+        ) -> None:
+            content = f"[{error_code}] {error}" if error is not None else str(result)
+            tool_message = Message(role=RoleEnum.TOOL, content=content, name=call.name)
+            emit(SessionEventType.TOOL_RESULT, {
+                "tool_call_id": call.id, "name": call.name,
+                "result": result, "error": error, "error_code": error_code,
+                "message": tool_message.model_dump(mode="json"),
+                "message_index": len(session.messages),
+            })
+            append(tool_message)
+
+        def approve_and_execute(
+            call: ToolCall, approve: Callable[[ToolCall, float], ToolApprovalDecision],
+        ) -> ToolResult | None:
+            nonlocal active_tool
+            dispatch_lock = threading.Lock()
+            dispatched = False
+
+            def mark_dispatched() -> None:
+                nonlocal dispatched
+                # The timeout path observes this boundary under the same lock.
+                with dispatch_lock:
+                    check_deadline()
+                    dispatched = True
+
+            try:
+                check_deadline()
+                decision = approve(call, expires_at)
+                if decision == "approved":
+                    return run_operation(lambda: self.registry.execute(call, before_invoke=mark_dispatched))
+                if decision == "expired":
+                    raise deadline_error
+            except TimeoutError as exc:
+                if exc is deadline_error:
+                    with dispatch_lock:
+                        if dispatched:
+                            active_tool = call
+                    if active_tool is None:
+                        append_tool_result(call, error_code="approval_expired",
+                                           error="Tool approval expired before execution.")
+                raise
+
+            if decision == "denied":
+                append_tool_result(call, error_code="approval_denied", error="Tool approval was denied.")
+            else:
+                # Cancellation (or an invalid decision) does not authorize execution.
+                append_tool_result(call, error_code="approval_cancelled", error="Tool approval was cancelled.")
+            return None
 
         def set_context(snapshot: ContextSnapshot) -> None:
             emit(SessionEventType.CONTEXT_UPDATED, snapshot.model_dump(mode="json"))
@@ -445,24 +503,20 @@ class AgentRuntime:
                 append(response)
                 while pending:
                     check_deadline()
-                    active_tool = pending.pop(0)
-                    call = active_tool
+                    call = pending.pop(0)
                     emit(SessionEventType.TOOL_CALL, {
                         "id": call.id, "name": call.name,
                         "arguments": call.arguments,
                     })
-                    tool_result = run_operation(lambda: self.registry.execute(call))
-                    content = (f"[{tool_result.error_code}] {tool_result.error}" if tool_result.error is not None
-                               else str(tool_result.result))
-                    tool_message = Message(role=RoleEnum.TOOL, content=content, name=call.name)
-                    emit(SessionEventType.TOOL_RESULT, {
-                        "tool_call_id": tool_result.tool_call_id, "name": call.name,
-                        "result": tool_result.result, "error": tool_result.error,
-                        "error_code": tool_result.error_code,
-                        "message": tool_message.model_dump(mode="json"),
-                        "message_index": len(session.messages),
-                    })
-                    append(tool_message)
+                    if approve_tool is not None and self.registry.is_registered(call.name):
+                        tool_result = approve_and_execute(call, approve_tool)
+                        if tool_result is None:
+                            continue
+                    else:
+                        active_tool = call
+                        tool_result = run_operation(lambda: self.registry.execute(call))
+                    append_tool_result(call, result=tool_result.result, error=tool_result.error,
+                                       error_code=tool_result.error_code)
                     active_tool = None
 
                 if take_pending_steer is not None:

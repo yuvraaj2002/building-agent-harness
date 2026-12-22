@@ -221,17 +221,29 @@ def test_settings_api_validation_and_persistence(tmp_path, sample_workspace):
     params = {"path": str(sample_workspace)}
     other_workspace = tmp_path / "other"
     other_workspace.mkdir()
+    defaults = {"disabled_tools": [], "tool_approval": {"mode": "never", "tools": []}}
     with _local_client() as client:
-        assert client.get(url, params=params).json() == {"disabled_tools": []}
-        for payload in ({"disabled_tools": ["unknown"]}, {"disabled_tools": "apply_patch"}):
+        assert client.get(url, params=params).json() == defaults
+        for payload in (
+            {"disabled_tools": ["unknown"]}, {"disabled_tools": "apply_patch"},
+            {"tool_approval": {"mode": "selected", "tools": ["unknown"]}},
+            {"tool_approval": {"mode": "never", "tools": ["apply_patch"]}},
+            {"tool_approval": {"mode": "invalid", "tools": []}},
+        ):
             assert client.put(url, params=params, json=payload).status_code == 422
-        policy = {"disabled_tools": ["git_log", "apply_patch", "git_log"]}
+        policy = {"disabled_tools": ["git_log", "apply_patch", "git_log"],
+                  "tool_approval": {"mode": "selected", "tools": ["git_diff", "git_diff"]}}
         assert client.put(url, params=params, json=policy, headers={"origin": "https://example.com"}).status_code == 403
-        assert client.put(url, params=params, json=policy).json() == {"disabled_tools": ["apply_patch", "git_log"]}
+        assert client.put(url, params=params, json=policy).json() == {
+            "disabled_tools": ["apply_patch", "git_log"],
+            "tool_approval": {"mode": "selected", "tools": ["git_diff"]},
+        }
     with _local_client() as client:
-        assert client.get(url, params=params).json() == {"disabled_tools": ["apply_patch", "git_log"]}
-        assert client.get(url, params={"path": str(other_workspace)}).json() == {"disabled_tools": []}
-        assert client.put(url, params=params, json={"disabled_tools": []}).json() == {"disabled_tools": []}
+        stored = {"disabled_tools": ["apply_patch", "git_log"],
+                  "tool_approval": {"mode": "selected", "tools": ["git_diff"]}}
+        assert client.get(url, params=params).json() == stored
+        assert client.get(url, params={"path": str(other_workspace)}).json() == defaults
+        assert client.put(url, params=params, json={"disabled_tools": []}).json() == defaults
 
 
 def _create_chat(client, workspace):

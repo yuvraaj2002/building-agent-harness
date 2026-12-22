@@ -15,6 +15,8 @@ class SessionEventType(StrEnum):
     RUN_TIMEOUT = "run_timeout"
     THINKING = "thinking"
     TOOL_CALL = "tool_call"
+    TOOL_APPROVAL_REQUESTED = "tool_approval_requested"
+    TOOL_APPROVAL_RESOLVED = "tool_approval_resolved"
     TOOL_RESULT = "tool_result"
     ASSISTANT = "assistant"
     DONE = "done"

@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from queue import Queue
 from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException, status
+from starlette.concurrency import run_in_threadpool
 
+from harness.api.approvals import ApprovalOutcome
 from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas.sessions import CompactSessionResponse, CreateMessageRequest
 from harness.api.store import SessionRepository
@@ -21,25 +23,21 @@ from harness.providers.credentials import CredentialStorageError
 from harness.runtime import ContextCountingUnavailable
 from harness.providers.registry import provider_registry
 from harness.settings import SettingsError, SettingsStore
-from harness.settings.workspace import WorkspaceSettingsError, WorkspaceSettingsStore
+from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsError, WorkspaceSettingsStore
 from harness.session_events.events import (
     RuntimeEvent,
     SessionEventHandler,
     SessionEventType,
     TranscriptRecordingError,
 )
-from harness.types import Message
+from harness.types import Message, ToolCall
 from harness.types.steer import PendingSteer
 from harness.types.tool_result import ToolError
 
-_SENTINEL = object()
-
-
-def _load_disabled_tools(workspace: str | None, store: SessionRepository) -> tuple[str, ...]:
+def _load_workspace_settings(workspace: str | None, store: SessionRepository) -> WorkspaceSettings:
     if not workspace:
-        return ()
-    settings = WorkspaceSettingsStore(store.data_root).load(Path(workspace))
-    return tuple(settings.disabled_tools)
+        return WorkspaceSettings()
+    return WorkspaceSettingsStore(store.data_root).load(Path(workspace))
 
 
 class SessionExecutionService:
@@ -68,7 +66,7 @@ class SessionExecutionService:
             session = store.get(session_id)
             assert session is not None
             runtime, model, _ = build_runtime_for_session(
-                session, disabled_tools=_load_disabled_tools(session.workspace, store),
+                session, disabled_tools=tuple(_load_workspace_settings(session.workspace, store).disabled_tools),
             )
             handler = SessionEventHandler(store.open_transcript(session_id), session_id=session_id, run_id=str(uuid4()))
             result = runtime.compact_session(session, on_event=handler.emit)
@@ -88,8 +86,34 @@ class SessionExecutionService:
             finally:
                 store.release_run(session_id)
 
-    def stream(self, session_id: str, body: CreateMessageRequest, store: SessionRepository) -> Iterator[str]:
-        """Start a run synchronously so setup failures can still return HTTP errors."""
+    async def stream(
+        self, session_id: str, body: CreateMessageRequest, store: SessionRepository,
+        disconnected: threading.Event,
+    ) -> AsyncIterator[str]:
+        """Complete setup before sending headers, then deliver events without blocking ASGI receive."""
+        loop = asyncio.get_running_loop()
+        events: asyncio.Queue[RuntimeEvent | None] = asyncio.Queue()
+
+        def publish(event: RuntimeEvent | None) -> None:
+            if not disconnected.is_set():
+                try:
+                    loop.call_soon_threadsafe(events.put_nowait, event)
+                except RuntimeError:
+                    if not loop.is_closed():
+                        raise
+                    disconnected.set()
+
+        try:
+            await run_in_threadpool(self._start_run, session_id, body, store, disconnected, publish)
+        except BaseException:
+            disconnected.set()
+            raise
+        return self._stream_events(events)
+
+    def _start_run(
+        self, session_id: str, body: CreateMessageRequest, store: SessionRepository,
+        disconnected: threading.Event, publish: Callable[[RuntimeEvent | None], None],
+    ) -> None:
         text = body.content.strip()
         if not text:
             raise HTTPException(
@@ -111,8 +135,6 @@ class SessionExecutionService:
             )
 
         run_id = str(uuid4())
-        events: Queue[RuntimeEvent | object] = Queue()
-        disconnected = threading.Event()
         outcome = {"status": "ok"}
 
         def forward(event: RuntimeEvent) -> None:
@@ -125,8 +147,7 @@ class SessionExecutionService:
                 event.type == SessionEventType.COMPACTION_REQUIRED and event.data.get("terminal", True)
             ):
                 outcome["status"] = SessionEventType.COMPACTION_REQUIRED.value
-            if not disconnected.is_set():
-                events.put(event)
+            publish(event)
 
         handler = None
         model = None
@@ -145,11 +166,13 @@ class SessionExecutionService:
                 model_id = provider_registry.normalize_model_id(provider, (body.model or session.model or "").strip())
                 run_session = session.model_copy(update={"provider": provider, "model": model_id})
             
-            # Snapshot the workspace policy before starting a run or writing to its transcript.
+            # Snapshot both workspace policies before writing to the transcript.
+            settings = _load_workspace_settings(session.workspace, store)
+            approval_policy = settings.tool_approval
             runtime, model, _registry = build_runtime_for_session(
                 run_session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds,
                 skill_names=body.skill_names,
-                disabled_tools=_load_disabled_tools(session.workspace, store),
+                disabled_tools=tuple(settings.disabled_tools),
             )
             transcript = store.open_transcript(session_id)
             handler = SessionEventHandler(transcript, session_id=session_id, run_id=run_id, forward=forward)
@@ -201,14 +224,41 @@ class SessionExecutionService:
                 finally:
                     store.release_run(session_id)
 
+        def approve_tool(call: ToolCall, expires_at: float) -> ApprovalOutcome:
+            if not approval_policy.requires_approval(call.name):
+                return "approved"
+
+            scope = {"session_id": session_id, "run_id": run_id, "tool_call_id": call.id}
+
+            def announce(approval_id: str) -> None:
+                handler.emit(RuntimeEvent(type=SessionEventType.TOOL_APPROVAL_REQUESTED, data={
+                    **scope, "approval_id": approval_id, "name": call.name, "arguments": call.arguments,
+                }))
+
+            approval_id, decision = store.approvals.wait_for_decision(
+                session_id, run_id, expires_at, disconnected, announce,
+            )
+            if approval_id is not None:
+                handler.emit(RuntimeEvent(type=SessionEventType.TOOL_APPROVAL_RESOLVED, data={
+                    **scope, "approval_id": approval_id, "decision": decision,
+                }))
+            return decision
+
         def run_advance() -> None:
             errors: list[BaseException] = []
             try:
                 store.start_steering(session_id, run_id)
                 handler.emit(RuntimeEvent(type=SessionEventType.RUN_STARTED, data={"run_id": run_id, "session_id": session_id}))
+                approval_options = (
+                    {"approve_tool": approve_tool}
+                    if approval_policy.mode == "always" or (
+                        approval_policy.mode == "selected" and approval_policy.tools
+                    ) else {}
+                )
                 runtime.advance(
                     session, on_event=handler.emit,
                     take_pending_steer=lambda: store.take_pending_steer(session_id, run_id),
+                    **approval_options,
                 )
             except BaseException as exc:  # noqa: BLE001 - delivered on the SSE channel
                 errors.append(exc)
@@ -239,9 +289,9 @@ class SessionExecutionService:
                         try:
                             cleanup()
                         finally:
-                            events.put(_SENTINEL)
+                            publish(None)
                     else:
-                        events.put(_SENTINEL)
+                        publish(None)
                         cleanup()
 
         worker = threading.Thread(target=run_advance, name=f"harness-run-{run_id}", daemon=True)
@@ -254,15 +304,6 @@ class SessionExecutionService:
                 cleanup()
             raise
 
-        return self._stream_events(events, disconnected)
-
-    def _stream_events(self, events: Queue[RuntimeEvent | object], disconnected: threading.Event) -> Iterator[str]:
-        try:
-            while True:
-                item = events.get()
-                if item is _SENTINEL:
-                    break
-                assert isinstance(item, RuntimeEvent)
-                yield self._sse(item.type.value, item.data)
-        finally:
-            disconnected.set()
+    async def _stream_events(self, events: asyncio.Queue[RuntimeEvent | None]) -> AsyncIterator[str]:
+        while (event := await events.get()) is not None:
+            yield self._sse(event.type.value, event.data)

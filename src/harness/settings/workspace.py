@@ -5,14 +5,37 @@ import os
 import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Annotated
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from harness.session_events.transcript_store import application_storage_root, workspace_storage_directory
 
 
 _ToolName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")]
+
+
+class ToolApprovalPolicy(BaseModel):
+    """Approval requirements for available workspace tools."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, revalidate_instances="always")
+
+    mode: Literal["never", "always", "selected"] = "never"
+    tools: list[_ToolName] = Field(default_factory=list, description="Tool names; empty unless mode is selected.")
+
+    @field_validator("tools")
+    @classmethod
+    def _normalize_tools(cls, names: list[str]) -> list[str]:
+        return sorted(set(names))
+
+    @model_validator(mode="after")
+    def _check_tools_mode(self) -> Self:
+        if self.tools and self.mode != "selected":
+            raise ValueError("tools must be empty unless mode is selected")
+        return self
+
+    def requires_approval(self, tool_name: str) -> bool:
+        return self.mode == "always" or (self.mode == "selected" and tool_name in self.tools)
 
 
 class WorkspaceSettings(BaseModel):
@@ -21,6 +44,7 @@ class WorkspaceSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, revalidate_instances="always")
 
     disabled_tools: list[_ToolName] = Field(default_factory=list)
+    tool_approval: ToolApprovalPolicy = Field(default_factory=ToolApprovalPolicy)
 
     @field_validator("disabled_tools")
     @classmethod

@@ -65,7 +65,12 @@ class ToolRegistry:
         """
         return [self._tools[name] for name in sorted(self._tools)]
 
-    def execute(self, tool_call: ToolCall) -> ToolResult:
+    def is_registered(self, name: str) -> bool:
+        return name in self._tools
+
+    def execute(
+        self, tool_call: ToolCall, *, before_invoke: Callable[[], None] | None = None,
+    ) -> ToolResult:
         # Given a tool name get its toolspec object
         spec = self._tools.get(tool_call.name)
         if spec is None:
@@ -85,6 +90,9 @@ class ToolRegistry:
                 error=f"invalid arguments at {location}: {error.message}",
             )
 
+        # A dispatch guard may abort before execution; it is not a tool failure.
+        if before_invoke is not None:
+            before_invoke()
         try:
             result = spec.handler(**tool_call.arguments)
         except Exception as exc:  # noqa: BLE001 - failures become tool observations

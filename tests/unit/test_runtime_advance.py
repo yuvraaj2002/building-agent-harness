@@ -332,6 +332,80 @@ def test_budget_stop_includes_usage_of_unexecuted_tool_proposal() -> None:
     assert not any(message.role == RoleEnum.TOOL for message in session.messages)
 
 
+def test_tool_approval_decisions_gate_execution_and_record_transcript() -> None:
+    from harness.tools import ToolRegistry
+    from harness.types import ToolSpec
+
+    for decision, error_code in (("denied", "approval_denied"), ("cancelled", "approval_cancelled")):
+        executed = []
+        registry = ToolRegistry()
+        registry.register(ToolSpec(name="record", description="record", parameters={},
+                                   handler=lambda: executed.append(True)))
+        model = Mock(spec=ModelAdapter, generate=Mock(side_effect=[
+            Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="approval-call", name="record", arguments={})]),
+            Message(role=RoleEnum.ASSISTANT, content="done"),
+        ]))
+        session = Session(id=decision, messages=[Message(role=RoleEnum.USER, content="go")])
+        events = []
+        AgentRuntime(model, registry).advance(session, on_event=events.append,
+                                               approve_tool=lambda call, expires_at: decision)
+        assert executed == []
+        result = next(message for message in session.messages if message.role == RoleEnum.TOOL)
+        assert result.name == "record"
+        assert f"[{error_code}]" in result.content
+        assert any(event.type == "tool_result" for event in events)
+
+    executed = []
+    registry = ToolRegistry()
+    registry.register(ToolSpec(name="record", description="record", parameters={},
+                               handler=lambda: (executed.append(True), "ok")[1]))
+    model = Mock(spec=ModelAdapter, generate=Mock(side_effect=[
+        Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="approved-call", name="record", arguments={})]),
+        Message(role=RoleEnum.ASSISTANT, content="done"),
+    ]))
+    session = Session(id="approved", messages=[Message(role=RoleEnum.USER, content="go")])
+    AgentRuntime(model, registry).advance(session, approve_tool=lambda call, expires_at: "approved")
+    assert executed == [True]
+    assert next(message for message in session.messages if message.role == RoleEnum.TOOL).content == "ok"
+
+
+def test_expired_tool_approval_times_out_without_execution_or_in_flight_claim() -> None:
+    from harness.tools import ToolRegistry
+    from harness.types import ToolSpec
+
+    executed = []
+    registry = ToolRegistry()
+    registry.register(ToolSpec(name="record", description="record", parameters={},
+                               handler=lambda: executed.append(True)))
+    model = Mock(spec=ModelAdapter, generate=Mock(return_value=Message(
+        role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="expired-call", name="record", arguments={})],
+    )))
+    session = Session(id="expired", messages=[Message(role=RoleEnum.USER, content="go")])
+    events = []
+    AgentRuntime(model, registry).advance(session, on_event=events.append,
+                                         approve_tool=lambda call, expires_at: "expired")
+    assert executed == []
+    assert session.messages[-1].stop_reason == "run_timeout"
+    result = next(message for message in session.messages if message.role == RoleEnum.TOOL)
+    assert result.name == "record"
+    assert "[approval_expired]" in result.content
+    timeout = next(event for event in events if event.type == "run_timeout")
+    assert timeout.data.get("in_flight_tool_call") is None
+    assert "approval_expired" in result.content
+
+
+def test_unknown_tool_does_not_request_approval() -> None:
+    model = Mock(spec=ModelAdapter, generate=Mock(return_value=Message(
+        role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="unknown-call", name="missing", arguments={})],
+    )))
+    decisions = []
+    session = Session(id="unknown", messages=[Message(role=RoleEnum.USER, content="go")])
+    AgentRuntime(model, from_workspace()).advance(session,
+        approve_tool=lambda call, expires_at: decisions.append(call.name) or "denied")
+    assert decisions == []
+    assert "unknown tool 'missing'" in next(message for message in session.messages if message.role == RoleEnum.TOOL).content
+
+
 def test_unreported_model_usage_makes_turn_partial(sample_workspace: Path) -> None:
     from harness.types import TokenUsage
 
