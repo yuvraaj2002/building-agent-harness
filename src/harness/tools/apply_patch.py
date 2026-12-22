@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from threading import Lock
 
-from harness.tools.registry import ToolRegistry
+from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 
 MAX_PATCH_BYTES = 100_000
@@ -41,7 +41,8 @@ class _RollbackError(ToolError):
 
 
 def make_apply_patch(workspace: Path) -> Callable[..., dict[str, object]]:
-    root = workspace.resolve()
+    workspace_paths = Workspace(workspace)
+    root = workspace_paths.root
     lock = Lock()
 
     def apply_patch(patch: str) -> dict[str, object]:
@@ -59,9 +60,9 @@ def make_apply_patch(workspace: Path) -> Callable[..., dict[str, object]]:
                 staged = area / "staged"
                 staged.mkdir()
                 paths = _patch_paths(staged, data)
-                originals = _stage_targets(root, area, paths)
+                originals = _stage_targets(workspace_paths, area, paths)
                 _git_apply(staged, data)
-                _publish(root, area, originals)
+                _publish(workspace_paths, area, originals)
             except _RollbackError:
                 keep_backups = True
                 raise
@@ -145,10 +146,10 @@ def _patch_paths(staged: Path, data: bytes) -> list[Path]:
     return paths
 
 
-def _stage_targets(root: Path, area: Path, paths: list[Path]) -> dict[Path, int | None]:
+def _stage_targets(workspace: Workspace, area: Path, paths: list[Path]) -> dict[Path, int | None]:
     originals: dict[Path, int | None] = {}
     for path in paths:
-        target = _checked_target(root, path)
+        target = _checked_target(workspace, path)
         try:
             metadata = target.lstat()
         except FileNotFoundError:
@@ -176,9 +177,10 @@ def _stage_targets(root: Path, area: Path, paths: list[Path]) -> dict[Path, int 
     return originals
 
 
-def _checked_target(root: Path, path: Path) -> Path:
+def _checked_target(workspace: Workspace, path: Path) -> Path:
+    root = workspace.root
     target = root / path
-    ToolRegistry.resolve_in_workspace(root, path.as_posix())
+    workspace.resolve(path.as_posix())
     for component in (target, *target.parents):
         if component == root:
             break
@@ -187,12 +189,13 @@ def _checked_target(root: Path, path: Path) -> Path:
     return target
 
 
-def _publish(root: Path, area: Path, originals: dict[Path, int | None]) -> None:
+def _publish(workspace: Workspace, area: Path, originals: dict[Path, int | None]) -> None:
+    root = workspace.root
     staged = area / "staged"
     # Check the prepared result and verify that the live files still match the
     # inputs before any workspace file is changed.
     for path, mode in originals.items():
-        target = _checked_target(root, path)
+        target = _checked_target(workspace, path)
         updated = staged / path
         if updated.is_symlink() or (updated.exists() and not updated.is_file()):
             raise ToolError("wrong_path_type", f"patch result is not a regular file: {path}")
@@ -225,7 +228,7 @@ def _publish(root: Path, area: Path, originals: dict[Path, int | None]) -> None:
     created_dirs: list[Path] = []
     try:
         for path in originals:
-            target = _checked_target(root, path)
+            target = _checked_target(workspace, path)
             updated = staged / path
             if updated.is_file():
                 missing = []
@@ -243,7 +246,7 @@ def _publish(root: Path, area: Path, originals: dict[Path, int | None]) -> None:
     except (OSError, ToolError) as exc:
         try:
             for path in reversed(published):
-                target = _checked_target(root, path)
+                target = _checked_target(workspace, path)
                 if originals[path] is None:
                     target.unlink(missing_ok=True)
                 else:

@@ -3,7 +3,7 @@ import fnmatch
 import os
 from pathlib import Path
 
-from harness.tools.registry import ToolRegistry
+from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 
 GLOB_FILES_PARAMETERS = {
@@ -22,10 +22,11 @@ MAX_SCANNED = 20_000
 
 
 def make_glob_files(workspace: Path):
-    root = workspace.resolve()
+    paths = Workspace(workspace)
+    root = paths.root
 
     def glob_files(pattern: str, path: str = ".", offset: int = 0, limit: int = 100):
-        target = ToolRegistry.resolve_in_workspace(root, path)
+        target = paths.resolve(path)
         if not target.is_dir():
             raise NotADirectoryError(path)
         matches = []

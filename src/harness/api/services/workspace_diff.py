@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 from harness.api.services.files import WorkspaceFileService
 from harness.api.store import SessionRepository
-from harness.tools.registry import ToolRegistry
+from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 from harness.workspaces.git import GitClient
 
@@ -23,9 +23,10 @@ class WorkspaceDiffService:
 
     def get(self, session_id: str, store: SessionRepository, path: str) -> dict:
         """Compare a single workspace file with HEAD, including new untracked files."""
-        root = WorkspaceFileService.workspace_root(session_id, store)
+        workspace = Workspace(WorkspaceFileService.workspace_root(session_id, store))
+        root = workspace.root
         try:
-            target = ToolRegistry.resolve_in_workspace(root, path)
+            target = workspace.resolve(path)
         except (ToolError, ValueError, OSError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from exc
 

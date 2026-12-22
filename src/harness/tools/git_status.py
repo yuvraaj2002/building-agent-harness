@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from harness.tools.registry import ToolRegistry
+from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 from harness.workspaces.git import GitClient
 
@@ -28,11 +28,12 @@ GIT_STATUS_PARAMETERS: dict[str, object] = {
 
 def make_git_status(workspace: Path) -> Callable[..., dict[str, object]]:
     """Report bounded, workspace-relative working tree changes."""
-    root = workspace.resolve()
+    paths = Workspace(workspace)
+    root = paths.root
     git = GitClient(root).run
 
     def git_status(path: str = ".") -> dict[str, object]:
-        target = ToolRegistry.resolve_in_workspace(root, path)
+        target = paths.resolve(path)
         if shutil.which("git") is None:
             raise ToolError("dependency_missing", "git executable not found on PATH")
 

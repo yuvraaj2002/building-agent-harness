@@ -3,7 +3,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO
 
-from harness.tools.registry import ToolRegistry
+from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 
 DEFAULT_MAX_BYTES = 50_000
@@ -45,7 +45,7 @@ READ_FILE_PARAMETERS: dict[str, object] = {
 def make_read_file(workspace: Path) -> Callable[..., str]:
     """Build a read_file tool bound to a workspace root."""
 
-    root = workspace.resolve()
+    paths = Workspace(workspace)
 
     def read_file(
         path: str,
@@ -59,7 +59,7 @@ def make_read_file(workspace: Path) -> Callable[..., str]:
         if start_line < 1 or (end_line is not None and end_line < start_line):
             raise ToolError("invalid_arguments", "end_line must be greater than or equal to start_line (both 1-based)")
 
-        target = ToolRegistry.resolve_in_workspace(root, path)
+        target = paths.resolve(path)
         if not target.exists():
             raise FileNotFoundError(f"file not found: {path}")
         if not target.is_file():

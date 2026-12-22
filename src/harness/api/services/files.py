@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from harness.api.store import SessionRepository
 from harness.tools.read_file import make_read_file
-from harness.tools.registry import ToolRegistry
+from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 from harness.workspaces.path_search import WorkspacePathSearch
 
@@ -37,9 +37,10 @@ class WorkspaceFileService:
         return Path(session.workspace).resolve()
 
     def read(self, session_id: str, store: SessionRepository, path: str, offset: int) -> dict:
-        root = self.workspace_root(session_id, store)
+        workspace = Workspace(self.workspace_root(session_id, store))
+        root = workspace.root
         try:
-            start = ToolRegistry.resolve_in_workspace(root, path)
+            start = workspace.resolve(path)
             if not start.exists():
                 raise FileNotFoundError(f"directory not found: {path}")
             if not start.is_dir():
@@ -47,7 +48,7 @@ class WorkspaceFileService:
             files = []
             for candidate in sorted(start.rglob("*"), key=lambda item: item.relative_to(root).as_posix().casefold()):
                 try:
-                    target = ToolRegistry.resolve_in_workspace(root, str(candidate))
+                    target = workspace.resolve(str(candidate))
                 except (ToolError, ValueError, OSError):
                     continue
                 if target.is_file():
@@ -69,9 +70,9 @@ class WorkspaceFileService:
             raise HTTPException(422, str(exc)) from exc
 
     def resolve_image(self, session_id: str, store: SessionRepository, path: str) -> tuple[Path, str]:
-        root = self.workspace_root(session_id, store)
+        workspace = Workspace(self.workspace_root(session_id, store))
         try:
-            target = ToolRegistry.resolve_in_workspace(root, path)
+            target = workspace.resolve(path)
         except (ToolError, ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc
         media_type = _IMAGE_MEDIA_TYPES.get(target.suffix.lower())

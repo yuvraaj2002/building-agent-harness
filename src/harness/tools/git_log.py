@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 from harness.process import capture_bounded
-from harness.tools.registry import ToolRegistry
+from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 
 GIT_LOG_PARAMETERS = {
@@ -17,10 +17,11 @@ GIT_LOG_PARAMETERS = {
 
 
 def make_git_log(workspace: Path):
-    root = workspace.resolve()
+    paths = Workspace(workspace)
+    root = paths.root
 
     def git_log(path: str = ".", offset: int = 0, limit: int = 20):
-        target = ToolRegistry.resolve_in_workspace(root, path)
+        target = paths.resolve(path)
         relative = target.relative_to(root).as_posix()
         argv = [
             "env", *[f"-u{key}" for key in os.environ if key.startswith("GIT_")],

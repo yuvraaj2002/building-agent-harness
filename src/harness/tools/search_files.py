@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from harness.tools.registry import ToolRegistry
+from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 
 DEFAULT_MAX_MATCHES = 50
@@ -60,7 +60,7 @@ SEARCH_FILES_PARAMETERS: dict[str, object] = {
 def make_search_files(workspace: Path) -> Callable[..., dict[str, object]]:
     """Build a search_files tool bound to a workspace root."""
 
-    root = workspace.resolve()
+    paths = Workspace(workspace)
 
     def search_files(
         pattern: str,
@@ -80,15 +80,15 @@ def make_search_files(workspace: Path) -> Callable[..., dict[str, object]]:
         except re.error as exc:
             raise ToolError("invalid_regex", f"invalid regex: {exc}") from exc
 
-        start = ToolRegistry.resolve_in_workspace(root, path)
+        start = paths.resolve(path)
         if not start.exists():
             raise FileNotFoundError(f"path not found: {path}")
 
         matches: list[dict[str, object]] = []
         skipped = 0
         truncated_files = 0
-        for file_path in _iter_text_files(root, start):
-            file_matches, file_truncated = _search_file(root, file_path, regex)
+        for file_path in _iter_text_files(paths, start):
+            file_matches, file_truncated = _search_file(paths, file_path, regex)
             truncated_files += int(file_truncated)
             for match in file_matches:
                 if skipped < offset:
@@ -108,33 +108,33 @@ def make_search_files(workspace: Path) -> Callable[..., dict[str, object]]:
     return search_files
 
 
-def _iter_text_files(root: Path, start: Path) -> list[Path]:
+def _iter_text_files(paths: Workspace, start: Path) -> list[Path]:
     if start.is_file():
         return [start]
 
     files: list[Path] = []
     for path in sorted(start.rglob("*"), key=lambda p: (p.as_posix().casefold(), p.as_posix())):
         try:
-            checked = ToolRegistry.resolve_in_workspace(root, str(path))
+            checked = paths.resolve(str(path))
         except (ValueError, OSError, RuntimeError):
             # Discovered links outside the workspace are not search candidates.
             continue
         if not checked.is_file():
             continue
-        if any(part in SKIP_DIR_NAMES for part in path.relative_to(root).parts):
+        if any(part in SKIP_DIR_NAMES for part in path.relative_to(paths.root).parts):
             continue
         files.append(path)
     return files
 
 
 def _search_file(
-    root: Path,
+    paths: Workspace,
     file_path: Path,
     regex: re.Pattern[str],
 ) -> tuple[Iterator[dict[str, object]], bool]:
     try:
         # Recheck at the point of access, including discovered symlink targets.
-        target = ToolRegistry.resolve_in_workspace(root, str(file_path))
+        target = paths.resolve(str(file_path))
         with target.open("rb") as stream:
             data = stream.read(DEFAULT_MAX_FILE_BYTES + 1)
     except (ValueError, OSError, RuntimeError):
@@ -151,7 +151,7 @@ def _search_file(
     except UnicodeDecodeError:
         return iter(()), truncated
 
-    rel = file_path.relative_to(root).as_posix()
+    rel = file_path.relative_to(paths.root).as_posix()
 
     def matches() -> Iterator[dict[str, object]]:
         # Match read_file line numbering: only LF ends a line (including CRLF).

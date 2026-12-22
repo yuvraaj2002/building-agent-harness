@@ -8,7 +8,7 @@ from time import monotonic
 
 from fff import FileFinder, MixedDirItem
 
-from harness.tools.registry import ToolRegistry
+from harness.workspaces.paths import Workspace
 from harness.types.tool_result import ToolError
 
 _INDEX_IDLE_SECONDS = 15 * 60
@@ -44,7 +44,8 @@ class WorkspacePathSearch:
             index.finder.close()
 
     def search(self, root: Path, query: str, limit: int, include_directories: bool) -> list[str]:
-        index = self._get_index(root)
+        workspace = Workspace(root)
+        index = self._get_index(workspace.root)
         index.wait_for_initial_scan()
         find = index.finder.mixed_search if include_directories else index.finder.search
         paths: dict[str, None] = {}
@@ -60,7 +61,7 @@ class WorkspacePathSearch:
                     continue
                 is_directory = isinstance(entry, MixedDirItem)
                 try:
-                    target = ToolRegistry.resolve_in_workspace(root, relative.as_posix())
+                    target = workspace.resolve(relative.as_posix())
                     exists_as_expected = target.is_dir() if is_directory else target.is_file()
                 except (ToolError, OSError, ValueError, RuntimeError):
                     continue
