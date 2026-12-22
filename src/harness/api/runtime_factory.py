@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 from harness.memory import context_config
@@ -22,11 +22,12 @@ def build_runtime_for_session(
     session: Session, *, max_steps: int = DEFAULT_MAX_STEPS,
     max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
     skill_names: list[str] | None = None,
+    disabled_tools: Collection[str] = (),
 ) -> tuple[AgentRuntime, ModelAdapter, ToolRegistry]:
     """Build the model, tools, and agent runtime used for one API run."""
     workspace = Path(session.workspace) if session.workspace else None
     # Preparing the tool registry for the workspace based upon Git availability or workspace availability.
-    registry = _build_tool_registry(workspace)
+    registry = _build_tool_registry(workspace, disabled_tools=disabled_tools)
     #Discovering and loading up these specific skills from the skill registry.
     selected_skills = _load_selected_skills(session, skill_names)
     model = provider_registry.create_model(
@@ -48,12 +49,13 @@ def build_runtime_for_session(
     return runtime, model, registry
 
 
-def _build_tool_registry(workspace: Path | None) -> ToolRegistry:
-    """Create tools with edits and git access enabled only for a workspace."""
+def _build_tool_registry(workspace: Path | None, *, disabled_tools: Collection[str] = ()) -> ToolRegistry:
+    """Create the available workspace tools, excluding disabled names."""
     return from_workspace(
         workspace=workspace,
         allow_edits=workspace is not None,
         git_enabled=workspace is not None and GitClient(workspace).is_work_tree(),
+        disabled_tools=disabled_tools,
     )
 
 

@@ -1,11 +1,51 @@
-"""Workspace inspection and chat-history management."""
+"""Workspace settings and chat-history management."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from harness.api.deps import get_session_store
+from harness.api.local import require_local_settings_write
 from harness.api.store import SessionInUseError, SessionRepository
+from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsError, WorkspaceSettingsStore
+from harness.tools import ToolRegistry
+from harness.workspaces.inspection import WorkspaceInspector
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
+
+
+@router.get("/settings", response_model=WorkspaceSettings)
+def get_workspace_settings(
+    path: str = Query(min_length=1, max_length=4096),
+    store: SessionRepository = Depends(get_session_store),
+) -> WorkspaceSettings:
+    """Return workspace settings, or defaults if none have been saved."""
+    workspace = WorkspaceInspector(path).directory
+    try:
+        return WorkspaceSettingsStore(store.data_root).load(workspace)
+    except WorkspaceSettingsError as exc:
+        raise HTTPException(500, detail=str(exc)) from exc
+
+
+@router.put("/settings", response_model=WorkspaceSettings)
+def update_workspace_settings(
+    body: WorkspaceSettings,
+    request: Request,
+    path: str = Query(min_length=1, max_length=4096),
+    store: SessionRepository = Depends(get_session_store),
+) -> WorkspaceSettings:
+    """Replace workspace settings for subsequent runs."""
+    require_local_settings_write(request)
+    workspace = WorkspaceInspector(path).directory
+    try:
+        settings_store = WorkspaceSettingsStore(store.data_root)
+        current = settings_store.load(workspace)
+        # Obsolete names may round-trip, but clients cannot add new unknown names.
+        unknown = set(body.disabled_tools) - ToolRegistry.builtin_tool_names() - set(current.disabled_tools)
+        if unknown:
+            raise HTTPException(422, detail=f"Unknown tool names: {', '.join(sorted(unknown))}")
+        settings_store.save(workspace, body)
+    except WorkspaceSettingsError as exc:
+        raise HTTPException(500, detail=str(exc)) from exc
+    return body
 
 
 @router.delete("")

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import re
+import stat
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,7 +24,7 @@ def application_data_dir() -> Path:
     """Resolve application data without creating directories."""
     override = os.environ.get("HARNESS_DATA_DIR")
     if override:
-        return Path(override).expanduser().resolve()
+        return application_storage_root(override)
     if sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
         return _prefer_existing_data_dir(base / "harness", base / "Harness")
@@ -48,16 +50,49 @@ def workspace_id(workspace_root: str | Path) -> str:
     return _workspace_key(canonical)
 
 
+def application_storage_root(path: str | Path) -> Path:
+    """Canonicalize trusted OS/configured ancestors, not the app directory itself."""
+    root = Path(path).expanduser()
+    if not root.name or root.name == "..":
+        return root.resolve()
+    return root.parent.resolve() / root.name
+
+
+def check_storage_directory(path: Path) -> None:
+    """Reject unsafe app-owned directory entries; an absent directory is allowed."""
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(mode) or path.is_junction():
+        raise ValueError(f"Unsafe app-data directory: {path} (expected a directory, not a link)")
+
+
+def workspace_storage_directory(
+    data_root: Path, workspace_root: str | Path, *, require_directory: bool = False,
+) -> Path:
+    """Locate a canonical workspace's shared app-data namespace without creating it."""
+    root = Path(workspace_root).expanduser().resolve(strict=require_directory)
+    if require_directory and not root.is_dir():
+        raise ValueError("workspace_root must be a directory")
+    if data_root.is_relative_to(root):
+        raise ValueError("app-data directory must be outside the workspace")
+    workspaces = data_root / "workspaces"
+    directory = workspaces / _workspace_key(root)
+    for component in (data_root, workspaces, directory):
+        check_storage_directory(component)
+    return directory
+
+
 def _workspace_key(canonical: Path) -> str:
     return hashlib.sha256(os.fsencode(canonical)).hexdigest()
 
 
 class TranscriptStore:
     def __init__(self, data_root: str | Path | None = None) -> None:
-        if data_root is None:
-            self.data_root = application_data_dir()
-        else:
-            self.data_root = Path(data_root).expanduser().resolve()
+        self.data_root = application_storage_root(
+            application_data_dir() if data_root is None else data_root,
+        )
 
     def session_path(self, *, workspace_root: str | Path | None, session_id: str) -> Path:
         """Resolve a transcript location without creating files or requiring a live repo."""
@@ -70,10 +105,9 @@ class TranscriptStore:
         if workspace_root is None:
             return self.data_root / "unbound" / "sessions"
 
-        root = Path(workspace_root).expanduser().resolve()
-        if self.data_root.is_relative_to(root):
-            raise ValueError("transcript data directory must be outside the workspace")
-        return self.data_root / "workspaces" / _workspace_key(root) / "sessions"
+        sessions = workspace_storage_directory(self.data_root, workspace_root) / "sessions"
+        check_storage_directory(sessions)
+        return sessions
 
     def open_session(self, *, workspace_root: str | Path | None, session_id: str) -> Transcript:
         """Create or reopen a transcript. None selects the unbound-session namespace."""
@@ -129,12 +163,21 @@ class TranscriptStore:
         return transcripts
 
     def delete_workspace(self, workspace_root: str | Path) -> None:
-        """Remove only the hashed app-data directory for this workspace."""
-        directory = self._sessions_directory(workspace_root).parent
-        if directory.parent.is_symlink():
-            raise ValueError("workspace storage root must not be a symlink")
+        """Remove history and transcript metadata, not shared workspace settings."""
+        sessions = self._sessions_directory(workspace_root)
         try:
-            rmtree(directory)
+            rmtree(sessions)
         except FileNotFoundError:
-            if directory.exists():
+            pass
+
+        directory = sessions.parent
+        (directory / "workspace.json").unlink(missing_ok=True)
+        try:
+            directory.rmdir()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            # Only remove an empty namespace. Settings or their in-progress
+            # temporary file can appear at any point during history deletion.
+            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
                 raise

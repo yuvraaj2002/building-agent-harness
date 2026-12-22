@@ -1,4 +1,6 @@
 import subprocess
+from collections.abc import Callable, Collection
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
@@ -7,6 +9,14 @@ from jsonschema import Draft202012Validator, validators
 from harness.tools.tool_limits import ToolLimits
 from harness.types import ToolCall, ToolResult, ToolSpec
 from harness.types.tool_result import ToolError
+
+
+@dataclass(frozen=True)
+class _BuiltinTool:
+    name: str
+    description: str
+    parameters: dict[str, object]
+    make_handler: Callable[[Path], Callable[..., object]]
 
 
 class ToolRegistry:
@@ -99,38 +109,51 @@ class ToolRegistry:
         return ToolResult(tool_call_id=tool_call.id, result=result)
 
     @classmethod
+    def builtin_tool_names(cls) -> frozenset[str]:
+        """Return all built-in tool names, regardless of workspace availability."""
+        return frozenset(tool.name for tool in cls._builtin_tools(allow_edits=True, git_enabled=True))
+
+    @classmethod
     def with_workspace_tools(
         cls, workspace: Path | None = None, *, allow_edits: bool = False, git_enabled: bool = True,
+        disabled_tools: Collection[str] = (),
     ) -> Self:
-        """Create a registry with the enabled built-in tools for a workspace."""
-        # Create the object of tool registry class
+        """Create a workspace registry without the disabled built-in tools."""
         registry = cls()
-
         if workspace is None:
             return registry
 
-        # Get the workspace absolute path
         root = workspace.resolve()
         if not root.is_dir():
             raise ValueError(f"workspace is not a directory: {root}")
 
-        # Load tool implementations only when building a workspace registry.
+        disabled = frozenset(disabled_tools)
+        for tool in cls._builtin_tools(allow_edits=allow_edits, git_enabled=git_enabled):
+            if tool.name not in disabled:
+                registry.register(ToolSpec(tool.name, tool.description, tool.parameters, tool.make_handler(root)))
+        return registry
+
+    # Keep the original entry point for existing callers.
+    from_workspace = with_workspace_tools
+
+    @staticmethod
+    def _builtin_tools(*, allow_edits: bool, git_enabled: bool) -> list[_BuiltinTool]:
         from harness.tools.glob_files import GLOB_FILES_PARAMETERS, make_glob_files
         from harness.tools.list_files import LIST_FILES_PARAMETERS, make_list_files
         from harness.tools.read_files import READ_FILES_PARAMETERS, make_read_files
         from harness.tools.search_files import SEARCH_FILES_PARAMETERS, make_search_files
 
-        specs = [
-            ToolSpec(
+        tools = [
+            _BuiltinTool(
                 name="glob_files",
                 description=(
                     "Find files by filename or relative-path glob without reading their content. "
                     "Skips generated trees and symlinks; reports scan limits. Use before reading unfamiliar paths."
                 ),
                 parameters=GLOB_FILES_PARAMETERS,
-                handler=make_glob_files(root),
+                make_handler=make_glob_files,
             ),
-            ToolSpec(
+            _BuiltinTool(
                 name="read_files",
                 description=(
                     f"Read one to {ToolLimits.BATCH_MAX_FILES} UTF-8 files or inclusive line ranges, "
@@ -138,9 +161,9 @@ class ToolRegistry:
                     "and reuse the next_byte_offset in its content."
                 ),
                 parameters=READ_FILES_PARAMETERS,
-                handler=make_read_files(root),
+                make_handler=make_read_files,
             ),
-            ToolSpec(
+            _BuiltinTool(
                 name="list_files",
                 description=(
                     "List a bounded page of files/directories under a workspace-relative path. "
@@ -149,9 +172,9 @@ class ToolRegistry:
                     "and architecture questions."
                 ),
                 parameters=LIST_FILES_PARAMETERS,
-                handler=make_list_files(root),
+                make_handler=make_list_files,
             ),
-            ToolSpec(
+            _BuiltinTool(
                 name="search_files",
                 description=(
                     "Search workspace text with ripgrep; returns matching paths, line numbers, and bounded snippets. "
@@ -159,7 +182,7 @@ class ToolRegistry:
                     "Pass next_offset as offset with unchanged arguments. An incomplete page may omit matches."
                 ),
                 parameters=SEARCH_FILES_PARAMETERS,
-                handler=make_search_files(root),
+                make_handler=make_search_files,
             ),
         ]
 
@@ -169,17 +192,17 @@ class ToolRegistry:
             from harness.tools.git_show import GIT_SHOW_PARAMETERS, make_git_show
             from harness.tools.git_status import GIT_STATUS_PARAMETERS, make_git_status
 
-            specs.extend([
-                ToolSpec(
+            tools.extend([
+                _BuiltinTool(
                     name="git_log",
                     description=(
                         "Browse recent workspace commits or history for a relative path. "
                         "Returns commit IDs for git_show. Paginate with next_offset."
                     ),
                     parameters=GIT_LOG_PARAMETERS,
-                    handler=make_git_log(root),
+                    make_handler=make_git_log,
                 ),
-                ToolSpec(
+                _BuiltinTool(
                     name="git_diff",
                     description=(
                         "Show git diff for the workspace (unstaged by default, or staged). "
@@ -188,18 +211,18 @@ class ToolRegistry:
                         "Keep the working tree and index unchanged between calls."
                     ),
                     parameters=GIT_DIFF_PARAMETERS,
-                    handler=make_git_diff(root),
+                    make_handler=make_git_diff,
                 ),
-                ToolSpec(
+                _BuiltinTool(
                     name="git_status",
                     description=(
                         "List staged, unstaged, and untracked paths in the workspace. "
                         "Pass next_offset back as offset to continue with the same path and unchanged workspace."
                     ),
                     parameters=GIT_STATUS_PARAMETERS,
-                    handler=make_git_status(root),
+                    make_handler=make_git_status,
                 ),
-                ToolSpec(
+                _BuiltinTool(
                     name="git_show",
                     description=(
                         "Inspect a commit and its workspace-scoped patch, or read a tracked text file "
@@ -207,23 +230,18 @@ class ToolRegistry:
                         "the returned commit_id as revision and next_byte_offset as byte_offset."
                     ),
                     parameters=GIT_SHOW_PARAMETERS,
-                    handler=make_git_show(root),
+                    make_handler=make_git_show,
                 ),
             ])
 
         if allow_edits:
             from harness.tools.apply_patch import APPLY_PATCH_PARAMETERS, make_apply_patch
 
-            specs.append(ToolSpec(
+            tools.append(_BuiltinTool(
                 name="apply_patch",
                 description="Apply a unified diff to create, update, or delete workspace text files.",
                 parameters=APPLY_PATCH_PARAMETERS,
-                handler=make_apply_patch(root),
+                make_handler=make_apply_patch,
             ))
 
-        for spec in specs:
-            registry.register(spec)
-        return registry
-
-    # Keep the original entry point for existing callers.
-    from_workspace = with_workspace_tools
+        return tools

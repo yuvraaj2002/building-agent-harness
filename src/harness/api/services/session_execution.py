@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
+from pathlib import Path
 from queue import Queue
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from harness.providers.credentials import CredentialStorageError
 from harness.runtime import ContextCountingUnavailable
 from harness.providers.registry import provider_registry
 from harness.settings import SettingsError, SettingsStore
+from harness.settings.workspace import WorkspaceSettingsError, WorkspaceSettingsStore
 from harness.session_events.events import (
     RuntimeEvent,
     SessionEventHandler,
@@ -31,6 +33,13 @@ from harness.types.steer import PendingSteer
 from harness.types.tool_result import ToolError
 
 _SENTINEL = object()
+
+
+def _load_disabled_tools(workspace: str | None, store: SessionRepository) -> tuple[str, ...]:
+    if not workspace:
+        return ()
+    settings = WorkspaceSettingsStore(store.data_root).load(Path(workspace))
+    return tuple(settings.disabled_tools)
 
 
 class SessionExecutionService:
@@ -58,7 +67,9 @@ class SessionExecutionService:
         try:
             session = store.get(session_id)
             assert session is not None
-            runtime, model, _ = build_runtime_for_session(session)
+            runtime, model, _ = build_runtime_for_session(
+                session, disabled_tools=_load_disabled_tools(session.workspace, store),
+            )
             handler = SessionEventHandler(store.open_transcript(session_id), session_id=session_id, run_id=str(uuid4()))
             result = runtime.compact_session(session, on_event=handler.emit)
             if result is None:
@@ -67,7 +78,7 @@ class SessionExecutionService:
             return CompactSessionResponse(before=before, after=after, summary=summary, session=session)
         except (ContextCountingUnavailable, httpx.HTTPError) as exc:
             raise HTTPException(503, str(exc)) from exc
-        except TranscriptRecordingError as exc:
+        except (TranscriptRecordingError, WorkspaceSettingsError) as exc:
             raise HTTPException(500, str(exc)) from exc
         except (RuntimeError, ValueError) as exc:
             raise HTTPException(502, str(exc)) from exc
@@ -134,10 +145,11 @@ class SessionExecutionService:
                 model_id = provider_registry.normalize_model_id(provider, (body.model or session.model or "").strip())
                 run_session = session.model_copy(update={"provider": provider, "model": model_id})
             
-            # Building runtime for the currentru
+            # Snapshot the workspace policy before starting a run or writing to its transcript.
             runtime, model, _registry = build_runtime_for_session(
                 run_session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds,
                 skill_names=body.skill_names,
+                disabled_tools=_load_disabled_tools(session.workspace, store),
             )
             transcript = store.open_transcript(session_id)
             handler = SessionEventHandler(transcript, session_id=session_id, run_id=run_id, forward=forward)
@@ -155,7 +167,7 @@ class SessionExecutionService:
                     SessionExecutionService._close_model(model)
                 finally:
                     store.release_run(session_id)
-            if isinstance(exc, SettingsError):
+            if isinstance(exc, (SettingsError, WorkspaceSettingsError)):
                 raise HTTPException(500, detail=str(exc)) from exc
             if isinstance(exc, ToolError):
                 status_code = 404 if exc.code == "not_found" else 422
