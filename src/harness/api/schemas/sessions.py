@@ -2,10 +2,9 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from harness.memory.context_compaction import ContextCompaction
-from harness.providers.registry import provider_registry
 from harness.types import Session
 from harness.types.context import ContextSnapshot
 
@@ -27,13 +26,6 @@ class CreateMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: str = Field(min_length=1, description="User prompt to append and run.")
-    provider: Literal["openrouter", "deepseek", "groq", "ollama"] | None = Field(
-        default=None, description="Optional run-only provider override. Never saved to session settings.",
-    )
-    model: str | None = Field(
-        default=None, min_length=1, max_length=200,
-        description="Optional run-only model override. Never saved to session settings.",
-    )
     skill_names: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=3, description="Up to three skills to load for this turn.",
     )

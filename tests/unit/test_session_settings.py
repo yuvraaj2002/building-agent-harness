@@ -150,12 +150,14 @@ def test_execution_uses_session_overrides(client, tmp_path, monkeypatch, endpoin
 
     def build(session, **kwargs):
         captured.update(kwargs)
+        captured["selection"] = (session.provider, session.model)
         return runtime, SimpleNamespace(close=lambda: None), None
 
     monkeypatch.setattr("harness.api.services.session_execution.build_runtime_for_session", build)
     response = client.post(f"/sessions/{sid}/{endpoint}",
                            **({"json": {"content": "hello"}} if endpoint == "messages" else {}))
     assert response.status_code == (200 if endpoint == "messages" else 422)
+    assert captured["selection"] == ("openrouter", "example/model:free")
     assert captured["max_steps"] == 3
     assert captured["max_run_seconds"] == 7.5
     assert captured["disabled_tools"] == ("read_files",)
@@ -197,38 +199,33 @@ def test_model_and_provider_must_be_selected_together(client, tmp_path):
     assert client.put(url, json={"provider": "openrouter"}).status_code == 422
 
 
-def test_run_requires_selection_unless_overridden(client, tmp_path):
+def test_run_requires_saved_selection(client, tmp_path):
     _, sid = setup_session(client, tmp_path)
     response = client.post(f"/sessions/{sid}/messages", json={"content": "hello"})
     assert response.status_code == 422
 
 
-def test_per_message_model_override_is_run_only(client, tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
+@pytest.mark.parametrize("selection", [
+    {"provider": "deepseek"},
+    {"model": "deepseek-v4-pro"},
+    {"provider": "deepseek", "model": "deepseek-v4-pro"},
+])
+def test_message_rejects_provider_and_model_fields(client, tmp_path, selection):
     _, sid = setup_session(client, tmp_path)
-    assert client.put(f"/sessions/{sid}/settings", json={
-        "provider": "openrouter", "model": "example/model:free",
-    }).status_code == 200
-    monkeypatch.setattr(
-        "harness.api.services.session_execution.build_runtime_for_session",
-        lambda session, **kwargs: (
-            SimpleNamespace(advance=lambda *args, **kw: None, last_run_usage=None,
-                            wait_for_idle=lambda: None, is_idle=lambda: True),
-            SimpleNamespace(close=lambda: None), None,
-        ),
-    )
-    response = client.post(f"/sessions/{sid}/messages", json={
-        "content": "hello", "provider": "deepseek", "model": "deepseek-v4-pro",
-    })
-    assert response.status_code == 200
-    saved = client.get(f"/sessions/{sid}/settings").json()["overrides"]
-    assert (saved["provider"], saved["model"]) == ("openrouter", "example/model:free")
-    events = [json.loads(line) for line in client.app.state.sessions.open_transcript(sid).path.read_text().splitlines()]
-    started = next(record for record in events if record["type"] == "run_started")
-    assert (started["payload"]["provider"], started["payload"]["model"]) == (
-        "deepseek", "deepseek-v4-pro",
-    )
+    saved = {"provider": "openrouter", "model": "example/model:free"}
+    assert client.put(f"/sessions/{sid}/settings", json=saved).status_code == 200
+    transcript = client.app.state.sessions.open_transcript(sid).path
+    before = transcript.read_bytes()
+
+    response = client.post(f"/sessions/{sid}/messages", json={"content": "hello", **selection})
+
+    assert response.status_code == 422
+    assert {tuple(error["loc"]) for error in response.json()["detail"]} == {
+        ("body", field) for field in selection
+    }
+    assert all(error["type"] == "extra_forbidden" for error in response.json()["detail"])
+    assert client.get(f"/sessions/{sid}/settings").json()["overrides"] == saved
+    assert transcript.read_bytes() == before
 
 
 def test_settings_put_rejected_while_run_is_active(client, tmp_path):

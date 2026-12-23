@@ -184,8 +184,8 @@ class SessionExecutionService:
             settings = saved_settings.effective(
                 _load_workspace_settings(session.workspace, store),
             )
-            provider = body.provider or saved_settings.provider
-            model_id = body.model or saved_settings.model
+            provider = saved_settings.provider
+            model_id = saved_settings.model
             if provider is None or model_id is None:
                 raise HTTPException(422, "Select a provider and model before running this session.")
             model_id = provider_registry.normalize_model_id(provider, model_id.strip())

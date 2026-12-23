@@ -276,8 +276,8 @@ def delete_session(
     response_class=StreamingResponse,
     summary="Run a session message",
     description=(
-        "Appends a user message and streams run events. The session must have a saved provider/model selection, "
-        "unless this request supplies a complete run-only override; per-message provider/model fields never persist. "
+        "Appends a user message and streams run events. The runtime uses the provider/model saved in the session's "
+        "settings.json. Save a selection through PUT /sessions/{session_id}/settings before sending a message. "
         "The run_started event records the provider/model actually used."
     ),
     responses={
@@ -303,7 +303,6 @@ async def post_message(
     `context_updated` snapshots. Watch for `done` to get the run ID, outcome,
     and token usage. An in-stream failure emits `error` before `done`.
     """
-    print("UV : Message recieved with skill names,message, provider and model id")
     disconnected = threading.Event()
     events = await session_execution_service.stream(session_id, body, store, disconnected)
     return _SessionEventStream(events, disconnected)
