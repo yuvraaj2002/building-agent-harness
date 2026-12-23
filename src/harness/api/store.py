@@ -43,7 +43,7 @@ class SessionRepository:
     def close(self) -> None:
         """The file store holds no open handles between operations."""
 
-    def reserve_run(self, session_id: str) -> bool:
+    def reserve_run_if_free(self, session_id: str) -> bool:
         """Mark a session busy. Return False if it already has an active run."""
         with self._lock:
             if session_id in self._busy:

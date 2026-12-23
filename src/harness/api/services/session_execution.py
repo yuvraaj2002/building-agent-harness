@@ -133,10 +133,31 @@ class SessionExecutionService:
             raise
         return self._stream_events(events)
 
+    # This is the method that is responsible for preparing the things before the runtime loop can begin
     def _start_run(
         self, session_id: str, body: CreateMessageRequest, store: SessionRepository,
         disconnected: threading.Event, publish: Callable[[RuntimeEvent | None], None],
     ) -> None:
+        """Prepare this session's run, then start the runtime loop.
+
+        In simple terms:
+        - Strip whitespace from the message and reject it if nothing remains.
+        - Reserve the session so another run cannot start at the same time.
+          The reservation is held in the session store's ``_busy`` map; at first
+          it marks the session as busy before the run ID is registered.
+        - Load the session, its ``settings.json`` overrides, and the workspace
+          defaults. Session overrides take precedence for agent limits, disabled
+          tools, and tool approval policy. The provider and model must be set in
+          the session settings.
+        - Build the runtime for this session. This creates the model adapter and
+          tool registry and configures the runtime with the selected model,
+          requested skills, enabled tools, and run limits.
+        - Open the session transcript and create an event handler. It records
+          events in ``events.jsonl`` and forwards them for the UI stream.
+        - Create and append the user message to the session.
+        - Start a worker thread. It registers the run ID for steering, emits the
+          run-started event, and calls ``runtime.advance()`` to run the turn.
+        """
         text = body.content.strip()
         if not text:
             raise HTTPException(
@@ -145,7 +166,8 @@ class SessionExecutionService:
             )
 
         try:
-            started = store.reserve_run(session_id)
+            # Reserving the current run if it is free otherwise we will not let this run go further
+            started = store.reserve_run_if_free(session_id)
         except LookupError:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
