@@ -1,3 +1,4 @@
+import { WorkspaceSettingsDialog } from "./components/WorkspaceSettingsDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bot,
@@ -14,6 +15,8 @@ import {
   Plus,
   Search,
   Settings2,
+  Sun,
+  Moon,
   X,
 } from "lucide-react";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -31,6 +34,7 @@ import { readCollapsedWorkspaces, saveCollapsedWorkspaces } from "./lib/workspac
 import { Composer } from "./components/Composer";
 import { Conversation } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
+import { useTheme } from "./hooks/useTheme";
 import { readPreferences, repoName, type ModelCatalog, type Preferences } from "./config";
 import { useModelCatalog } from "./hooks/useModelCatalog";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
@@ -204,6 +208,7 @@ function WorkspaceDialog({
 }
 
 export default function App() {
+  const { theme, setTheme } = useTheme();
   const [zoomPercent, setZoomPercent] = useState<number>();
 
   useEffect(() => {
@@ -216,7 +221,9 @@ export default function App() {
   }, []);
   const [preferences, setPreferences] = useState(readPreferences);
   const modelCatalog = useModelCatalog();
-  const [draftInput, setDraftInput] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem("harness.drafts") || "{}"); } catch { return {}; }
+  });
   const [contextSessionId, setContextSessionId] = useState<string | null>(null);
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -225,6 +232,8 @@ export default function App() {
   const [agentsOpen, setAgentsOpen] = useState(false);
   const filesToggle = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSession, setSettingsSession] = useState<Session | null>(null);
+  const [workspaceSettingsPath, setWorkspaceSettingsPath] = useState<string | null>(null);
   const [workspaceDialog, setWorkspaceDialog] = useState<{
     kind: "setup" | "chat";
     path?: string;
@@ -255,6 +264,12 @@ export default function App() {
   const busy = Boolean(activeRun);
   const canSteer = Boolean(activeRun?.runId);
   const steerMessage = session ? harness.steers[session.id] : undefined;
+  const draftKey = session?.id ?? "new";
+  const draftInput = drafts[draftKey] ?? "";
+  const setDraftInput = (value: string) => setDrafts(current => ({...current, [draftKey]: value}));
+  useEffect(() => {
+    try { localStorage.setItem("harness.drafts", JSON.stringify(drafts)); } catch { /* optional */ }
+  }, [drafts]);
   const restoredSteer = !draftInput && steerMessage?.status === "Unsent" ? steerMessage : undefined;
   const pendingSteer = restoredSteer ? undefined : steerMessage;
   const draft = restoredSteer?.text ?? draftInput;
@@ -306,7 +321,7 @@ export default function App() {
   const startNew = () => openNewChat();
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
-      if (settingsOpen || workspaceDialog || pickingWorkspace || deleteTarget || deleteWorkspaceTarget || modelDialogOpen || contextSessionId) return;
+      if (settingsSession || workspaceSettingsPath || settingsOpen || workspaceDialog || pickingWorkspace || deleteTarget || deleteWorkspaceTarget || modelDialogOpen || contextSessionId) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen(true);
@@ -329,7 +344,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [openNewChat, settingsOpen, workspaceDialog, pickingWorkspace, deleteTarget, deleteWorkspaceTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
+  }, [openNewChat, settingsSession, workspaceSettingsPath, settingsOpen, workspaceDialog, pickingWorkspace, deleteTarget, deleteWorkspaceTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
   const executeCommand = (name: SlashCommandName) => {
     if (!session || busy) return;
     const commands: Record<SlashCommandName, () => void | Promise<void>> = {
@@ -359,8 +374,10 @@ export default function App() {
       return;
     }
     if (!session.workspace) return;
-    void send(draft, skillNames);
-    setDraft("");
+    const submitted = draft;
+    const key = draftKey;
+    void send(submitted, skillNames, () => setDrafts(current =>
+      current[key] === submitted ? {...current, [key]: ""} : current));
   };
   const createWorkspace = async (values: Preferences) => {
     const path = await newSession({
@@ -497,16 +514,30 @@ export default function App() {
               const picked = sessions.find((item) => item.id === id);
               expandWorkspace(picked?.workspace);
               harness.selectSession(id);
-              setDraftInput("");
               setNavOpen(false);
             }}
             onDelete={setDeleteTarget}
             onDeleteWorkspace={setDeleteWorkspaceTarget}
+            onSessionSettings={chat => { setSettingsSession(chat); setNavOpen(false); }}
+            onWorkspaceSettings={path => { setWorkspaceSettingsPath(path); setNavOpen(false); }}
             onNewChat={(workspace) => openNewChat(workspace)}
             onToggle={toggleWorkspace}
+            workspacePaths={harness.workspacePaths}
+            cursors={harness.cursors}
+            paging={harness.paging}
+            onLoadMore={path => void harness.loadMore(path)}
           />
         </div>
         <div className="sidebar-bottom">
+          <div className="sidebar-appearance">
+            <span>Appearance</span>
+            <div className="theme-picker" role="group" aria-label="Color theme">
+              <button type="button" aria-label="Light theme" title="Light theme" aria-pressed={theme === "light"}
+                onClick={() => setTheme("light")}><Sun size={15} /></button>
+              <button type="button" aria-label="Dark theme" title="Dark theme" aria-pressed={theme === "dark"}
+                onClick={() => setTheme("dark")}><Moon size={15} /></button>
+            </div>
+          </div>
           <button
             className="nav-item settings-link"
             onClick={() => { setNavOpen(false); setSettingsOpen(true); }}
@@ -572,14 +603,14 @@ export default function App() {
           <div className="connection-banner" role="alert">
             <CircleAlert size={16} />
             <div>
-              <strong>Couldn’t connect to your workspace</strong>
+              <strong>Action needs attention</strong>
               <span>{error}</span>
             </div>
             <button
               className="secondary-button"
-              onClick={() => setWorkspaceDialog({ kind: "setup" })}
+              onClick={harness.retry}
             >
-              Choose workspace
+              Retry
             </button>
             <button
               className="icon-button"
@@ -648,7 +679,9 @@ export default function App() {
             onPointerLeave={() => texture.current?.style.removeProperty("--spot")}
           >
             <div ref={texture} className="stage-grid" data-working={busy} aria-hidden="true" />
-            {empty && !session?.workspace ? (
+            {harness.loadingSession === session?.id ? (
+              <div className="welcome" role="status">Loading conversation…</div>
+            ) : empty && !session?.workspace ? (
               <WelcomeScreen booting={booting} onStart={chooseWorkspace} />
             ) : empty ? (
               <div className="welcome">
@@ -663,6 +696,7 @@ export default function App() {
                 <ToolApprovalCard key={activeApproval.id} prompt={activeApproval}
                   onDecision={decision => void harness.decideApproval(session.id, activeApproval.runId, activeApproval.id, decision)} />
               )}
+              {session && harness.saving[session.id] && <p role="status">Saving model…</p>}
               <Composer
                 sessionId={session?.id}
                 key={session?.id}
@@ -692,7 +726,7 @@ export default function App() {
                     onSave: () => void harness.changeSteer(session.id, "put"),
                   } : undefined,
                 } : undefined}
-                disabled={booting || !session?.workspace || pickingWorkspace}
+                disabled={booting || !session?.workspace || pickingWorkspace || harness.loadingSession === session?.id || Boolean(harness.saving[session?.id ?? ""])}
                 model={currentModel}
                 context={session?.context}
                 onContextClick={session ? () => setContextSessionId(session.id) : undefined}
@@ -771,11 +805,19 @@ export default function App() {
         />
       )}
       {settingsOpen && (
-        <SettingsScreen workspacePath={session?.workspace}
-          workspaceId={session?.workspace ? harness.workspaceIds.get(session.workspace) : undefined}
-          onRegister={harness.rememberWorkspace}
-          onChooseWorkspace={() => { setSettingsOpen(false); void chooseWorkspace(); }}
-          onClose={() => setSettingsOpen(false)} />
+        <SettingsScreen onClose={() => setSettingsOpen(false)} />
+      )}
+      {settingsSession?.workspace && (
+        <WorkspaceSettingsDialog key={settingsSession.id} workspacePath={settingsSession.workspace}
+          workspaceId={harness.workspaceIds.get(settingsSession.workspace)}
+          sessionId={settingsSession.id} sessionTitle={settingsSession.title}
+          running={Boolean(runs[settingsSession.id])}
+          onRegister={harness.rememberWorkspace} onClose={() => setSettingsSession(null)} />
+      )}
+      {workspaceSettingsPath && (
+        <WorkspaceSettingsDialog workspacePath={workspaceSettingsPath}
+          workspaceId={harness.workspaceIds.get(workspaceSettingsPath)}
+          onRegister={harness.rememberWorkspace} onClose={() => setWorkspaceSettingsPath(null)} />
       )}
       {workspaceDialog && (
         <WorkspaceDialog

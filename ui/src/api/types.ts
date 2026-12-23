@@ -28,6 +28,7 @@ export interface ApiMessage {
 }
 
 export interface ApiSession {
+  title: string;
   provider: string | null;
   id: string;
   messages: ApiMessage[];
@@ -113,3 +114,14 @@ export interface SessionContextResponse {
   model: string;
   compaction_suggested: boolean | null;
 }
+
+export interface SessionSettings {
+  provider?: import("../config").ProviderId;
+  model?: string;
+  agent?: Partial<WorkspaceSettings["agent"]>;
+  disabled_tools?: string[];
+  tool_approval?: WorkspaceSettings["tool_approval"];
+}
+export interface WorkspaceSummary { id: string; path: string }
+export interface SessionSummary { id: string; title: string; created_at: string; updated_at: string }
+export interface SessionPage { items: SessionSummary[]; next_cursor: string | null }

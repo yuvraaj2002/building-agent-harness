@@ -1,7 +1,7 @@
 import { readSseStream } from "./sse";
 import type {
   ApiSession, CompactSessionResponse, ModelContext, RegisteredWorkspace,
-  SessionContextResponse, SseEvent, ToolApprovalDecision, WorkspaceSettings,
+  SessionContextResponse, SseEvent, ToolApprovalDecision, WorkspaceSettings, SessionSettings, WorkspaceSummary, SessionPage,
 } from "./types";
 import { isTauri } from "../desktop";
 import type { ModelCatalog, ProviderId } from "../config";
@@ -11,16 +11,28 @@ const API_BASE =
   (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") ||
   (import.meta.env.PROD && isTauri() ? "http://127.0.0.1:8000" : "/api");
 
-async function parseError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: unknown };
-    if (typeof body.detail === "string") return body.detail;
-    if (body.detail && typeof body.detail === "object")
-      return JSON.stringify(body.detail);
-  } catch {
-    /* ignore */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly detail: unknown;
+
+  constructor(status: number, message: string, detail?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
   }
-  return `${response.status} ${response.statusText}`;
+}
+
+async function parseError(response: Response): Promise<ApiError> {
+  let detail: unknown;
+  try {
+    const body = await response.json() as { detail?: unknown } | null;
+    detail = body?.detail;
+  } catch { /* Non-JSON errors still retain their HTTP status. */ }
+  const message = typeof detail === "string" ? detail
+    : detail && typeof detail === "object" ? JSON.stringify(detail)
+    : `${response.status} ${response.statusText}`;
+  return new ApiError(response.status, message, detail);
 }
 
 export type KeyProvider = ProviderId;
@@ -29,7 +41,7 @@ export type { ModelCatalog } from "../config";
 
 export async function getModelCatalog(signal: AbortSignal): Promise<ModelCatalog> {
   const response = await fetch(`${API_BASE}/providers/models`, { cache: "no-store", signal });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<ModelCatalog>;
 }
 
@@ -42,7 +54,7 @@ export interface ProviderKeyStatus {
 
 export async function getProviderKeyStatuses(signal: AbortSignal): Promise<ProviderKeyStatus[]> {
   const response = await fetch(`${API_BASE}/providers/keys`, { cache: "no-store", signal });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<ProviderKeyStatus[]>;
 }
 
@@ -64,7 +76,7 @@ export async function saveProviderKey(input: {
   }).catch(() => {
     throw new Error("Could not reach the Harness backend. Check that it is running and try again.");
   });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   const result = await response.json().catch(() => null);
   if (result?.ok !== true || result.provider !== input.provider || typeof result.keyRef !== "string") {
     throw new Error("The Harness backend did not confirm that the API key was saved.");
@@ -83,27 +95,48 @@ export async function createSession(workspaceId: string): Promise<ApiSession> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ workspace_id: workspaceId }),
   });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return (await response.json()) as ApiSession;
 }
 
 export async function getSession(sessionId: string): Promise<ApiSession> {
   const response = await fetch(`${API_BASE}/sessions/${sessionId}`);
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return (await response.json()) as ApiSession;
 }
 
-export async function updateSessionModel(sessionId: string, model: string, provider?: KeyProvider): Promise<ApiSession> {
-  const response = await fetch(
-    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}`,
-    {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model, ...(provider ? { provider } : {}) }),
-    },
-  );
-  if (!response.ok) throw new Error(await parseError(response));
-  return response.json() as Promise<ApiSession>;
+export async function listWorkspaces(): Promise<{items: WorkspaceSummary[]}> {
+  const response = await fetch(`${API_BASE}/workspaces`, {cache: "no-store"});
+  if (!response.ok) throw await parseError(response);
+  return response.json();
+}
+export async function listWorkspaceSessions(id: string, cursor?: string): Promise<SessionPage> {
+  const query = new URLSearchParams({limit: "20"});
+  if (cursor) query.set("cursor", cursor);
+  const response = await fetch(`${API_BASE}/workspaces/${encodeURIComponent(id)}/sessions?${query}`);
+  if (!response.ok) throw await parseError(response);
+  return response.json();
+}
+export async function getSessionSettings(id: string): Promise<{overrides: SessionSettings; effective: WorkspaceSettings}> {
+  const response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(id)}/settings`, {cache: "no-store"});
+  if (!response.ok) throw await parseError(response);
+  return response.json();
+}
+export async function saveSessionSettings(id: string, settings: SessionSettings): Promise<SessionSettings> {
+  const response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(id)}/settings`, {
+    method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(settings),
+  });
+  if (!response.ok) throw await parseError(response);
+  return response.json();
+}
+export async function updateSessionModel(sessionId: string, model: string, provider: KeyProvider): Promise<ApiSession> {
+  const {overrides} = await getSessionSettings(sessionId);
+  const response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/settings`, {
+    method: "PUT", headers: {"content-type": "application/json"},
+    body: JSON.stringify({...overrides, provider, model}),
+  });
+  if (!response.ok) throw await parseError(response);
+  return getSession(sessionId);
 }
 
 export async function compactSession(sessionId: string): Promise<CompactSessionResponse> {
@@ -111,7 +144,7 @@ export async function compactSession(sessionId: string): Promise<CompactSessionR
     `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/compact`,
     { method: "POST" },
   );
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<CompactSessionResponse>;
 }
 
@@ -121,8 +154,8 @@ export async function clearSessionHistory(sessionId: string): Promise<ApiSession
     { method: "DELETE" },
   );
   if (response.status === 409)
-    throw new Error("Wait for this chat's run to finish before clearing its history.");
-  if (!response.ok) throw new Error(await parseError(response));
+    throw new ApiError(409, "Wait for this chat's run to finish before clearing its history.", (await parseError(response)).detail);
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<ApiSession>;
 }
 
@@ -134,10 +167,10 @@ export async function deleteSession(sessionId: string): Promise<void> {
   // A chat already deleted in another client should disappear locally as well.
   if (response.status === 404) return;
   if (response.status === 409)
-    throw new Error(
-      "This chat still has a run in progress. Wait for it to finish before deleting.",
+    throw new ApiError(409,
+      "This chat still has a run in progress. Wait for it to finish before deleting.", (await parseError(response)).detail,
     );
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
 }
 
 export async function registerWorkspace(path: string, signal?: AbortSignal): Promise<RegisteredWorkspace> {
@@ -147,7 +180,7 @@ export async function registerWorkspace(path: string, signal?: AbortSignal): Pro
     body: JSON.stringify({ path }),
     signal,
   });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<RegisteredWorkspace>;
 }
 
@@ -156,7 +189,7 @@ export async function getWorkspaceSettings(id: string, signal?: AbortSignal): Pr
     signal,
     cache: "no-store",
   });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<WorkspaceSettings>;
 }
 
@@ -166,15 +199,15 @@ export async function saveWorkspaceSettings(id: string, settings: WorkspaceSetti
     headers: { "content-type": "application/json" },
     body: JSON.stringify(settings),
   });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<WorkspaceSettings>;
 }
 
 export async function deleteWorkspace(id: string): Promise<string[]> {
   const response = await fetch(`${API_BASE}/workspaces/${encodeURIComponent(id)}`, { method: "DELETE" });
   if (response.status === 404) return [];
-  if (response.status === 409) throw new Error("Wait for workspace runs to finish before deleting.");
-  if (!response.ok) throw new Error(await parseError(response));
+  if (response.status === 409) throw new ApiError(409, "Wait for workspace runs to finish before deleting.", (await parseError(response)).detail);
+  if (!response.ok) throw await parseError(response);
   const body = await response.json() as { deleted_session_ids: string[] };
   return body.deleted_session_ids;
 }
@@ -188,7 +221,7 @@ export interface SkillSummary {
 
 export async function listSkills(sessionId: string, signal?: AbortSignal): Promise<SkillSummary[]> {
   const response = await fetch(`${API_BASE}/skills?session_id=${encodeURIComponent(sessionId)}`, { signal });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<SkillSummary[]>;
 }
 
@@ -211,8 +244,8 @@ export async function postSteer(sessionId: string, runId: string, content: strin
     return { steerId: body.steer_id };
   }
   const detail = await parseError(response);
-  if (response.status >= 500) throw new Error(detail);
-  return { error: detail };
+  if (response.status >= 500) throw detail;
+  return { error: detail.message };
 }
 
 export async function mutateSteer(sessionId: string, runId: string, steerId: string, content?: string) {
@@ -226,8 +259,8 @@ export async function mutateSteer(sessionId: string, runId: string, steerId: str
   );
   if (response.ok) return null;
   const error = await parseError(response);
-  if (response.status >= 500) throw new Error(error);
-  return { error, conflict: response.status === 409 };
+  if (response.status >= 500) throw error;
+  return { error: error.message, conflict: response.status === 409 };
 }
 
 export async function postToolApprovalDecision(
@@ -243,7 +276,7 @@ export async function postToolApprovalDecision(
   );
   if (response.status === 204) return "accepted";
   if (response.status === 409) return "not_pending";
-  throw new Error(await parseError(response));
+  throw await parseError(response);
 }
 
 export async function postMessageStream(
@@ -253,8 +286,6 @@ export async function postMessageStream(
     onEvent: (event: SseEvent) => void;
     signal?: AbortSignal;
     skillNames?: string[];
-    provider?: string;
-    model?: string | null;
   },
 ): Promise<void> {
   const response = await fetch(`${API_BASE}/sessions/${sessionId}/messages`, {
@@ -266,22 +297,23 @@ export async function postMessageStream(
     body: JSON.stringify({
       content,
       skill_names: handlers.skillNames,
-      ...(handlers.provider ? { provider: handlers.provider } : {}),
-      ...(handlers.model ? { model: handlers.model } : {}),
     }),
     signal: handlers.signal,
   });
 
   if (!response.ok) {
-    throw new Error(await parseError(response));
+    throw await parseError(response);
   }
   if (!response.body) {
     throw new Error("SSE response missing body");
   }
 
+  let completed = false;
   for await (const event of readSseStream(response.body, handlers.signal)) {
+    if (event.event === "done") completed = true;
     handlers.onEvent(event);
   }
+  if (!completed) throw new Error("Stream interrupted. Delivery is uncertain; refresh the conversation before retrying.");
 }
 
 export async function checkHealth(): Promise<boolean> {
@@ -299,7 +331,7 @@ export async function getModelContext(model: string): Promise<ModelContext> {
   const response = await fetch(
     `${API_BASE}/models/context?model=${encodeURIComponent(model)}`,
   );
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<ModelContext>;
 }
 
@@ -307,7 +339,7 @@ export async function getSessionContext(sessionId: string): Promise<SessionConte
   const response = await fetch(
     `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/context`,
   );
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<SessionContextResponse>;
 }
 
@@ -318,7 +350,7 @@ export async function inspectSessionFiles(
   if (!preview) params.set("offset", String(offset));
   const endpoint = preview ? "files/content" : "files";
   const response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/${endpoint}?${params}`, { signal });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json();
 }
 
@@ -347,7 +379,7 @@ export async function getWorkspaceChanges(sessionId: string, signal: AbortSignal
     `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/changes`,
     { signal, cache: "no-store" },
   );
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<WorkspaceChanges>;
 }
 
@@ -357,7 +389,7 @@ export async function getWorkspaceDiff(sessionId: string, path: string, signal: 
     `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/diff?${params}`,
     { signal, cache: "no-store" },
   );
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json() as Promise<WorkspaceDiff>;
 }
 
@@ -371,6 +403,6 @@ export async function searchWorkspacePaths(
     params.set("include_directories", String(options.includeDirectories));
   }
   const response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/search?${params}`, { signal });
-  if (!response.ok) throw new Error(await parseError(response));
+  if (!response.ok) throw await parseError(response);
   return response.json();
 }

@@ -119,7 +119,10 @@ def test_scalar_openapi_documents_settings_and_session_listing(client):
     assert "replace" in settings["put"]["description"].lower()
     assert "credentials" in settings["put"]["description"].lower()
     assert "both clears" in settings["put"]["description"]
-    assert "never persist" in schema["paths"]["/sessions/{session_id}/messages"]["post"]["description"]
+    assert "settings.json" in schema["paths"]["/sessions/{session_id}/messages"]["post"]["description"]
+    request = schema["components"]["schemas"]["CreateMessageRequest"]["properties"]
+    assert set(request) == {"content", "skill_names"}
+    assert "get" in schema["paths"]["/workspaces"]
     assert "resets events.jsonl" in schema["paths"]["/sessions/{session_id}/messages"]["delete"]["description"].lower()
     assert "summarizes" in schema["paths"]["/sessions/{session_id}/compact"]["post"]["description"].lower()
     assert "does not start inference" in schema["paths"]["/sessions/{session_id}/context"]["get"]["description"].lower()

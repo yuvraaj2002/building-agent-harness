@@ -32,6 +32,15 @@ class RegisteredWorkspace(WorkspaceInspection):
     settings: WorkspaceSettings
 
 
+class WorkspaceSummary(BaseModel):
+    id: str
+    path: str
+
+
+class WorkspaceList(BaseModel):
+    items: list[WorkspaceSummary]
+
+
 class SessionSummary(BaseModel):
     id: str = Field(description="Stable session identifier.")
     title: str = Field(description="First-user-message title, or New conversation before a user message.")
@@ -59,6 +68,16 @@ def _decode_cursor(value: str) -> tuple[datetime, str]:
         return timestamp, session_id
     except (binascii.Error, ValueError, TypeError, json.JSONDecodeError):
         raise HTTPException(400, "Invalid session cursor.") from None
+
+
+@router.get("", response_model=WorkspaceList)
+def list_workspaces(store: SessionRepository = Depends(get_session_store)) -> WorkspaceList:
+    """List registered workspaces by path and ID, including unavailable project folders."""
+    try:
+        entries = WorkspaceSettingsStore(store.data_root).list_registered()
+    except WorkspaceSettingsError as exc:
+        raise HTTPException(500, detail=str(exc)) from exc
+    return WorkspaceList(items=[WorkspaceSummary(id=identifier, path=str(path)) for identifier, path in entries])
 
 
 @router.post("", response_model=RegisteredWorkspace)

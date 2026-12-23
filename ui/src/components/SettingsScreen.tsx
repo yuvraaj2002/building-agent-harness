@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, FolderOpen, Keyboard, Palette, ShieldCheck, Boxes } from "lucide-react";
+import { ArrowLeft, Keyboard, Palette, Boxes, Sun, Moon, Check } from "lucide-react";
 import { ProviderSettings } from "./ProviderSettings";
-import { WorkspaceSettingsPanel } from "./WorkspaceSettingsPanel";
 import "../styles/settings.css";
+import { useTheme } from "../hooks/useTheme";
 
 const sections = [
   { name: "General", icon: Palette },
   { name: "Providers", icon: Boxes },
-  { name: "Agent & access", icon: ShieldCheck },
 ] as const;
 
 const shortcuts = [
@@ -19,13 +18,8 @@ const shortcuts = [
   ["Close settings", "Esc"],
 ];
 
-export function SettingsScreen({ workspacePath, workspaceId, onRegister, onChooseWorkspace, onClose }: {
-  workspacePath?: string;
-  workspaceId?: string;
-  onRegister: (path: string, id: string) => void;
-  onChooseWorkspace: () => void;
-  onClose: () => void;
-}) {
+export function SettingsScreen({ onClose }: { onClose: () => void }) {
+  const { theme, setTheme } = useTheme();
   const dialog = useRef<HTMLDialogElement>(null);
   const [page, setPage] = useState<typeof sections[number]["name"]>("General");
   useEffect(() => {
@@ -58,10 +52,22 @@ export function SettingsScreen({ workspacePath, workspaceId, onRegister, onChoos
               <span className="preferences-eyebrow">Settings</span>
               <h2>{page}</h2>
               <p>{page === "General" ? "Personalize your Harness workspace."
-                : page === "Providers" ? "Manage connections to your model providers."
-                  : "Configure run limits and tool permissions for your workspace."}</p>
+                : "Manage connections to your model providers."}</p>
             </header>
             {page === "General" && <>
+              <section className="preferences-section" aria-labelledby="appearance-heading">
+                <h3 id="appearance-heading"><Palette size={17} />Appearance</h3>
+                <div className="theme-samples" role="group" aria-label="Color theme">
+                  {(["light", "dark"] as const).map(mode => (
+                    <button key={mode} type="button" data-mode={mode} aria-pressed={theme === mode}
+                      onClick={() => setTheme(mode)}>
+                      <div className="theme-sample" aria-hidden="true"><i /><i /><i /></div>
+                      <span>{mode === "light" ? <Sun size={16} /> : <Moon size={16} />}
+                        {mode === "light" ? "Light" : "Dark"}{theme === mode && <Check size={16} />}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
               <section className="preferences-section" aria-labelledby="shortcuts-heading">
                 <h3 id="shortcuts-heading"><Keyboard size={17} />Keyboard shortcuts</h3>
                 <div className="preference-group">
@@ -71,18 +77,7 @@ export function SettingsScreen({ workspacePath, workspaceId, onRegister, onChoos
               </section>
             </>}
             {page === "Providers" && <ProviderSettings />}
-            {page === "Agent & access" && (workspacePath ? (
-              <WorkspaceSettingsPanel key={workspacePath} workspacePath={workspacePath}
-                workspaceId={workspaceId} onRegister={onRegister} />
-            ) : (
-              <section className="preferences-section">
-                <h3>No workspace selected</h3>
-                <p>Open a workspace to configure its run limits, disabled tools, and tool approvals.</p>
-                <button type="button" className="secondary-button" onClick={onChooseWorkspace}>
-                  <FolderOpen size={16} />Choose workspace
-                </button>
-              </section>
-            ))}
+
           </div>
         </main>
       </div>

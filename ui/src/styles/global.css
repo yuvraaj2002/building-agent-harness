@@ -10,51 +10,52 @@
   --text-code: 13px;
   font-size: 16px;
   --mono: "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
-  --bg: #090806;
-  --panel: #12110f;
-  --sidebar: #0c0b09;
-  --hover: #211e19;
-  --text: #f0efea;
-  --secondary: #c3c1bb;
-  --muted: #aaa9a2;
-  --line: #2b2722;
-  --border: #2b2722;
-  --accent: #f28b50;
-  --accent-soft: #38271f;
+  --bg: #ffffff;
+  --panel: #f7f7f7;
+  --sidebar: #f3f3f3;
+  --hover: #eaeaea;
+  --text: #202020;
+  --secondary: #505050;
+  --muted: #686868;
+  --line: #e4e4e4;
+  --border: #d9d9d9;
+  --accent: #ae4e20;
+  --accent-soft: #f8ede7;
   --action: var(--accent);
-  --on-action: #211711;
-  --action-hover: #ff9e66;
-  --success: #55d6a2;
-  --warning: #ecc071;
-  --error: #ff919b;
-  --shadow: 0 10px 26px #0002;
-  --scrim: #09080699;
-  color-scheme: dark;
+  --on-action: #ffffff;
+  --action-hover: #943e17;
+  --success: #15704f;
+  --warning: #86600d;
+  --error: #b5283a;
+  --shadow: 0 10px 26px #00000014;
+  --scrim: #00000055;
+  color-scheme: light;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
 }
 :root[data-theme="dark"] {
-  --bg: #090806;
-  --panel: #12110f;
-  --sidebar: #0c0b09;
-  --hover: #211e19;
-  --text: #f0efea;
-  --secondary: #c3c1bb;
-  --muted: #aaa9a2;
-  --line: #2b2722;
-  --border: #2b2722;
-  --accent: #f28b50;
-  --accent-soft: #38271f;
+  --bg: #111111;
+  --panel: #1b1b1b;
+  --sidebar: #171717;
+  --hover: #292929;
+  --text: #f0f0f0;
+  --secondary: #c5c5c5;
+  --muted: #a0a0a0;
+  --line: #2d2d2d;
+  --border: #383838;
+  --accent: #f29b6d;
+  --accent-soft: #35261f;
   --action: var(--accent);
-  --on-action: #211711;
-  --action-hover: #ff9e66;
-  --success: #55d6a2;
-  --warning: #ecc071;
-  --error: #ff919b;
-  --shadow: 0 10px 26px #0002;
-  --scrim: #09080699;
+  --on-action: #24180f;
+  --action-hover: #ffad80;
+  --success: #6ad3a5;
+  --warning: #e5bf74;
+  --error: #ff97a1;
+  --shadow: 0 10px 26px #00000040;
+  --scrim: #00000088;
   color-scheme: dark;
 }
+
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
@@ -1986,3 +1987,6 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 }
 .context-ring[data-level="warning"] { --ring-color: var(--warning); }
 .context-ring[data-level="critical"] { --ring-color: var(--error); }
+
+.sidebar-appearance { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; color: var(--secondary); font-size: var(--text-control); }
+.sidebar-appearance .theme-picker { display: flex; margin-left: 0; }

@@ -100,9 +100,9 @@ export function mapApiSession(api: ApiSession, titleHint?: string): Session {
   const messages = mapApiMessages(api.messages ?? []);
   return {
     id: api.id,
-    title: titleHint ?? deriveTitle(messages),
-    provider: api.provider ?? "openrouter",
-    model: api.model?.trim() || "openrouter/free",
+    title: api.title || titleHint || deriveTitle(messages),
+    provider: api.provider ?? "",
+    model: api.model?.trim() || "",
     messages,
     workspace: api.workspace ?? undefined,
     context: api.context,

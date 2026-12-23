@@ -1,6 +1,7 @@
 """Persist workspace settings in the same app-data namespace as workspace transcripts."""
 
 import json
+import logging
 import os
 import re
 import stat
@@ -20,6 +21,7 @@ from harness.settings.models import AgentSettings
 
 _ToolName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")]
 _WORKSPACE_ID = re.compile(r"[0-9a-f]{64}")
+_LOGGER = logging.getLogger(__name__)
 
 
 class ToolApprovalPolicy(BaseModel):
@@ -128,6 +130,29 @@ class WorkspaceSettingsStore:
     def load(self, workspace_root: str | Path) -> WorkspaceSettings:
         settings = self._read(self._path(workspace_root))
         return settings if settings is not None else WorkspaceSettings()
+
+    def list_registered(self) -> list[tuple[str, Path]]:
+        """Read the app-owned registry without inspecting project directories."""
+        registry = self.data_root / "workspaces"
+        try:
+            check_storage_directory(self.data_root)
+            check_storage_directory(registry)
+            entries = sorted(registry.iterdir(), key=lambda path: path.name)
+        except FileNotFoundError:
+            return []
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise WorkspaceSettingsError(f"Could not list workspace registry: {exc}") from exc
+
+        workspaces = []
+        for entry in entries:
+            if not _WORKSPACE_ID.fullmatch(entry.name):
+                _LOGGER.warning("Skipping invalid workspace registry entry %s: invalid ID", entry.name)
+                continue
+            try:
+                workspaces.append((entry.name, self.resolve_by_id(entry.name)))
+            except (WorkspaceSettingsError, WorkspaceSettingsNotFoundError) as exc:
+                _LOGGER.warning("Skipping invalid workspace registry entry %s: %s", entry.name, exc)
+        return sorted(workspaces, key=lambda item: (str(item[1]), item[0]))
 
     def save(self, workspace_root: str | Path, settings: WorkspaceSettings) -> None:
         self._write(self._path(workspace_root), settings, mode="upsert")

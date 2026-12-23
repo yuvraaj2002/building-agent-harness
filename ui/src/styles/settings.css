@@ -246,3 +246,98 @@ button.preference-row:focus-visible { outline-offset: -3px; }
 .workspace-settings-footer span { margin-right: auto; color: var(--secondary); font-size: var(--text-control); }
 .workspace-settings-footer span.field-error { color: var(--error); }
 .workspace-settings-footer .primary-button { padding: 7px 12px; border-radius: 8px; }
+
+.workspace-settings-dialog {
+  margin: 0 0 0 auto;
+  width: min(620px, 100%);
+  height: 100%;
+  max-height: 100%;
+  max-width: 100%;
+  padding: 24px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  overflow-y: auto;
+}
+.workspace-settings-dialog::backdrop { background: var(--scrim); }
+.workspace-settings-dialog .dialog-heading { align-items: flex-start; margin-bottom: 28px; }
+.workspace-settings-dialog .dialog-heading p { color: var(--secondary); font-size: var(--text-control); line-height: 1.5; }
+.workspace-settings-trigger { opacity: 0; }
+.workspace-group-header:hover .workspace-settings-trigger,
+.workspace-group-header:focus-within .workspace-settings-trigger { opacity: 1; }
+@media (hover: none) { .workspace-settings-trigger { opacity: 1; } }
+@media (max-width: 700px) { .workspace-settings-dialog { padding: 18px 14px; } }
+
+/* Workspace editor */
+.workspace-settings-dialog { width: min(660px, 100%); padding: 28px; }
+.workspace-settings-eyebrow { display: flex; align-items: center; gap: 7px; color: var(--accent); font-size: var(--text-caption); font-weight: 600; margin-bottom: 12px; }
+.workspace-settings-dialog .dialog-heading h2 { margin: 0; font-size: 26px; letter-spacing: -.035em; }
+.workspace-settings-dialog .workspace-settings-path { font-family: var(--mono); overflow-wrap: anywhere; margin: 8px 0 0; }
+.workspace-settings-form { display: grid; gap: 20px; }
+.workspace-settings-card { min-width: 0; margin: 0; padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
+.workspace-section-heading h3, .workspace-approval-policy legend { font-size: var(--text-body); font-weight: 600; }
+.workspace-section-heading h3 { margin: 0; }
+.workspace-section-heading p, .workspace-approval-policy > p { margin: 5px 0 18px; color: var(--secondary); font-size: var(--text-control); line-height: 1.5; }
+.workspace-limits-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.workspace-limit-field > span { display: block; font-size: var(--text-control); font-weight: 550; margin-bottom: 8px; }
+.workspace-limit-input { display: flex; align-items: center; border: 1px solid var(--border); background: var(--bg); border-radius: 9px; padding: 0 12px; }
+.workspace-limit-input:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.workspace-limit-input input { width: 100%; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); padding: 12px 0; font: 600 20px var(--mono); }
+.workspace-limit-input > span, .workspace-limit-field small { color: var(--muted); font-size: var(--text-caption); }
+.workspace-limit-field small { display: block; margin-top: 8px; }
+.workspace-approval-policy legend { padding: 0 6px; }
+.workspace-approval-policy > p { margin-top: 0; }
+.workspace-approval-options { display: grid; gap: 8px; }
+.workspace-approval-option { display: flex; align-items: center; gap: 12px; padding: 13px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.workspace-approval-option[data-selected="true"] { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); border-color: var(--accent); }
+.workspace-approval-option input { appearance: none; width: 16px; height: 16px; flex: none; border: 1px solid var(--muted); border-radius: 50%; margin: 0; }
+.workspace-approval-option input:checked { border: 5px solid var(--accent); }
+.workspace-approval-option strong { display: block; font-size: var(--text-control); font-weight: 550; }
+.workspace-approval-option small { display: block; margin-top: 4px; color: var(--secondary); font-size: var(--text-caption); }
+.workspace-tool-heading { display: flex; justify-content: space-between; gap: 12px; }
+.workspace-tool-count { white-space: nowrap; color: var(--secondary); font-size: var(--text-caption); padding-top: 2px; }
+.workspace-permission-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-top: 1px solid var(--line); }
+.workspace-tool-name { min-width: 0; }
+.workspace-tool-name code { font-size: var(--text-control); overflow-wrap: anywhere; }
+.workspace-tool-name small { display: block; margin-top: 5px; color: var(--muted); font-size: var(--text-caption); }
+.workspace-tool-controls { display: flex; align-items: center; gap: 16px; flex: none; }
+.workspace-ask-control { display: flex; align-items: center; gap: 6px; font-size: var(--text-caption); color: var(--secondary); }
+.workspace-ask-control input { appearance: none; width: 15px; height: 15px; border: 1px solid var(--muted); border-radius: 4px; margin: 0; }
+.workspace-ask-control input:checked { background: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 3px var(--panel); }
+.workspace-toggle { position: relative; display: inline-flex; cursor: pointer; }
+.workspace-toggle input { position: absolute; width: 100%; height: 100%; opacity: 0; margin: 0; }
+.workspace-toggle > span { width: 34px; height: 20px; background: var(--muted); border-radius: 20px; pointer-events: none; }
+.workspace-toggle > span::after { content: ""; display: block; width: 14px; height: 14px; margin: 3px; border-radius: 50%; background: var(--panel); }
+.workspace-toggle input:checked + span { background: var(--accent); }
+.workspace-toggle input:checked + span::after { transform: translateX(14px); }
+.workspace-toggle input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 3px; }
+.workspace-toggle input:disabled + span, .workspace-ask-control input:disabled { opacity: .4; }
+.workspace-permissions-note { font-size: var(--text-caption); color: var(--muted); line-height: 1.5; margin: 6px 0 0; }
+.workspace-settings-form .workspace-settings-footer { position: sticky; bottom: -28px; background: var(--bg); padding: 16px 0; }
+.workspace-settings-footer > span { flex-basis: 100%; }
+.workspace-settings-footer .secondary-button { min-height: 32px; }
+@media (max-width: 480px) {
+  .workspace-settings-dialog { padding: 20px 14px; }
+  .workspace-settings-card { padding: 16px; }
+  .workspace-limits-grid { grid-template-columns: 1fr; }
+  .workspace-tool-controls { gap: 10px; }
+}
+.workspace-limit-field > label { display: block; font-size: var(--text-control); font-weight: 550; margin-bottom: 8px; }
+.workspace-inheritance { display: flex; align-items: center; gap: 7px; margin: 10px 0; color: var(--secondary); font-size: var(--text-caption); }
+.workspace-inheritance input { accent-color: var(--accent); }
+.workspace-override-notice { padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); border-radius: 10px; color: var(--secondary); font-size: var(--text-control); line-height: 1.6; margin: 0 0 22px; }
+.workspace-limit-input input:disabled { opacity: .5; }
+.workspace-approval-option:has(input:disabled) { cursor: default; opacity: .6; }
+.row-actions-trigger { flex: none; width: 28px; height: 28px; opacity: 0; color: var(--secondary); }
+.workspace-group-header:hover .row-actions-trigger,
+.workspace-session-row:hover .row-actions-trigger,
+.workspace-group-header:focus-within .row-actions-trigger,
+.workspace-session-row:focus-within .row-actions-trigger,
+.row-actions-trigger[aria-expanded="true"] { opacity: 1; }
+.row-actions-menu { position: fixed; margin: 0; padding: 5px; min-width: 218px; border: 1px solid var(--border); border-radius: 11px; background: var(--panel); color: var(--text); box-shadow: 0 8px 30px #0002; }
+.row-actions-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 12px; text-align: left; font-size: var(--text-control); border-radius: 7px; }
+.row-actions-menu button:hover:enabled { background: var(--hover); }
+.row-actions-menu button[data-danger="true"] { color: var(--error); border-top: 1px solid var(--line); border-radius: 0 0 7px 7px; margin-top: 4px; }
+.row-actions-menu button:disabled { opacity: .4; }
+@media (hover: none) { .row-actions-trigger { opacity: 1; } }

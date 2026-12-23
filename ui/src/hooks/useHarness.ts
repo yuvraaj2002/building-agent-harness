@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createSession,
+  listWorkspaces,
+  listWorkspaceSessions,
   clearSessionHistory,
   compactSession,
   deleteSession,
@@ -56,22 +58,6 @@ interface SteeringRun {
 
 const HISTORY_KEY = "harness.chats.v2";
 const ACTIVE_KEY = "harness.active-chat.v2";
-function readHistory(): { id: string; title: string; workspaceId?: string }[] {
-  try {
-    const saved: unknown = JSON.parse(
-      localStorage.getItem(HISTORY_KEY) || "[]",
-    );
-    return Array.isArray(saved)
-      ? saved
-          .filter(
-            (s) => typeof s?.id === "string" && typeof s?.title === "string",
-          )
-          .slice(0, 50)
-      : [];
-  } catch {
-    return [];
-  }
-}
 
 function compactionSuccess(sessionId: string, before: number, after: number) {
   return {
@@ -91,6 +77,8 @@ export function useHarness() {
   >(null);
 
   const [sessions, setSessions] = useState<Session[]>([]);
+  const sessionSnapshot = useRef(sessions);
+  useEffect(() => { sessionSnapshot.current = sessions; }, [sessions]);
   const [workspaceIds, setWorkspaceIds] = useState<Map<string, string>>(() => new Map());
   const [activeId, setActiveId] = useState("");
   const [runs, setRuns] = useState<Record<string, RunState | undefined>>({});
@@ -102,53 +90,123 @@ export function useHarness() {
   const controllers = useRef(new Map<string, AbortController>());
   const [connectedSessions, setConnectedSessions] = useState<Set<string>>(() => new Set());
   const thinking = useRef(new Map<string, string>());
-  const unconfiguredSessions = useRef(new Set<string>());
+  const [saving, setSaving] = useState<Record<string, boolean>>({});
+  const saves = useRef(new Map<string, Promise<boolean>>());
+  const failedSaves = useRef(new Set<string>());
+  const failedSelections = useRef(new Map<string, {model: string; provider: KeyProvider}>());
+  const mutations = useRef(new Set<string>());
+  const deletedWorkspaces = useRef(new Set<string>());
+  const registryReady = useRef(false);
+  const loaded = useRef(new Set<string>());
+  const [loadingSession, setLoadingSession] = useState<string | null>(null);
+  const [cursors, setCursors] = useState<Record<string, string | null>>({});
+  const [discovery, setDiscovery] = useState(0);
+  const [workspacePaths, setWorkspacePaths] = useState<string[]>([]);
+  const [paging, setPaging] = useState<Record<string, boolean>>({});
+  const summarySession = (item: {id: string; title: string; updated_at: string}, workspace: string): Session => ({
+    id: item.id, title: item.title, workspace, updated_at: Date.parse(item.updated_at),
+    provider: "", model: "", messages: [], input_tokens: 0, output_tokens: 0, total_tokens: 0,
+  });
 
   useEffect(() => {
     let alive = true;
-    const saved = readHistory();
     void (async () => {
+      setBooting(true);
       try {
-        const loaded = await Promise.allSettled(
-          saved.map(async (s) =>
-            mapApiSession(await getSession(s.id), s.title),
-          ),
-        );
-        const restoredIds = new Map<string, string>();
-        const chats = loaded.flatMap((result, index) => {
-          if (result.status !== "fulfilled") return [];
-          const chat = result.value;
-          const id = saved[index].workspaceId;
-          if (chat.workspace && typeof id === "string" && /^[0-9a-f]{64}$/.test(id)) {
-            restoredIds.set(chat.workspace, id);
-          }
-          return [chat];
-        });
-        if (alive) {
-          let remembered = "";
+        // Legacy browser history is only a discovery hint; the server remains authoritative.
+        {
           try {
-            remembered = localStorage.getItem(ACTIVE_KEY) || "";
-          } catch {
-            /* optional */
-          }
-          setSessions(chats);
-          setWorkspaceIds(restoredIds);
-          setActiveId(chats.find((chat) => chat.id === remembered)?.id || chats[0]?.id || "");
-          setError(null);
+            const hints = [...JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"), ...JSON.parse(localStorage.getItem("harness.legacy-pending") || "[]")]
+              .filter((hint: {workspaceId?: string}) => !hint.workspaceId) as {id: string}[];
+            const seen = new Set<string>();
+            const failed: {id: string}[] = [];
+            for (const hint of hints) {
+              if (!hint || typeof hint.id !== "string" || seen.has(hint.id)) continue;
+              seen.add(hint.id);
+              try {
+                const old = await getSession(hint.id);
+                if (old.workspace) await registerWorkspace(old.workspace);
+              } catch { failed.push(hint); }
+            }
+            localStorage.setItem("harness.legacy-pending", JSON.stringify(failed));
+          } catch { /* optional legacy hint */ }
         }
+        const {items} = await listWorkspaces();
+        registryReady.current = true;
+        setError(null);
+        const pages = await Promise.allSettled(items.map(item => listWorkspaceSessions(item.id)));
+        if (!alive) return;
+        setWorkspaceIds(new Map(items.map(item => [item.path, item.id])));
+        setWorkspacePaths(items.map(item => item.path));
+        const summaries: Session[] = [];
+        const next: Record<string, string | null> = {};
+        pages.forEach((page, index) => {
+          const workspace = items[index];
+          if (page.status === "fulfilled") {
+            summaries.push(...page.value.items.map(item => summarySession(item, workspace.path)));
+            next[workspace.path] = page.value.next_cursor;
+          } else setError("Some workspace conversations could not be loaded. Retry to refresh.");
+        });
+        setCursors(next);
+        setSessions(previous => [...summaries.map(item => previous.find(old => old.id === item.id) ?? item),
+          ...previous.filter(item => !summaries.some(summary => summary.id === item.id) && items.some(workspace => workspace.path === item.workspace))]);
+        let remembered = "";
+        try { remembered = localStorage.getItem(ACTIVE_KEY) || ""; } catch { /* optional */ }
+        let restoredId = "";
+        if (remembered && !summaries.some(item => item.id === remembered)) {
+          try {
+            const api = await getSession(remembered);
+            if (!alive) return;
+            if (items.some(item => item.path === api.workspace)) {
+              const restored = mapApiSession(api);
+              restoredId = restored.id;
+              loaded.current.add(restored.id);
+              setSessions(previous => previous.some(item => item.id === restored.id) ? previous : [...previous, restored]);
+              setActiveId(current => current || restored.id);
+            }
+          } catch { /* Missing remembered selection does not hide the server list. */ }
+        }
+        setActiveId(current => {
+          const retained = sessionSnapshot.current.find(item => item.id === current);
+          if (summaries.some(item => item.id === current) || (retained && items.some(workspace => workspace.path === retained.workspace))) return current;
+          return restoredId || summaries.find(item => item.id === remembered)?.id || summaries[0]?.id || "";
+        });
       } catch (err) {
-        if (alive) setError(String(err instanceof Error ? err.message : err));
-      } finally {
-        if (alive) setBooting(false);
-      }
+        if (alive) setError(err instanceof Error ? err.message : String(err));
+      } finally { if (alive) setBooting(false); }
     })();
-    return () => {
-      alive = false;
-    };
-  }, []);
+    return () => { alive = false; };
+  }, [discovery]);
 
   useEffect(() => {
-    if (booting) return;
+    if (!activeId || loaded.current.has(activeId)) return;
+    let alive = true;
+    setLoadingSession(activeId);
+    void getSession(activeId).then(api => {
+      if (!alive) return;
+      loaded.current.add(activeId);
+      setSessions(previous => previous.map(item => item.id === activeId ? mapApiSession(api) : item));
+    }).catch(err => { if (alive) setError(String(err instanceof Error ? err.message : err)); })
+      .finally(() => { if (alive) setLoadingSession(null); });
+    return () => { alive = false; };
+  }, [activeId, discovery]);
+
+  const loadMore = async (path: string) => {
+    const cursor = cursors[path];
+    const id = workspaceIds.get(path);
+    if (!cursor || !id || paging[path]) return;
+    setPaging(previous => ({...previous, [path]: true}));
+    try {
+      const page = await listWorkspaceSessions(id, cursor);
+      if (deletedWorkspaces.current.has(path)) return;
+      setSessions(previous => [...previous, ...page.items.filter(item => !previous.some(old => old.id === item.id)).map(item => summarySession(item, path))]);
+      setCursors(previous => ({...previous, [path]: page.next_cursor}));
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+    finally { setPaging(previous => ({...previous, [path]: false})); }
+  };
+
+  useEffect(() => {
+    if (booting || !registryReady.current) return;
     try {
       localStorage.setItem(
         HISTORY_KEY,
@@ -431,37 +489,53 @@ export function useHarness() {
     setWorkspaceIds(previous => previous.get(path) === id ? previous : new Map(previous).set(path, id));
   }, []);
 
+  const changeSessionModel = useCallback((sid: string, model: string, provider?: KeyProvider): Promise<boolean> => {
+    if (controllers.current.has(sid) || mutations.current.has(sid)) return Promise.resolve(false);
+    const previous = saves.current.get(sid) ?? Promise.resolve(true);
+    setSaving(current => ({...current, [sid]: true}));
+    const task = previous.then(async () => {
+      try {
+        if (!provider) throw new Error("Select a provider and model together.");
+        const updated = mapApiSession(await updateSessionModel(sid, model, provider));
+        setSessions(current => current.map(session => session.id === sid ? {...session, provider: updated.provider, model: updated.model, context: null} : session));
+        failedSaves.current.delete(sid);
+        failedSelections.current.delete(sid);
+        setError(null);
+        return true;
+      } catch (err) {
+        failedSaves.current.add(sid);
+        if (provider) failedSelections.current.set(sid, {model, provider});
+        setError(err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    });
+    saves.current.set(sid, task);
+    void task.finally(() => {
+      if (saves.current.get(sid) === task) {
+        saves.current.delete(sid);
+        setSaving(current => ({...current, [sid]: false}));
+      }
+    });
+    return task;
+  }, []);
+
   const newSession = useCallback(async (options: SessionOptions) => {
     const workspaceId = workspaceIds.get(options.workspace_path)
       ?? (await registerWorkspace(options.workspace_path)).id;
+    deletedWorkspaces.current.delete(options.workspace_path);
     rememberWorkspace(options.workspace_path, workspaceId);
     const created = await createSession(workspaceId);
-    const session = {
-      ...mapApiSession(created),
-      provider: options.provider,
-      model: options.model,
-    };
-    unconfiguredSessions.current.add(session.id);
+    const session = mapApiSession(created);
+    loaded.current.add(session.id);
+    setWorkspacePaths(previous => previous.includes(options.workspace_path) ? previous : [...previous, options.workspace_path]);
     setSessions((previous) => [session, ...previous]);
     setActiveId(session.id);
     setError(null);
+    const ok = await changeSessionModel(session.id, options.model, options.provider);
+    if (!ok) throw new Error("Session created, but its model could not be saved. Select a model to retry.");
     return options.workspace_path;
-  }, [rememberWorkspace, workspaceIds]);
+  }, [rememberWorkspace, workspaceIds, changeSessionModel]);
 
-  const changeSessionModel = useCallback(async (sid: string, model: string, provider?: KeyProvider) => {
-    try {
-      const current = sessions.find((session) => session.id === sid);
-      const updated = mapApiSession(await updateSessionModel(sid, model, provider), current?.title);
-      setSessions((previous) => previous.map((session) =>
-        session.id === sid ? { ...session, provider: updated.provider, model: updated.model, context: null, updated_at: updated.updated_at } : session,
-      ));
-      setError(null);
-      return true;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      return false;
-    }
-  }, [sessions]);
 
   const clearHistory = useCallback(async (sid: string): Promise<boolean> => {
     if (controllers.current.has(sid)) {
@@ -483,7 +557,8 @@ export function useHarness() {
   }, []);
 
   const compactHistory = useCallback(async (sid: string) => {
-    if (controllers.current.has(sid)) return;
+    if (controllers.current.has(sid) || saves.current.has(sid) || mutations.current.has(sid)) return;
+    mutations.current.add(sid);
     setError(null);
     setCompactionResult(null);
     setRuns((previous) => ({
@@ -504,6 +579,7 @@ export function useHarness() {
         failed: true,
       });
     } finally {
+      mutations.current.delete(sid);
       setRuns((previous) => {
         const next = { ...previous };
         delete next[sid];
@@ -513,11 +589,19 @@ export function useHarness() {
   }, []);
 
   const send = useCallback(
-    async (raw: string, skillNames?: string[]) => {
+    async (raw: string, skillNames?: string[], onAccepted?: () => void) => {
       const text = raw.trim();
       const session = sessions.find((s) => s.id === activeId);
       if (!text || !session || controllers.current.has(session.id)) return;
       const sid = session.id;
+      if (!loaded.current.has(sid) || mutations.current.has(sid)) return;
+      const pendingSave = saves.current.get(sid);
+      if (pendingSave && !(await pendingSave)) return;
+      if (failedSaves.current.has(sid) || (!pendingSave && (!session.model || !session.provider))) {
+        setError("Save a provider and model before sending.");
+        return;
+      }
+      if (controllers.current.has(sid) || saves.current.has(sid) || mutations.current.has(sid)) return;
       const controller = new AbortController();
       controllers.current.set(sid, controller);
       setConnectedSessions(current => new Set(current).add(sid));
@@ -539,19 +623,12 @@ export function useHarness() {
       let beforeCompaction: number | undefined;
       let summaryReady = false;
       try {
-        // New backend sessions are deliberately unconfigured; persist the UI's
-        // selected model only when the user actually starts a turn.
-        if (unconfiguredSessions.current.has(sid)) {
-          await updateSessionModel(sid, session.model, session.provider as KeyProvider);
-          unconfiguredSessions.current.delete(sid);
-        }
         await postMessageStream(sid, text, {
           signal: controller.signal,
           skillNames,
-          provider: session.provider,
-          model: session.model,
           onEvent: (event) => {
             if (controller.signal.aborted) return;
+            if (event.event === "user_message" && !event.data.source) onAccepted?.();
             if (event.event === "error") streamErrors.push(String(event.data.message ?? "The run failed."));
             if (event.event === "compaction_required") {
               beforeCompaction = Number(event.data.input_tokens);
@@ -603,12 +680,11 @@ export function useHarness() {
           : err instanceof Error
             ? err.message
             : String(err);
-        append(sid, {
-          id: uid(),
-          role: "system",
-          content: message,
-          created_at: Date.now(),
-        });
+        try {
+          const persisted = mapApiSession(await getSession(sid));
+          setSessions(previous => previous.map(item => item.id === sid ? persisted : item));
+        } catch { /* Keep visible partial output when history is unavailable. */ }
+        setError(message);
       } finally {
         clearApproval(sid);
         controllers.current.delete(sid);
@@ -723,7 +799,7 @@ export function useHarness() {
 
   const removeSession = useCallback(
     async (sid: string): Promise<boolean> => {
-      if (controllers.current.has(sid)) {
+      if (controllers.current.has(sid) || saves.current.has(sid) || mutations.current.has(sid)) {
         setError("Wait for this chat's run to finish before deleting it.");
         return false;
       }
@@ -767,7 +843,7 @@ export function useHarness() {
   }, [activeId, clearApproval]);
   const removeWorkspace = useCallback(async (path: string): Promise<boolean> => {
     const localIds = sessions.filter((item) => item.workspace === path).map((item) => item.id);
-    if (localIds.some((id) => controllers.current.has(id))) {
+    if (localIds.some((id) => controllers.current.has(id) || saves.current.has(id))) {
       setError("Wait for workspace runs to finish before deleting.");
       return false;
     }
@@ -776,8 +852,10 @@ export function useHarness() {
       // never send a project path to the destructive endpoint.
       const workspaceId = workspaceIds.get(path) ?? (await registerWorkspace(path)).id;
       const deleted = new Set([...localIds, ...await deleteWorkspace(workspaceId)]);
+      deletedWorkspaces.current.add(path);
       const remaining = sessions.filter((item) => !deleted.has(item.id));
       setSessions((previous) => previous.filter((item) => !deleted.has(item.id)));
+      setWorkspacePaths(previous => previous.filter(item => item !== path));
       setWorkspaceIds((previous) => {
         const next = new Map(previous);
         next.delete(path);
@@ -799,6 +877,17 @@ export function useHarness() {
 
   return {
     sessions,
+    workspacePaths,
+    cursors,
+    paging,
+    loadMore,
+    retry: () => {
+      const selection = failedSelections.current.get(activeId);
+      if (selection) { void changeSessionModel(activeId, selection.model, selection.provider); return; }
+      setError(null); setDiscovery(value => value + 1);
+    },
+    loadingSession,
+    saving,
     workspaceIds,
     rememberWorkspace,
     activeSession: sessions.find((s) => s.id === activeId),

@@ -1,14 +1,39 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown, ChevronRight, CirclePlus, Folder, Trash2,
+  ChevronDown, ChevronRight, CirclePlus, Folder, MoreHorizontal, Settings2, Trash2,
 } from "lucide-react";
 import { repoName } from "../config";
 import type { RunState, Session } from "../types";
+
+function RowActions({ label, actions }: {
+  label: string;
+  actions: { label: string; icon: typeof Trash2; onClick: () => void; disabled?: boolean; danger?: boolean }[];
+}) {
+  const id = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ top: 0, left: 0 });
+  return <>
+    <button type="button" className="icon-button row-actions-trigger" aria-label={label}
+      title={label} popoverTarget={id} onClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        setPosition({ top: Math.min(rect.bottom + 4, window.innerHeight - 160), left: Math.min(rect.left, window.innerWidth - 230) });
+      }}><MoreHorizontal size={17} /></button>
+    <div id={id} ref={menu} popover="auto" className="row-actions-menu" style={position} aria-label={label}>
+      {actions.map(({ label: text, icon: Icon, onClick, disabled, danger }) =>
+        <button key={text} type="button" disabled={disabled} data-danger={danger}
+          onClick={() => { menu.current?.hidePopover(); onClick(); }}><Icon size={15} />{text}</button>)}
+    </div>
+  </>;
+}
 
 const UNGROUPED = "__ungrouped__";
 
 interface Props {
   sessions: Session[];
+  workspacePaths?: string[];
+  cursors?: Record<string, string | null>;
+  paging?: Record<string, boolean>;
+  onLoadMore?: (path: string) => void;
   activeSessionId?: string;
   runs: Record<string, RunState | undefined>;
   search: string;
@@ -17,6 +42,8 @@ interface Props {
   onSelect: (id: string) => void;
   onDelete: (session: Session) => void;
   onDeleteWorkspace: (path: string) => void;
+  onWorkspaceSettings: (path: string) => void;
+  onSessionSettings: (session: Session) => void;
   onNewChat: (workspace: string) => void;
   onToggle: (workspace: string) => void;
 }
@@ -47,8 +74,8 @@ function relativeTime(updatedAt: number, now: number) {
 }
 
 export function WorkspaceList({
-  sessions, activeSessionId, runs, search, collapsed, deleteDisabled,
-  onSelect, onDelete, onDeleteWorkspace, onNewChat, onToggle,
+  sessions, activeSessionId, runs, search, collapsed, deleteDisabled, workspacePaths = [], cursors = {}, paging = {}, onLoadMore,
+  onSelect, onDelete, onDeleteWorkspace, onWorkspaceSettings, onSessionSettings, onNewChat, onToggle,
 }: Props) {
   const [now, setNow] = useState(() => Date.now());
   const needle = search.trim().toLowerCase();
@@ -57,6 +84,7 @@ export function WorkspaceList({
   const { workspaces, ungrouped } = useMemo(() => {
     const byKey = new Map<string, WorkspaceGroup>();
     const loose: Session[] = [];
+    for (const key of workspacePaths) byKey.set(key, {key, name: repoName(key), sessions: [], latest: 0});
     for (const session of sessions) {
       if (needle && !session.title.toLowerCase().includes(needle)) continue;
       const key = session.workspace;
@@ -72,15 +100,13 @@ export function WorkspaceList({
       group.sessions.push(session);
       group.latest = Math.max(group.latest, session.updated_at);
     }
-    for (const group of byKey.values()) {
-      group.sessions.sort((a, b) => b.updated_at - a.updated_at);
-    }
+    // Keep the server’s stable creation-time pagination order.
     loose.sort((a, b) => b.updated_at - a.updated_at);
     return {
       workspaces: [...byKey.values()].sort((a, b) => b.latest - a.latest),
       ungrouped: loose,
     };
-  }, [needle, sessions]);
+  }, [needle, sessions, workspacePaths]);
 
   const activeSession = sessions.find((item) => item.id === activeSessionId);
   const activeGroup = activeSession?.workspace;
@@ -112,21 +138,15 @@ export function WorkspaceList({
             {relativeTime(chat.updated_at, now)}
           </span>
         </button>
-        <button
-          type="button"
-          className="icon-button workspace-session-delete"
-          aria-label={`Delete chat: ${title}`}
-          title={running ? "Wait for the run to finish" : "Delete chat"}
-          disabled={running || Boolean(deleteDisabled)}
-          onClick={() => onDelete(chat)}
-        >
-          <Trash2 size={13} />
-        </button>
+        <RowActions label={`Session actions: ${title}`} actions={[
+          { label: "Session settings", icon: Settings2, onClick: () => onSessionSettings(chat), disabled: !chat.workspace },
+          { label: "Delete session", icon: Trash2, onClick: () => onDelete(chat), disabled: running || Boolean(deleteDisabled), danger: true },
+        ]} />
       </div>
     );
   }
 
-  if (!sessions.length) return <p className="sidebar-empty">No chats yet</p>;
+  if (!sessions.length && !workspacePaths.length) return <p className="sidebar-empty">No chats yet</p>;
   if (!workspaces.length && !ungrouped.length) {
     return <p className="sidebar-empty">No matching chats.</p>;
   }
@@ -148,29 +168,20 @@ export function WorkspaceList({
                 {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 <span className="workspace-group-name">{group.name}</span>
               </button>
-              <button
-                type="button"
-                className="icon-button workspace-group-action"
-                aria-label={`New chat in ${group.name}`}
-                title={`New chat in ${group.name}`}
-                onClick={() => onNewChat(group.key)}
-              >
-                <CirclePlus size={16} />
-              </button>
-              <button
-                type="button"
-                className="icon-button workspace-group-action"
-                aria-label={`Delete workspace: ${group.name}`}
-                title={`Delete workspace: ${group.name}`}
-                disabled={Boolean(deleteDisabled) || group.sessions.some((chat) => Boolean(runs[chat.id]))}
-                onClick={() => onDeleteWorkspace(group.key)}
-              >
-                <Trash2 size={15} />
-              </button>
+              <RowActions label={`Workspace actions: ${group.name}`} actions={[
+                { label: "New session", icon: CirclePlus, onClick: () => onNewChat(group.key) },
+                { label: "Workspace settings", icon: Settings2, onClick: () => onWorkspaceSettings(group.key) },
+                { label: "Delete workspace", icon: Trash2, onClick: () => onDeleteWorkspace(group.key),
+                  disabled: Boolean(deleteDisabled) || group.sessions.some(chat => Boolean(runs[chat.id])), danger: true },
+              ]} />
             </div>
             {open && (
               <div className="workspace-session-list workspace-session-thread">
                 {group.sessions.map(renderSession)}
+                {!group.sessions.length && <p className="sidebar-empty">No conversations yet</p>}
+                {cursors[group.key] && <button className="secondary-button" disabled={paging[group.key]} onClick={() => onLoadMore?.(group.key)}>
+                  {paging[group.key] ? "Loading…" : "Load more"}
+                </button>}
               </div>
             )}
           </section>

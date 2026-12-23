@@ -87,7 +87,7 @@ def test_delete_settings_only_workspace_without_sessions(tmp_path, project_state
         assert registration.status_code == 200
         identifier = registration.json()["id"]
         directory = app.state.sessions.data_root / "workspaces" / identifier
-        assert sorted(path.name for path in directory.iterdir()) == ["settings.json"]
+        assert sorted(path.name for path in directory.iterdir()) == ["settings.json", "workspace.json"]
         if project_state == "moved":
             workspace.rename(tmp_path / "moved")
         elif project_state == "missing":
