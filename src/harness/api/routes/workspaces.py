@@ -1,6 +1,11 @@
 """Workspace registration, settings, and app-owned data management."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import base64
+import binascii
+import json
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from harness.api.deps import get_session_store
@@ -25,6 +30,35 @@ class RegisterWorkspaceRequest(BaseModel):
 class RegisteredWorkspace(WorkspaceInspection):
     id: str
     settings: WorkspaceSettings
+
+
+class SessionSummary(BaseModel):
+    id: str = Field(description="Stable session identifier.")
+    title: str = Field(description="First-user-message title, or New conversation before a user message.")
+    created_at: datetime = Field(description="Immutable session creation time.")
+    updated_at: datetime = Field(description="Time of the latest saved session activity.")
+
+
+class WorkspaceSessionPage(BaseModel):
+    items: list[SessionSummary] = Field(description="Lightweight session summaries; transcript messages are not loaded.")
+    next_cursor: str | None = Field(description="Opaque cursor for the next page, or null when finished.")
+
+
+def _encode_cursor(item: SessionSummary) -> str:
+    payload = json.dumps([item.created_at.isoformat(), item.id], separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(payload).decode().rstrip("=")
+
+
+def _decode_cursor(value: str) -> tuple[datetime, str]:
+    try:
+        payload = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+        created_at, session_id = json.loads(payload)
+        timestamp = datetime.fromisoformat(created_at)
+        if timestamp.tzinfo is None or not isinstance(session_id, str) or not session_id:
+            raise ValueError
+        return timestamp, session_id
+    except (binascii.Error, ValueError, TypeError, json.JSONDecodeError):
+        raise HTTPException(400, "Invalid session cursor.") from None
 
 
 @router.post("", response_model=RegisteredWorkspace)
@@ -56,6 +90,56 @@ def get_workspace_settings(
         raise HTTPException(404, "Workspace not found.") from None
     except WorkspaceSettingsError as exc:
         raise HTTPException(500, detail=str(exc)) from exc
+
+
+@router.get(
+    "/{workspace_id}/sessions", response_model=WorkspaceSessionPage,
+    summary="List workspace sessions",
+    description=(
+        "Returns lightweight metadata only, ordered by created_at descending and then id descending. "
+        "The opaque cursor continues that order without overlap. Missing legacy titles use New conversation; "
+        "malformed or incomplete session metadata is skipped."
+    ),
+    responses={400: {"description": "Invalid cursor."}, 404: {"description": "Workspace not found."}},
+)
+def list_workspace_sessions(
+    workspace_id: str,
+    limit: int = Query(default=20, ge=1, le=100, description="Page size, from 1 to 100."),
+    cursor: str | None = Query(default=None, max_length=1024,
+                               description="Opaque next_cursor returned by the previous page."),
+    store: SessionRepository = Depends(get_session_store),
+) -> WorkspaceSessionPage:
+    """List lightweight session metadata with stable created-time pagination."""
+    try:
+        WorkspaceSettingsStore(store.data_root).load_by_id(workspace_id)
+        metadata = store.workspace_session_metadata(workspace_id)
+    except WorkspaceSettingsNotFoundError:
+        raise HTTPException(404, "Workspace not found.") from None
+    except (WorkspaceSettingsError, OSError, ValueError) as exc:
+        raise HTTPException(500, detail=str(exc)) from exc
+
+    summaries = []
+    for value in metadata:
+        try:
+            created_at = datetime.fromisoformat(value["created_at"])
+            updated_at = datetime.fromisoformat(value["updated_at"])
+            if created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            if updated_at.tzinfo is None:
+                updated_at = updated_at.replace(tzinfo=timezone.utc)
+            summaries.append(SessionSummary(
+                id=value["session_id"], title=value.get("title") or "New conversation",
+                created_at=created_at, updated_at=updated_at,
+            ))
+        except (KeyError, ValueError, TypeError):
+            continue
+    summaries.sort(key=lambda item: (item.created_at, item.id), reverse=True)
+    if cursor:
+        boundary = _decode_cursor(cursor)
+        summaries = [item for item in summaries if (item.created_at, item.id) < boundary]
+    page = summaries[:limit]
+    next_cursor = _encode_cursor(page[-1]) if len(summaries) > limit and page else None
+    return WorkspaceSessionPage(items=page, next_cursor=next_cursor)
 
 
 @router.put("/{workspace_id}/settings", response_model=WorkspaceSettings)

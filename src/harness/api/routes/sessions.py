@@ -13,7 +13,6 @@ from harness.api.schemas.sessions import (
     CompactSessionResponse,
     CreateMessageRequest,
     CreateSessionRequest,
-    UpdateSessionRequest,
 )
 from harness.api.services.session_creation import SessionCreationService
 from harness.api.services.session_execution import SessionExecutionService
@@ -25,6 +24,7 @@ from harness.api.local import require_local_settings_write
 from harness.tools import ToolRegistry
 from harness.api.store import SessionInUseError, SessionRepository
 from harness.types import Session
+from harness.providers.registry import provider_registry
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 session_creation_service = SessionCreationService()
@@ -72,6 +72,13 @@ class _SessionEventStream(StreamingResponse):
     response_model=Session,
     response_model_exclude={"context"},
     status_code=status.HTTP_201_CREATED,
+    summary="Create a session in a workspace",
+    description=(
+        "Accepts a registered workspace_id and generates a new session ID. The transcript, settings.json, "
+        "metadata, and artifacts are stored in the application data directory under that workspace namespace. "
+        "Creation does not select a provider or model."
+    ),
+    responses={404: {"description": "Workspace not found."}},
 )
 def create_session(
     body: CreateSessionRequest,
@@ -86,7 +93,11 @@ def create_session(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
-@router.get("/{session_id}/settings", response_model=SessionSettingsResponse, response_model_exclude_unset=True)
+@router.get(
+    "/{session_id}/settings", response_model=SessionSettingsResponse, response_model_exclude_unset=True,
+    summary="Read saved session overrides",
+    description="Returns the authoritative session settings document and its merged workspace defaults. Empty overrides mean no explicit provider/model selection.",
+)
 def get_session_settings(
     session_id: str, store: SessionRepository = Depends(get_session_store),
 ) -> SessionSettingsResponse:
@@ -108,32 +119,70 @@ def get_session_settings(
         raise HTTPException(500, str(exc)) from exc
 
 
-@router.put("/{session_id}/settings", response_model=SessionSettings, response_model_exclude_unset=True)
+@router.put(
+    "/{session_id}/settings", response_model=SessionSettings, response_model_exclude_unset=True,
+    summary="Replace session settings",
+    description=(
+        "Replaces the full session override document. Omitted fields are cleared. "
+        "Provider and model must be supplied together; omitting both clears the explicit selection. "
+        "Credentials are application-level and are not accepted here. Changes are rejected during an active run."
+    ),
+    responses={403: {"description": "Settings writes require local access."},
+               404: {"description": "Session not found."},
+               409: {"description": "A run is in progress."},
+               422: {"description": "Invalid settings or incomplete provider/model selection."}},
+)
 def update_session_settings(session_id: str, body: SessionSettings, request: Request,
                             store: SessionRepository = Depends(get_session_store)) -> SessionSettings:
     require_local_settings_write(request)
     try:
-        transcript = store.open_transcript(session_id)
-        settings_store = SessionSettingsStore(store.data_root)
-        current = settings_store.load(transcript)
-        candidate = body.model_dump(exclude_unset=True, exclude_none=True)
-        previous = current.model_dump(exclude_unset=True, exclude_none=True)
-        catalog = ToolRegistry.builtin_tool_names()
-        unknown = set(candidate.get("disabled_tools", [])) - catalog - set(previous.get("disabled_tools", []))
-        old_approval = (previous.get("tool_approval") or {}).get("tools", [])
-        new_approval = (candidate.get("tool_approval") or {}).get("tools", [])
-        unknown |= set(new_approval) - catalog - set(old_approval)
-        if unknown:
-            raise HTTPException(422, detail=f"Unknown tool names: {', '.join(sorted(unknown))}")
-        settings_store.save(transcript, body)
-        return settings_store.load(transcript)
+        with store.settings_update(session_id):
+            transcript = store.open_transcript(session_id)
+            settings_store = SessionSettingsStore(store.data_root)
+            current = settings_store.load(transcript)
+            candidate = body.model_dump(exclude_unset=True, exclude_none=True)
+            if ("provider" in candidate) != ("model" in candidate):
+                raise HTTPException(422, "provider and model must be selected together.")
+            if "model" in candidate:
+                if not candidate["model"].strip():
+                    raise HTTPException(422, "model must not be blank")
+                try:
+                    candidate["model"] = provider_registry.normalize_model_id(candidate["provider"], candidate["model"].strip())
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+            previous = current.model_dump(exclude_unset=True, exclude_none=True)
+            catalog = ToolRegistry.builtin_tool_names()
+            unknown = set(candidate.get("disabled_tools", [])) - catalog - set(previous.get("disabled_tools", []))
+            old_approval = (previous.get("tool_approval") or {}).get("tools", [])
+            new_approval = (candidate.get("tool_approval") or {}).get("tools", [])
+            unknown |= set(new_approval) - catalog - set(old_approval)
+            if unknown:
+                raise HTTPException(422, detail=f"Unknown tool names: {', '.join(sorted(unknown))}")
+            settings_store.save(transcript, SessionSettings.model_validate(candidate))
+            saved = settings_store.load(transcript)
+            if (previous.get("provider"), previous.get("model")) != (candidate.get("provider"), candidate.get("model")):
+                # Keep selection changes, including clearing selection, in the event history.
+                session = store.get(session_id)
+                if session is not None:
+                    session.provider = candidate.get("provider")
+                    session.model = candidate.get("model")
+                    session.context = None
+                    session.touch()
+                    store.save(session)
+            return saved
     except LookupError:
         raise HTTPException(404, f"session not found: {session_id}") from None
+    except SessionInUseError:
+        raise HTTPException(409, detail={"error": "run_in_progress"}) from None
     except WorkspaceSettingsError as exc:
         raise HTTPException(500, str(exc)) from exc
 
 
-@router.get("/{session_id}", response_model=Session)
+@router.get(
+    "/{session_id}", response_model=Session,
+    summary="Read a session conversation",
+    description="Returns the session transcript and current selection projected from settings.json. Read /settings for saved overrides and effective workspace defaults.",
+)
 def get_session(
     session_id: str,
     store: SessionRepository = Depends(get_session_store),
@@ -145,63 +194,50 @@ def get_session(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"session not found: {session_id}",
         )
-    return session
-
-
-@router.patch("/{session_id}", response_model=Session)
-def update_session(
-    session_id: str,
-    body: UpdateSessionRequest,
-    store: SessionRepository = Depends(get_session_store),
-) -> Session:
-    """Select the model used for the session's subsequent queries."""
-    model = body.model.strip()
-    if not model:
-        raise HTTPException(status_code=422, detail="model must not be blank")
     try:
-        session = store.update_model(session_id, model, body.provider)
-    except ValueError as exc:
-        raise HTTPException(422, detail=str(exc)) from exc
-    except SessionInUseError:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"error": "run_in_progress"},
-        ) from None
-    if session is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"session not found: {session_id}",
-        )
+        selected = SessionSettingsStore(store.data_root).load(store.open_transcript(session_id))
+    except WorkspaceSettingsError as exc:
+        raise HTTPException(500, str(exc)) from exc
+    session.provider, session.model = selected.provider, selected.model
     return session
 
 
-@router.delete("/{session_id}/messages", response_model=Session)
+@router.delete(
+    "/{session_id}/messages", response_model=Session,
+    summary="Clear conversation history",
+    description=(
+        "Resets events.jsonl to the session start event, clears context and token counters, "
+        "and retains the session ID, title, workspace, and settings.json. Returns 409 during a run."
+    ),
+    responses={404: {"description": "Session not found."}, 409: {"description": "A run is in progress."}},
+)
 def delete_session_messages(
     session_id: str,
     store: SessionRepository = Depends(get_session_store),
 ) -> Session:
-    """Delete a session's messages and transcript while retaining the session."""
+    """Clear conversation history while retaining the session and its settings."""
     try:
         session = store.clear_history(session_id)
     except SessionInUseError:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"error": "run_in_progress"},
-        ) from None
+        raise HTTPException(status_code=409, detail={"error": "run_in_progress"}) from None
     except (OSError, ValueError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"error": "transcript_clear_failed", "message": str(exc)},
-        ) from exc
+        raise HTTPException(status_code=500, detail={"error": "transcript_clear_failed", "message": str(exc)}) from exc
     if session is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"session not found: {session_id}",
-        )
+        raise HTTPException(status_code=404, detail=f"session not found: {session_id}")
     return session
 
 
-@router.post("/{session_id}/compact", response_model=CompactSessionResponse)
+@router.post(
+    "/{session_id}/compact", response_model=CompactSessionResponse,
+    summary="Compact session history",
+    description=(
+        "Summarizes a completed conversation prefix using the session's saved provider/model selection, "
+        "updates context state, and returns before/after prompt measurements. Requires a saved selection "
+        "and returns 409 if another run is active."
+    ),
+    responses={404: {"description": "Session not found."}, 409: {"description": "A run is in progress."},
+               422: {"description": "A provider/model selection is required or no prefix fits."}},
+)
 def compact_session(
     session_id: str, store: SessionRepository = Depends(get_session_store),
 ) -> CompactSessionResponse:
@@ -209,7 +245,12 @@ def compact_session(
     return session_execution_service.compact(session_id, store)
 
 
-@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{session_id}", status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a session and all its data",
+    description="Removes the session directory, including events.jsonl, settings.json, metadata, and stored artifacts. Returns 409 during a run.",
+    responses={404: {"description": "Session not found."}, 409: {"description": "A run is in progress."}},
+)
 def delete_session(
     session_id: str,
     store: SessionRepository = Depends(get_session_store),
@@ -233,11 +274,18 @@ def delete_session(
 @router.post(
     "/{session_id}/messages",
     response_class=StreamingResponse,
+    summary="Run a session message",
+    description=(
+        "Appends a user message and streams run events. The session must have a saved provider/model selection, "
+        "unless this request supplies a complete run-only override; per-message provider/model fields never persist. "
+        "The run_started event records the provider/model actually used."
+    ),
     responses={
         200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}},
         400: {"description": "Empty message content"},
         404: {"description": "Session or selected skill was not found"},
         409: {"description": "Session already has a run in progress"},
+        422: {"description": "A provider/model selection is required."},
         502: {"description": "Saved provider credentials could not be read"},
     },
 )

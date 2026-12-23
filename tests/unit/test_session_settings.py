@@ -135,7 +135,8 @@ def test_execution_uses_session_overrides(client, tmp_path, monkeypatch, endpoin
 
     _, sid = setup_session(client, tmp_path)
     value = {"agent": {"max_steps": 3, "max_run_seconds": 7.5},
-             "disabled_tools": ["read_files"], "tool_approval": {"mode": "never"}}
+             "disabled_tools": ["read_files"], "tool_approval": {"mode": "never"},
+             "provider": "openrouter", "model": "example/model:free"}
     assert client.put(f"/sessions/{sid}/settings", json=value).status_code == 200
     captured = {}
 
@@ -161,3 +162,81 @@ def test_execution_uses_session_overrides(client, tmp_path, monkeypatch, endpoin
     if endpoint == "messages":
         assert "event: done" in response.text
         assert captured["approval"] is None
+        records = [json.loads(line) for line in client.app.state.sessions.open_transcript(sid).path.read_text().splitlines()]
+        started = next(record for record in records if record["type"] == "run_started")
+        assert (started["payload"]["provider"], started["payload"]["model"]) == (
+            "openrouter", "example/model:free",
+        )
+
+
+def test_model_selection_is_saved_in_settings_and_cleared_by_replacement(client, tmp_path):
+    from harness.settings.session import SessionSettingsStore
+
+    _, sid = setup_session(client, tmp_path)
+    url = f"/sessions/{sid}/settings"
+    response = client.put(url, json={"provider": "openrouter", "model": "example/model:free"})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"provider": "openrouter", "model": "example/model:free"}
+    transcript = client.app.state.sessions.open_transcript(sid)
+    saved = SessionSettingsStore(client.app.state.sessions.data_root).load(transcript)
+    assert (saved.provider, saved.model) == ("openrouter", "example/model:free")
+    assert client.put(url, json={}).json() == {}
+    assert SessionSettingsStore(client.app.state.sessions.data_root).load(transcript).provider is None
+    records = [json.loads(line) for line in transcript.path.read_text().splitlines()]
+    selections = [record["payload"] for record in records if record["type"] == "session_updated"]
+    assert any(item.get("provider") == "openrouter" and item.get("model") == "example/model:free" for item in selections)
+    assert any(item.get("provider") is None and item.get("model") is None for item in selections)
+    current = client.get(f"/sessions/{sid}").json()
+    assert (current["provider"], current["model"]) == (None, None)
+
+
+def test_model_and_provider_must_be_selected_together(client, tmp_path):
+    _, sid = setup_session(client, tmp_path)
+    url = f"/sessions/{sid}/settings"
+    assert client.put(url, json={"model": "example/model:free"}).status_code == 422
+    assert client.put(url, json={"provider": "openrouter"}).status_code == 422
+
+
+def test_run_requires_selection_unless_overridden(client, tmp_path):
+    _, sid = setup_session(client, tmp_path)
+    response = client.post(f"/sessions/{sid}/messages", json={"content": "hello"})
+    assert response.status_code == 422
+
+
+def test_per_message_model_override_is_run_only(client, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    _, sid = setup_session(client, tmp_path)
+    assert client.put(f"/sessions/{sid}/settings", json={
+        "provider": "openrouter", "model": "example/model:free",
+    }).status_code == 200
+    monkeypatch.setattr(
+        "harness.api.services.session_execution.build_runtime_for_session",
+        lambda session, **kwargs: (
+            SimpleNamespace(advance=lambda *args, **kw: None, last_run_usage=None,
+                            wait_for_idle=lambda: None, is_idle=lambda: True),
+            SimpleNamespace(close=lambda: None), None,
+        ),
+    )
+    response = client.post(f"/sessions/{sid}/messages", json={
+        "content": "hello", "provider": "deepseek", "model": "deepseek-v4-pro",
+    })
+    assert response.status_code == 200
+    saved = client.get(f"/sessions/{sid}/settings").json()["overrides"]
+    assert (saved["provider"], saved["model"]) == ("openrouter", "example/model:free")
+    events = [json.loads(line) for line in client.app.state.sessions.open_transcript(sid).path.read_text().splitlines()]
+    started = next(record for record in events if record["type"] == "run_started")
+    assert (started["payload"]["provider"], started["payload"]["model"]) == (
+        "deepseek", "deepseek-v4-pro",
+    )
+
+
+def test_settings_put_rejected_while_run_is_active(client, tmp_path):
+    _, sid = setup_session(client, tmp_path)
+    assert client.app.state.sessions.reserve_run(sid)
+    response = client.put(f"/sessions/{sid}/settings", json={
+        "provider": "openrouter", "model": "example/model:free",
+    })
+    client.app.state.sessions.release_run(sid)
+    assert response.status_code == 409
+    assert client.get(f"/sessions/{sid}/settings").json()["overrides"] == {}

@@ -140,18 +140,21 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
         def use_fixture(self, **kwargs):
             original_init(self, client=upstream, **kwargs)
         monkeypatch.setattr(adapter, "__init__", use_fixture)
-        with TestClient(create_app()) as client:
+        with TestClient(create_app(), base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
             created = client.post("/sessions", json={"workspace_id": WorkspaceSettingsStore(client.app.state.sessions.data_root).register(sample_workspace)[0]})
             assert created.status_code == 201, created.text
             path = "/sessions/" + created.json()["id"]
-            assert client.patch(path, json={"provider": adapter.provider, "model": model}).status_code == 200
+            assert client.put(f"{path}/settings", json={
+                "provider": adapter.provider, "model": model,
+                "tool_approval": {"mode": "never", "tools": []},
+            }).status_code == 200
             response = client.post(f"{path}/messages", json={"content": "Echo both values."})
             assert '"delta": "All "' in response.text
             assert response.text.count('event: thinking\ndata: {"delta": "visible thinking"}') == 2
             assert "opaque replay" not in response.text
             assert executed == ["first", "second"]
             assert [item["tool_call_id"] for item in requests[1]["messages"] if item["role"] == "tool"] == ["one", "two"]
-        with TestClient(create_app()) as client:
+        with TestClient(create_app(), base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
             public = client.get(path).json()
             assert public["input_tokens"] == 54
             assert public["output_tokens"] == 10
@@ -159,7 +162,7 @@ def test_cloud_tool_loop_and_private_continuation_survive_restart(monkeypatch, t
             assert public["context"]["count_source"] == "provider_reported_usage"
             assert "visible thinking" not in json.dumps(public)
             assert "opaque replay" not in json.dumps(public)
-            assert client.patch(path, json={"provider": adapter.provider, "model": model}).status_code == 200
+            assert client.put(f"{path}/settings", json={"provider": adapter.provider, "model": model}).status_code == 200
             response = client.post(f"{path}/messages", json={"content": "Continue."})
             assert '"status": "ok"' in response.text
             replayed = [item for item in requests[2]["messages"] if item["role"] == "assistant"]

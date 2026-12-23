@@ -71,9 +71,7 @@ def test_turn_uses_saved_limits(settings_file, monkeypatch, sample_workspace, tm
         def register(workspace):
             response = client.post("/workspaces", json={"path": str(workspace)})
             assert response.status_code == 200
-            sid = response.json()["id"]
-            assert client.patch(f"/sessions/{sid}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
-            return sid
+            return response.json()["id"]
 
         def set_limits(workspace_id, steps, seconds):
             url = f"/workspaces/{workspace_id}/settings"
@@ -85,7 +83,7 @@ def test_turn_uses_saved_limits(settings_file, monkeypatch, sample_workspace, tm
             response = client.post("/sessions", json={"workspace_id": WorkspaceSettingsStore(client.app.state.sessions.data_root).register(workspace)[0]})
             assert response.status_code == 201
             sid = response.json()["id"]
-            assert client.patch(f"/sessions/{sid}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
+            assert client.put(f"/sessions/{sid}/settings", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
             return sid
 
         workspace_id = register(sample_workspace)

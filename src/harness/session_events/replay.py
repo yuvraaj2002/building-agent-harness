@@ -63,6 +63,8 @@ def _apply_event(session: Session, event: SessionEvent) -> None:
         metadata = Session.model_validate(updated)
         session.provider = metadata.provider
         session.model = metadata.model
+        session.title = metadata.title
+        session.title_generated = metadata.title_generated
         session.context = metadata.context
         session.input_tokens = metadata.input_tokens
         session.output_tokens = metadata.output_tokens

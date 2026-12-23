@@ -14,6 +14,8 @@ class Session(BaseModel):
     """Running conversation the harness advances turn by turn."""
 
     id: str = Field(description="Stable session identifier.")
+    title: str = Field(default="New conversation", min_length=1, max_length=120)
+    title_generated: bool = False
     messages: list[Message] = Field(
         default_factory=list,
         description="Ordered conversation history for this session.",

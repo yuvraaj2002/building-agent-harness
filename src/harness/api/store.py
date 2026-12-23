@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
+from contextlib import contextmanager
 import threading
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4, uuid7
 
@@ -11,6 +15,7 @@ from harness.providers.registry import DEFAULT_PROVIDER, provider_registry
 from harness.session_events.events import RuntimeEvent, SessionEvent, SessionEventHandler, SessionEventType
 from harness.session_events.replay import replay_session
 from harness.session_events.transcript import Transcript, TranscriptStore
+from harness.session_events.transcript_store import check_storage_directory
 from harness.types import Session
 from harness.types.steer import PendingSteer
 
@@ -32,7 +37,7 @@ class SessionRepository:
         self.transcripts = transcripts
         self.data_root = transcripts.data_root
         self.approvals = ApprovalBroker()
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._busy: dict[str, _ActiveRun | None] = {}
 
     def close(self) -> None:
@@ -165,6 +170,50 @@ class SessionRepository:
                 raise LookupError(session_id)
             return transcript
 
+    def workspace_session_metadata(self, workspace_id: str) -> list[dict]:
+        """Return lightweight summaries from valid session metadata files."""
+        result = []
+        for session_id in self.transcripts.workspace_session_ids(workspace_id):
+            transcript = Transcript(
+                self.data_root / "workspaces" / workspace_id / "sessions" / session_id / "events.jsonl",
+            )
+            try:
+                for directory in (
+                    self.data_root, self.data_root / "workspaces",
+                    self.data_root / "workspaces" / workspace_id,
+                    transcript.path.parent.parent, transcript.path.parent,
+                ):
+                    check_storage_directory(directory)
+                if not stat.S_ISREG(transcript.path.lstat().st_mode):
+                    continue
+                metadata = self.transcripts.read_metadata(transcript)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if not metadata:
+                # Legacy sessions without meta.json use the first event timestamp
+                # and transcript mtime; listing still reads only one event line.
+                try:
+                    fd = os.open(transcript.path, os.O_RDONLY | os.O_NOFOLLOW)
+                    with os.fdopen(fd, encoding="utf-8") as stream:
+                        first_line = stream.readline(65537)
+                    if len(first_line) > 65536:
+                        continue
+                    first = json.loads(first_line)
+                    created = first.get("timestamp")
+                    if not isinstance(created, str):
+                        continue
+                    updated = datetime.fromtimestamp(transcript.path.stat().st_mtime, timezone.utc).isoformat()
+                    metadata = {
+                        "session_id": session_id, "title": "New conversation",
+                        "created_at": created, "updated_at": updated,
+                    }
+                except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                    continue
+            if metadata.get("session_id") != session_id:
+                continue
+            result.append(metadata)
+        return result
+
     def delete(self, session_id: str) -> bool:
         with self._lock:
             self._ensure_idle(session_id)
@@ -201,6 +250,7 @@ class SessionRepository:
                 type=SessionEventType.SESSION_STARTED, session_id=session.id,
                 payload=self._header(session),
             ))
+            self.transcripts.write_metadata(transcript, self._header(session))
             return session
 
     def update_model(self, session_id: str, model: str, provider: str | None = None) -> Session | None:
@@ -224,27 +274,38 @@ class SessionRepository:
         event = RuntimeEvent(
             type=SessionEventType.SESSION_UPDATED,
             data=session.model_dump(
-                mode="json", include={"provider", "model", "context", "input_tokens", "output_tokens", "updated_at"},
+                mode="json", include={"title", "title_generated", "provider", "model", "context", "input_tokens", "output_tokens", "updated_at"},
             ),
         )
         if handler is not None:
             handler.emit(event)
+            self.transcripts.write_metadata(handler.transcript, self._header(session))
             return
         with self._lock:
             transcript = self.transcripts.find_session(session.id)
             if transcript is None:
                 raise LookupError(session.id)
             SessionEventHandler(transcript, session_id=session.id).emit(event)
+            self.transcripts.write_metadata(transcript, self._header(session))
 
     def _ensure_idle(self, session_id: str) -> None:
         if session_id in self._busy:
             raise SessionInUseError(session_id)
 
+    @contextmanager
+    def settings_update(self, session_id: str):
+        """Serialize settings writes against runs and model metadata changes."""
+        with self._lock:
+            self._ensure_idle(session_id)
+            if self.transcripts.find_session(session_id) is None:
+                raise LookupError(session_id)
+            yield
+
     @staticmethod
     def _header(session: Session) -> dict:
         return {
             **session.model_dump(
-                mode="json", include={"provider", "model", "workspace", "created_at", "updated_at"},
+                mode="json", include={"title", "title_generated", "provider", "model", "workspace", "created_at", "updated_at"},
             ),
             "session_id": session.id,
         }

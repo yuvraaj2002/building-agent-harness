@@ -9,6 +9,7 @@ from tempfile import NamedTemporaryFile
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+from typing import Literal
 
 from harness.session_events.transcript_store import check_storage_directory
 from harness.settings.workspace import ToolApprovalPolicy, WorkspaceSettings, WorkspaceSettingsError
@@ -37,12 +38,25 @@ class SessionAgentSettings(BaseModel):
 
 
 class SessionSettings(BaseModel):
+    """Full persisted session override document; provider and model are a pair.
+
+    Requests replace this document. Credentials are application-level and are
+    rejected as unknown fields.
+    """
+
     model_config = ConfigDict(extra="forbid", strict=True)
     agent: SessionAgentSettings | None = None
     disabled_tools: list[_ToolName] | None = None
     tool_approval: ToolApprovalPolicy | None = None
+    provider: Literal["openrouter", "deepseek", "groq", "ollama"] | None = Field(
+        default=None, description="Explicit provider selection. Set with model; omit both to clear the selection.",
+    )
+    model: str | None = Field(
+        default=None, min_length=1, max_length=200,
+        description="Explicit model ID for provider. Set with provider; omit both to clear the selection.",
+    )
 
-    @field_validator("agent", "disabled_tools", "tool_approval", mode="before")
+    @field_validator("agent", "disabled_tools", "tool_approval", "provider", "model", mode="before")
     @classmethod
     def _no_null(cls, value):
         if value is None:

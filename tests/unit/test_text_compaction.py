@@ -148,19 +148,19 @@ def test_text_compaction_endpoint_persists_summary_and_continues(monkeypatch, tm
             original_init(self, client=upstream, **kwargs)
 
         monkeypatch.setattr(DeepSeekAdapter, "__init__", init)
-        with TestClient(create_app()) as client:
+        with TestClient(create_app(), base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
             created = client.post("/sessions", json={
                 "workspace_id": WorkspaceSettingsStore(client.app.state.sessions.data_root).register(sample_workspace)[0],
             })
             assert created.status_code == 201
-            assert client.patch(f"/sessions/{created.json()['id']}", json={"provider": "deepseek", "model": "deepseek-flash"}).status_code == 200
+            assert client.put(f"/sessions/{created.json()['id']}/settings", json={"provider": "deepseek", "model": "deepseek-flash"}).status_code == 200
             route = f'/sessions/{created.json()["id"]}'
             response = client.post(f"{route}/messages", json={"content": "Fix the parser"})
             assert '"status": "ok"' in response.text
             compacted = client.post(f"{route}/compact")
             assert compacted.status_code == 200, compacted.text
             assert compacted.json()["summary"] == {"text": summary_text, "summarized_through_message_index": 1}
-        with TestClient(create_app()) as client:
+        with TestClient(create_app(), base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
             restored = client.get(route).json()
             assert restored["messages"][-1]["compaction_preview"].endswith(summary_text)
             response = client.post(f"{route}/messages", json={"content": "Continue"})

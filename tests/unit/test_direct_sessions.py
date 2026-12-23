@@ -36,7 +36,7 @@ def test_direct_session_reads_and_edits_live_workspace(tmp_path, has_git):
     source.write_text("local change\n")
 
     app = create_app()
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
         response = client.post("/sessions", json=session_payload(client, workspace))
         assert response.status_code == 201
         body = response.json()
@@ -44,7 +44,7 @@ def test_direct_session_reads_and_edits_live_workspace(tmp_path, has_git):
         if has_git:
             assert git(workspace, "worktree", "list", "--porcelain") == worktrees
 
-        assert client.patch(f"/sessions/{body['id']}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
+        assert client.put(f"/sessions/{body['id']}/settings", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
         session = app.state.sessions.get(body["id"])
         _, model, registry = build_runtime_for_session(session)
         try:

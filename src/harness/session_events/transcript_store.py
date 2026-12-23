@@ -162,6 +162,43 @@ class TranscriptStore:
             return None
         return Transcript(paths[0])
 
+    def read_metadata(self, transcript: Transcript) -> dict | None:
+        """Read lightweight session metadata without following app-data links."""
+        target = transcript.path.parent / "meta.json"
+        try:
+            check_storage_directory(target.parent)
+            mode = target.lstat().st_mode
+            if not stat.S_ISREG(mode):
+                return None
+            fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, encoding="utf-8") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    return None
+                raw = stream.read(65537)
+            if len(raw) > 65536:
+                return None
+            value = json.loads(raw)
+            return value if isinstance(value, dict) else None
+        except (OSError, ValueError, json.JSONDecodeError):
+            return None
+
+    def write_metadata(self, transcript: Transcript, value: dict) -> None:
+        """Atomically replace metadata for one existing session."""
+        target = transcript.path.parent / "meta.json"
+        check_storage_directory(target.parent)
+        try:
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent,
+                                    prefix=".meta-", delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump(value, stream, indent=2)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+        finally:
+            if "temporary" in locals():
+                temporary.unlink(missing_ok=True)
+
     def workspace_transcripts(self, workspace_root: str | Path) -> dict[str, Transcript]:
         """Find session transcripts for a workspace, even if its folder moved or disappeared."""
         sessions = self._sessions_directory(workspace_root)

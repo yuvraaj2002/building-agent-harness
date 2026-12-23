@@ -11,11 +11,14 @@ from harness.types.context import ContextSnapshot
 
 
 class CreateSessionRequest(BaseModel):
-    """Body for POST /sessions."""
+    """Request a new session in a registered workspace namespace."""
 
     model_config = ConfigDict(extra="forbid")
 
-    workspace_id: str = Field(min_length=1, max_length=128, description="Registered workspace ID.")
+    workspace_id: str = Field(
+        min_length=1, max_length=128,
+        description="Registered workspace ID. The API creates and returns the new session ID.",
+    )
 
 
 class CreateMessageRequest(BaseModel):
@@ -25,21 +28,15 @@ class CreateMessageRequest(BaseModel):
 
     content: str = Field(min_length=1, description="User prompt to append and run.")
     provider: Literal["openrouter", "deepseek", "groq", "ollama"] | None = Field(
-        default=None, description="Optional provider override for this turn.",
+        default=None, description="Optional run-only provider override. Never saved to session settings.",
     )
     model: str | None = Field(
-        default=None, min_length=1, max_length=200, description="Optional model override for this turn.",
+        default=None, min_length=1, max_length=200,
+        description="Optional run-only model override. Never saved to session settings.",
     )
     skill_names: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=3, description="Up to three skills to load for this turn.",
     )
-
-
-class UpdateSessionRequest(BaseModel):
-    """Body for PATCH /sessions/{session_id}."""
-
-    provider: Literal["openrouter", "deepseek", "groq", "ollama"] | None = None
-    model: str = Field(min_length=1, max_length=200, description="Model ID for the selected provider.")
 
 
 class CompactSessionResponse(BaseModel):

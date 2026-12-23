@@ -64,11 +64,11 @@ def test_steer_endpoint_accepts_one_message_for_the_active_run(monkeypatch, has_
         lambda *args, **kwargs: (AgentRuntime(model=model, registry=registry), model, registry),
     )
     app = create_app()
-    with TestClient(app) as client, ThreadPoolExecutor(max_workers=3) as pool:
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client, ThreadPoolExecutor(max_workers=3) as pool:
         session_id = client.post("/sessions", json=session_payload(sample_workspace, client)).json()["id"]
         other_id = client.post("/sessions", json=session_payload(sample_workspace, client)).json()["id"]
         path = f"/sessions/{session_id}"
-        assert client.patch(path, json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
+        assert client.put(f"{path}/settings", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
         WorkspaceSettingsStore(app.state.transcripts.data_root).save(sample_workspace, WorkspaceSettings())
         stream = pool.submit(client.post, f"{path}/messages", json={"content": "Start"})
         try:
@@ -203,7 +203,7 @@ def test_tool_approval_api_gates_exact_call_and_allows_run_to_continue(
         session = client.post("/sessions", json=session_payload(sample_workspace, client)).json()
         session_id = session["id"]
         other_id = client.post("/sessions", json=session_payload(sample_workspace, client)).json()["id"]
-        assert client.patch(f"/sessions/{session_id}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
+        assert client.put(f"/sessions/{session_id}/settings", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
         WorkspaceSettingsStore(app.state.transcripts.data_root).save(
             session["workspace"],
             WorkspaceSettings(tool_approval=ToolApprovalPolicy(mode="selected", tools=["gated"])),
@@ -317,7 +317,7 @@ def test_stream_disconnect_cancels_pending_approval(monkeypatch, sample_workspac
     with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
         session_id = client.post("/sessions", json=session_payload(sample_workspace, client)).json()["id"]
         assert client.post("/workspaces", json={"path": str(sample_workspace)}).status_code == 200
-        assert client.patch(f"/sessions/{session_id}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
+        assert client.put(f"/sessions/{session_id}/settings", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
         path = f"/sessions/{session_id}/messages"
         scope = {
             "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},
@@ -390,7 +390,7 @@ def test_create_session_reopens_from_only_jsonl(sample_workspace) -> None:
 def test_session_context_reports_saved_measurement_and_totals(sample_workspace) -> None:
     app = create_app()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
         created = client.post("/sessions", json=session_payload(sample_workspace, client)).json()
         url = f"/sessions/{created['id']}/context"
         empty = client.get(url)
@@ -399,12 +399,15 @@ def test_session_context_reports_saved_measurement_and_totals(sample_workspace) 
             "context_window": None,
             "cumulative_input_tokens": 0,
             "cumulative_output_tokens": 0,
-            "model": DEFAULT_MODEL,
+            "model": None,
             "compaction_suggested": None,
         }
 
         session = app.state.sessions.get(created["id"])
         assert session is not None
+        assert client.put(f"/sessions/{created['id']}/settings", json={
+            "provider": "openrouter", "model": DEFAULT_MODEL,
+        }).status_code == 200
         session.context = ContextSnapshot(
             model=DEFAULT_MODEL,
             context_window=1_000_000,
@@ -435,31 +438,29 @@ def test_session_context_reports_saved_measurement_and_totals(sample_workspace) 
 
 
 def test_explicit_session_selections_survive_other_session_creation(sample_workspace):
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
         payload = session_payload(sample_workspace, client)
         first = client.post("/sessions", json=payload)
         assert first.status_code == 201
         saved = first.json()
         assert (saved["provider"], saved["model"]) == (None, None)
-        selected = client.patch(f"/sessions/{saved['id']}", json={"provider": "openrouter", "model": "example/model:free"})
+        selected = client.put(f"/sessions/{saved['id']}/settings", json={"provider": "openrouter", "model": "example/model:free"})
         assert selected.status_code == 200
-        assert (selected.json()["provider"], selected.json()["model"]) == ("openrouter", "example/model:free")
+        assert selected.json() == {"provider": "openrouter", "model": "example/model:free"}
         second = client.post("/sessions", json=payload)
         assert second.status_code == 201
         assert (second.json()["provider"], second.json()["model"]) == (None, None)
         assert (client.get(f"/sessions/{saved['id']}").json()["provider"], client.get(f"/sessions/{saved['id']}").json()["model"]) == ("openrouter", "example/model:free")
-        assert client.patch(f"/sessions/{saved['id']}", json={"provider": "local", "model": DEFAULT_MODEL}).status_code == 422
+        assert client.patch(f"/sessions/{saved['id']}", json={"provider": "local", "model": DEFAULT_MODEL}).status_code == 405
 
 
 def test_current_session_model_switch_updates_that_session(sample_workspace):
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
         created = client.post("/sessions", json=session_payload(sample_workspace, client)).json()
-        assert client.patch(f"/sessions/{created['id']}", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
-        response = client.patch(f"/sessions/{created['id']}", json={"model": "deepseek-v4-pro"})
+        assert client.put(f"/sessions/{created['id']}/settings", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
+        response = client.put(f"/sessions/{created['id']}/settings", json={"provider": "deepseek", "model": "deepseek-v4-pro"})
         assert response.status_code == 200
-        assert (response.json()["id"], response.json()["provider"], response.json()["model"]) == (
-            created["id"], "deepseek", "deepseek-v4-pro",
-        )
+        assert response.json() == {"provider": "deepseek", "model": "deepseek-v4-pro"}
         assert client.get(f"/sessions/{created['id']}").json()["model"] == "deepseek-v4-pro"
 
 

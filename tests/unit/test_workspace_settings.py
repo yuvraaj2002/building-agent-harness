@@ -416,7 +416,7 @@ def _create_chat(client, workspace):
     assert response.status_code == 201
     url = f"/sessions/{response.json()['id']}"
     # Session creation no longer selects a provider; execution tests configure it.
-    configured = client.patch(url, json={"provider": "deepseek", "model": DEFAULT_MODEL})
+    configured = client.put(f"{url}/settings", json={"provider": "deepseek", "model": DEFAULT_MODEL})
     assert configured.status_code == 200, configured.text
     return url
 
@@ -481,7 +481,7 @@ def test_compaction_uses_policy_and_invalid_settings_fail_run_setup(sample_works
 
     monkeypatch.setattr(AgentRuntime, "compact_session", compact)
     app = create_app()
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
         chat = _create_chat(client, sample_workspace)
         path = app.state.sessions.open_transcript(chat.rsplit("/", 1)[1]).path.parents[2] / "settings.json"
         path.write_text('{"disabled_tools": ["apply_patch"]}')

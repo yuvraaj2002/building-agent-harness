@@ -40,6 +40,14 @@ def _load_workspace_settings(workspace: str | None, store: SessionRepository) ->
     return WorkspaceSettingsStore(store.data_root).load(Path(workspace))
 
 
+def _session_title(text: str) -> str:
+    normalized = " ".join(text.split())
+    if len(normalized) <= 80:
+        return normalized
+    boundary = normalized.rfind(" ", 0, 81)
+    return (normalized[:boundary] if boundary > 0 else normalized[:80]).rstrip()
+
+
 class SessionExecutionService:
     """Run inference and compaction for API sessions."""
 
@@ -66,16 +74,28 @@ class SessionExecutionService:
             session = store.get(session_id)
             assert session is not None
             defaults = _load_workspace_settings(session.workspace, store)
-            settings = SessionSettingsStore(store.data_root).load(store.open_transcript(session_id)).effective(defaults)
+            saved = SessionSettingsStore(store.data_root).load(store.open_transcript(session_id))
+            if saved.provider is None or saved.model is None:
+                raise HTTPException(422, "Select a provider and model before running this session.")
+            session.provider, session.model = saved.provider, saved.model
+            settings = saved.effective(defaults)
             runtime, model, _ = build_runtime_for_session(
                 session, max_steps=settings.agent.max_steps, max_run_seconds=settings.agent.max_run_seconds,
                 disabled_tools=tuple(settings.disabled_tools),
             )
-            handler = SessionEventHandler(store.open_transcript(session_id), session_id=session_id, run_id=str(uuid4()))
+            run_id = str(uuid4())
+            handler = SessionEventHandler(store.open_transcript(session_id), session_id=session_id, run_id=run_id)
+            handler.emit(RuntimeEvent(type=SessionEventType.RUN_STARTED, data={
+                "run_id": run_id, "session_id": session_id,
+                "provider": session.provider, "model": session.model,
+                "kind": "compaction",
+            }))
             result = runtime.compact_session(session, on_event=handler.emit)
             if result is None:
                 raise HTTPException(422, "No completed conversation prefix fits the compaction budget.")
             summary, before, after = result
+            session.touch()
+            store.save(session, handler=handler)
             return CompactSessionResponse(before=before, after=after, summary=summary, session=session)
         except (ContextCountingUnavailable, httpx.HTTPError) as exc:
             raise HTTPException(503, str(exc)) from exc
@@ -159,18 +179,17 @@ class SessionExecutionService:
             session = store.get(session_id)
             assert session is not None  # The run guard prevents deletion.
             turn_start = len(session.messages)
-            run_session = session
-            
-            # If provider and model are sent as per message overrides then use them
-            if body.provider is not None or body.model is not None:
-                provider = body.provider or session.provider
-                model_id = provider_registry.normalize_model_id(provider, (body.model or session.model or "").strip())
-                run_session = session.model_copy(update={"provider": provider, "model": model_id})
-            
             # Snapshot workspace settings before writing to the transcript.
-            settings = SessionSettingsStore(store.data_root).load(store.open_transcript(session_id)).effective(
+            saved_settings = SessionSettingsStore(store.data_root).load(store.open_transcript(session_id))
+            settings = saved_settings.effective(
                 _load_workspace_settings(session.workspace, store),
             )
+            provider = body.provider or saved_settings.provider
+            model_id = body.model or saved_settings.model
+            if provider is None or model_id is None:
+                raise HTTPException(422, "Select a provider and model before running this session.")
+            model_id = provider_registry.normalize_model_id(provider, model_id.strip())
+            run_session = session.model_copy(update={"provider": provider, "model": model_id})
             limits = settings.agent
             approval_policy = settings.tool_approval
             runtime, model, _registry = build_runtime_for_session(
@@ -184,7 +203,14 @@ class SessionExecutionService:
             handler.emit(RuntimeEvent(type=SessionEventType.USER_MESSAGE, data={
                 "message": message.model_dump(mode="json"), "message_index": len(session.messages),
             }))
+            first_user_message = not session.title_generated and not any(
+                message.role == RoleEnum.USER for message in session.messages
+            )
             session.append_message(message)
+            if first_user_message:
+                session.title = _session_title(text)
+                session.title_generated = True
+                store.save(session, handler=handler)
         except Exception as exc:
             try:
                 if handler is not None:
@@ -252,7 +278,10 @@ class SessionExecutionService:
             errors: list[BaseException] = []
             try:
                 store.start_steering(session_id, run_id)
-                handler.emit(RuntimeEvent(type=SessionEventType.RUN_STARTED, data={"run_id": run_id, "session_id": session_id}))
+                handler.emit(RuntimeEvent(type=SessionEventType.RUN_STARTED, data={
+                    "run_id": run_id, "session_id": session_id,
+                    "provider": run_session.provider, "model": run_session.model,
+                }))
                 approval_options = (
                     {"approve_tool": approve_tool}
                     if approval_policy.mode == "always" or (
