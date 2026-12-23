@@ -271,15 +271,18 @@ a { color: var(--accent); }
   font-size: var(--text-control);
   text-align: left;
 }
+.workspace-session-item { padding-right: 66px; }
 .workspace-session-item.selected { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 .workspace-session-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.workspace-session-time { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.workspace-session-time { position: absolute; right: 10px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .workspace-session-row:hover .workspace-session-time,
 .workspace-session-row:focus-within .workspace-session-time { visibility: hidden; }
-.workspace-session-delete { position: absolute; top: 4px; right: 4px; width: 25px; height: 25px; opacity: 0; }
-.workspace-session-row:hover .workspace-session-delete,
-.workspace-session-row:focus-within .workspace-session-delete { opacity: 1; }
-.workspace-session-delete:hover:enabled { color: var(--error); }
+.workspace-session-actions { position: absolute; top: 0; right: 4px; height: 100%; display: flex; align-items: center; gap: 2px; opacity: 0; pointer-events: none; }
+.workspace-session-actions .icon-button { width: 27px; height: 27px; color: var(--secondary); }
+.workspace-session-row:hover .workspace-session-actions,
+.workspace-session-row:focus-within .workspace-session-actions { opacity: 1; pointer-events: auto; }
+.workspace-session-actions .icon-button[data-danger="true"]:hover:enabled { color: var(--error); }
+@media (hover: none) { .workspace-session-actions { opacity: 1; pointer-events: auto; } }
 .workspace-session-item .chat-live-dot { margin: 0; }
 .workspace-ungrouped-heading {
   display: flex;

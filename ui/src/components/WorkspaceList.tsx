@@ -138,10 +138,14 @@ export function WorkspaceList({
             {relativeTime(chat.updated_at, now)}
           </span>
         </button>
-        <RowActions label={`Session actions: ${title}`} actions={[
-          { label: "Session settings", icon: Settings2, onClick: () => onSessionSettings(chat), disabled: !chat.workspace },
-          { label: "Delete session", icon: Trash2, onClick: () => onDelete(chat), disabled: running || Boolean(deleteDisabled), danger: true },
-        ]} />
+        <div className="workspace-session-actions" role="group" aria-label={`Session actions: ${title}`}>
+          <button type="button" className="icon-button" title="Session settings"
+            aria-label={`Session settings: ${title}`} disabled={!chat.workspace}
+            onClick={() => onSessionSettings(chat)}><Settings2 size={15} /></button>
+          <button type="button" className="icon-button" title="Delete session" data-danger="true"
+            aria-label={`Delete session: ${title}`} disabled={running || Boolean(deleteDisabled)}
+            onClick={() => onDelete(chat)}><Trash2 size={15} /></button>
+        </div>
       </div>
     );
   }
