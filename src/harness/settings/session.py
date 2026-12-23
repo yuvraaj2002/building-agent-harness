@@ -1,0 +1,133 @@
+"""Persist partial per-session settings overrides."""
+from __future__ import annotations
+
+import json
+import os
+import stat
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+
+from harness.session_events.transcript_store import check_storage_directory
+from harness.settings.workspace import ToolApprovalPolicy, WorkspaceSettings, WorkspaceSettingsError
+
+_ToolName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")]
+
+
+class SessionAgentSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    max_steps: int | None = Field(default=None, gt=0)
+    max_run_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+    @field_validator("max_steps", "max_run_seconds", mode="before")
+    @classmethod
+    def _no_null(cls, value):
+        if value is None:
+            raise ValueError("null overrides are not allowed")
+        return value
+
+    @field_validator("max_steps", mode="before")
+    @classmethod
+    def _strict_int(cls, value):
+        if value is not None and type(value) is not int:
+            raise ValueError("max_steps must be a strict integer")
+        return value
+
+
+class SessionSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    agent: SessionAgentSettings | None = None
+    disabled_tools: list[_ToolName] | None = None
+    tool_approval: ToolApprovalPolicy | None = None
+
+    @field_validator("agent", "disabled_tools", "tool_approval", mode="before")
+    @classmethod
+    def _no_null(cls, value):
+        if value is None:
+            raise ValueError("null overrides are not allowed")
+        return value
+
+    @field_validator("disabled_tools")
+    @classmethod
+    def _normalize(cls, value):
+        return sorted(set(value))
+
+    def effective(self, defaults: WorkspaceSettings) -> WorkspaceSettings:
+        data = defaults.model_dump()
+        override = self.model_dump(exclude_unset=True, exclude_none=True)
+        if "agent" in override:
+            data["agent"].update(override["agent"])
+        for key in ("disabled_tools", "tool_approval"):
+            if key in override:
+                data[key] = override[key]
+        return WorkspaceSettings.model_validate(data)
+
+
+class SessionSettingsResponse(BaseModel):
+    """Saved overrides and the merged settings the next run would use."""
+
+    overrides: SessionSettings
+    effective: WorkspaceSettings
+
+
+class SessionSettingsStore:
+    def __init__(self, data_root: Path):
+        self.data_root = Path(data_root)
+
+    @staticmethod
+    def _path(value) -> Path:
+        if hasattr(value, "path"):
+            value = value.path
+        return Path(value).parent / "settings.json"
+
+    def _check(self, path: Path) -> None:
+        # Never accept a transcript outside app data or follow linked ancestors.
+        relative = path.parent.relative_to(self.data_root)
+        component = self.data_root
+        check_storage_directory(component)
+        for part in relative.parts:
+            component = component / part
+            check_storage_directory(component)
+
+    def load(self, path) -> SessionSettings:
+        target = self._path(path)
+        try:
+            self._check(target)
+            try:
+                mode = target.lstat().st_mode
+            except FileNotFoundError:
+                return SessionSettings()
+            if not stat.S_ISREG(mode):
+                raise ValueError("settings.json must be a regular file")
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            with os.fdopen(os.open(target, flags), encoding="utf-8") as file:
+                if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                    raise ValueError("settings.json must be a regular file")
+                return SessionSettings.model_validate_json(file.read())
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise WorkspaceSettingsError(f"Could not read session settings at {target}: {exc}") from exc
+
+    def save(self, path, settings: SessionSettings) -> None:
+        target = self._path(path)
+        try:
+            self._check(target)
+            if not target.parent.is_dir():
+                raise FileNotFoundError("session directory no longer exists")
+            if target.exists() or target.is_symlink():
+                if not stat.S_ISREG(target.lstat().st_mode):
+                    raise ValueError("settings.json must be a regular file")
+            validated = SessionSettings.model_validate(settings.model_dump(exclude_unset=True, exclude_none=True))
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, prefix=".settings-", delete=False) as file:
+                temp = Path(file.name)
+                json.dump(validated.model_dump(mode="json", exclude_unset=True, exclude_none=True), file)
+                file.write("\n")
+                file.flush()
+                os.fsync(file.fileno())
+            try:
+                os.replace(temp, target)
+            finally:
+                temp.unlink(missing_ok=True)
+        except (OSError, RuntimeError, ValueError, ValidationError) as exc:
+            raise WorkspaceSettingsError(f"Could not save session settings at {target}: {exc}") from exc

@@ -137,6 +137,7 @@ class SessionRepository:
                     type=SessionEventType.SESSION_STARTED, data=self._header(session),
                 ))
                 (transcript.path.parent / "blobs").mkdir(mode=0o700, exist_ok=True)
+                (transcript.path.parent / "settings.json").write_text("{}\n", encoding="utf-8")
                 metadata = json.dumps(self._header(session), indent=2) + "\n"
                 (transcript.path.parent / "meta.json").write_text(metadata, encoding="utf-8")
             except Exception:

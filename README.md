@@ -19,6 +19,25 @@ Early stage. The product requirements and engineering roadmap live in [`AGENT_HA
 
 See [Workspace setup](#workspace-setup) for behavior and the [Scalar API reference](http://127.0.0.1:8000/scalar) to test the endpoints.
 
+### Session-level settings
+
+New sessions start with an empty `settings.json` (`{}`) in their session folder.
+`GET /sessions/{session_id}/settings` returns `{"overrides": {...}, "effective": {...}}`:
+`overrides` is the session's saved partial settings document, while `effective`
+includes inherited workspace defaults and shows what the next run would use.
+Empty `overrides` means the session uses workspace settings entirely.
+`PUT /sessions/{session_id}/settings` still accepts and returns only the override
+document (not the GET response wrapper); it fully replaces that document, and
+`{}` clears all overrides. For
+example, `PUT /sessions/{id}/settings` with
+`{"agent":{"max_steps":12},"disabled_tools":["read_files"]}` saves those
+fields only. Omitted overrides inherit the registered workspace settings on the
+next run; agent keys merge individually, while lists and the complete
+`tool_approval` policy replace as a unit. Session settings are isolated from
+workspace settings. PUT requires local access, and changes apply to subsequent
+runs, not an ongoing run. Older sessions without a settings file inherit all
+workspace settings.
+
 ## Goals
 
 - Accept a software engineering task, explore a repository, propose or apply changes in a controlled workspace, run tests, and return a verifiable report

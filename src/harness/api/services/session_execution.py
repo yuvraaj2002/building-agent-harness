@@ -23,6 +23,7 @@ from harness.providers.credentials import CredentialStorageError
 from harness.runtime import ContextCountingUnavailable
 from harness.providers.registry import provider_registry
 from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsError, WorkspaceSettingsStore
+from harness.settings.session import SessionSettingsStore
 from harness.session_events.events import (
     RuntimeEvent,
     SessionEventHandler,
@@ -64,8 +65,11 @@ class SessionExecutionService:
         try:
             session = store.get(session_id)
             assert session is not None
+            defaults = _load_workspace_settings(session.workspace, store)
+            settings = SessionSettingsStore(store.data_root).load(store.open_transcript(session_id)).effective(defaults)
             runtime, model, _ = build_runtime_for_session(
-                session, disabled_tools=tuple(_load_workspace_settings(session.workspace, store).disabled_tools),
+                session, max_steps=settings.agent.max_steps, max_run_seconds=settings.agent.max_run_seconds,
+                disabled_tools=tuple(settings.disabled_tools),
             )
             handler = SessionEventHandler(store.open_transcript(session_id), session_id=session_id, run_id=str(uuid4()))
             result = runtime.compact_session(session, on_event=handler.emit)
@@ -164,7 +168,9 @@ class SessionExecutionService:
                 run_session = session.model_copy(update={"provider": provider, "model": model_id})
             
             # Snapshot workspace settings before writing to the transcript.
-            settings = _load_workspace_settings(session.workspace, store)
+            settings = SessionSettingsStore(store.data_root).load(store.open_transcript(session_id)).effective(
+                _load_workspace_settings(session.workspace, store),
+            )
             limits = settings.agent
             approval_policy = settings.tool_approval
             runtime, model, _registry = build_runtime_for_session(

@@ -247,7 +247,7 @@ def test_registration_publishes_complete_settings_without_overwriting_a_concurre
             resume.set()
         assert first.result(timeout=5) == (registered_id, edited)
     assert store.load_by_id(registered_id) == edited
-    assert list(directory.iterdir()) == [directory / "settings.json"]
+    assert {path.name for path in directory.iterdir()} == {"settings.json", "workspace.json"}
 
 
 def test_registry_skips_disabled_handler_and_respects_availability(tmp_path, monkeypatch):
@@ -324,7 +324,8 @@ def test_settings_api_validation_and_persistence(tmp_path, sample_workspace):
 
 def test_settings_ids_require_settings_not_transcript_metadata(sample_workspace):
     with _local_client() as client:
-        _create_chat(client, sample_workspace)
+        # A legacy transcript can exist without workspace registration/settings.
+        client.app.state.sessions.create(workspace=str(sample_workspace))
         for invalid in (workspace_id(sample_workspace), "a" * 64, "a" * 63, "G" * 64, "A" * 64):
             url = f"/workspaces/{invalid}/settings"
             assert client.get(url).status_code == 404
@@ -345,7 +346,7 @@ def test_legacy_settings_are_known_without_metadata_and_registration_preserves_f
         assert client.get(url).json() == settings
         assert _register(client, workspace)["settings"] == settings
         assert settings_file.read_bytes() == legacy
-        assert not (directory / "workspace.json").exists()
+        assert json.loads((directory / "workspace.json").read_text())["path"] == str(workspace.resolve())
         assert client.put(url, json=settings).json() == settings
 
 
@@ -413,7 +414,11 @@ def _create_chat(client, workspace):
         "workspace_id": WorkspaceSettingsStore(client.app.state.sessions.data_root).register(workspace)[0],
     })
     assert response.status_code == 201
-    return f"/sessions/{response.json()['id']}"
+    url = f"/sessions/{response.json()['id']}"
+    # Session creation no longer selects a provider; execution tests configure it.
+    configured = client.patch(url, json={"provider": "deepseek", "model": DEFAULT_MODEL})
+    assert configured.status_code == 200, configured.text
+    return url
 
 
 def test_next_run_filters_advertising_and_execution_for_all_workspace_chats(tmp_path, sample_workspace, monkeypatch):

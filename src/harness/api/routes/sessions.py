@@ -4,7 +4,7 @@ import threading
 from collections.abc import AsyncIterator
 
 import anyio
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
@@ -17,7 +17,12 @@ from harness.api.schemas.sessions import (
 )
 from harness.api.services.session_creation import SessionCreationService
 from harness.api.services.session_execution import SessionExecutionService
-from harness.settings.workspace import WorkspaceSettingsError, WorkspaceSettingsNotFoundError
+from harness.settings.workspace import (
+    WorkspaceSettings, WorkspaceSettingsError, WorkspaceSettingsNotFoundError, WorkspaceSettingsStore,
+)
+from harness.settings.session import SessionSettings, SessionSettingsResponse, SessionSettingsStore
+from harness.api.local import require_local_settings_write
+from harness.tools import ToolRegistry
 from harness.api.store import SessionInUseError, SessionRepository
 from harness.types import Session
 
@@ -79,6 +84,53 @@ def create_session(
         raise HTTPException(status_code=404, detail="Workspace not found.") from None
     except WorkspaceSettingsError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/{session_id}/settings", response_model=SessionSettingsResponse, response_model_exclude_unset=True)
+def get_session_settings(
+    session_id: str, store: SessionRepository = Depends(get_session_store),
+) -> SessionSettingsResponse:
+    """Return saved overrides and effective settings, including inherited defaults."""
+    try:
+        session = store.get(session_id)
+        if session is None:
+            raise LookupError(session_id)
+        transcript = store.open_transcript(session_id)
+        overrides = SessionSettingsStore(store.data_root).load(transcript)
+        defaults = (
+            WorkspaceSettingsStore(store.data_root).load(session.workspace)
+            if session.workspace else WorkspaceSettings()
+        )
+        return SessionSettingsResponse(overrides=overrides, effective=overrides.effective(defaults))
+    except LookupError:
+        raise HTTPException(404, f"session not found: {session_id}") from None
+    except WorkspaceSettingsError as exc:
+        raise HTTPException(500, str(exc)) from exc
+
+
+@router.put("/{session_id}/settings", response_model=SessionSettings, response_model_exclude_unset=True)
+def update_session_settings(session_id: str, body: SessionSettings, request: Request,
+                            store: SessionRepository = Depends(get_session_store)) -> SessionSettings:
+    require_local_settings_write(request)
+    try:
+        transcript = store.open_transcript(session_id)
+        settings_store = SessionSettingsStore(store.data_root)
+        current = settings_store.load(transcript)
+        candidate = body.model_dump(exclude_unset=True, exclude_none=True)
+        previous = current.model_dump(exclude_unset=True, exclude_none=True)
+        catalog = ToolRegistry.builtin_tool_names()
+        unknown = set(candidate.get("disabled_tools", [])) - catalog - set(previous.get("disabled_tools", []))
+        old_approval = (previous.get("tool_approval") or {}).get("tools", [])
+        new_approval = (candidate.get("tool_approval") or {}).get("tools", [])
+        unknown |= set(new_approval) - catalog - set(old_approval)
+        if unknown:
+            raise HTTPException(422, detail=f"Unknown tool names: {', '.join(sorted(unknown))}")
+        settings_store.save(transcript, body)
+        return settings_store.load(transcript)
+    except LookupError:
+        raise HTTPException(404, f"session not found: {session_id}") from None
+    except WorkspaceSettingsError as exc:
+        raise HTTPException(500, str(exc)) from exc
 
 
 @router.get("/{session_id}", response_model=Session)
