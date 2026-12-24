@@ -21,4 +21,5 @@ class ModelAdapter(Protocol):
         *,
         on_token: TokenSink | None = None,
         model: str | None = None,
+        tools: bool = True,
     ) -> Message: ...

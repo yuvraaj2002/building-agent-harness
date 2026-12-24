@@ -12,8 +12,8 @@ class GroqAdapter(ChatCompletionAdapter):
     base_url = "https://api.groq.com/openai/v1"
     api_key_env = "GROQ_API_KEY"
 
-    def _request(self, messages: list[Message], model: str) -> dict:
-        body = self._base_request(messages, model)
+    def _request(self, messages: list[Message], model: str, *, tools: bool = True) -> dict:
+        body = self._base_request(messages, model, tools=tools)
         body["max_completion_tokens"] = body.pop("max_tokens")
         if model in _GPT_OSS_MODELS:
             body["include_reasoning"] = self.think

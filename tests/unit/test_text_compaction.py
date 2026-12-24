@@ -19,7 +19,7 @@ class TextModel:
         self.calls = []
         self.closed = False
 
-    def generate(self, messages, *, on_token=None, model=None):
+    def generate(self, messages, *, on_token=None, model=None, tools=True):
         self.calls.append((messages, model))
         return self.response
 
@@ -157,3 +157,37 @@ def test_text_compaction_endpoint_persists_summary_and_continues(monkeypatch, tm
             response = client.post(f"{route}/messages", json={"content": "Continue"})
             assert '"status": "ok"' in response.text
             assert summary_text in requests[-1]["messages"][1]["content"]
+
+
+@pytest.mark.parametrize('adapter_type', [DeepSeekAdapter, GroqAdapter, OllamaAdapter, OpenRouterAdapter])
+def test_shared_adapter_compaction_disables_tools_for_only_that_call(adapter_type):
+    import json
+
+    from harness.memory.context_manager import ContextManager
+    from harness.tools import ToolRegistry
+    from harness.types import ToolSpec
+
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, text=(
+            'data: {"choices":[{"delta":{"content":"Summary or answer"},"finish_reason":"stop"}]}\n\n'
+            'data: [DONE]\n\n'
+        ))
+
+    registry = ToolRegistry()
+    registry.register(ToolSpec('inspect', 'Inspect workspace', {'type': 'object'}, lambda: 'result'))
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        adapter = adapter_type(model='test', api_key='fixture', client=client, registry=registry)
+        manager = ContextManager(adapter.metadata, summarizer=adapter, model='test')
+        messages = [Message(role=RoleEnum.USER, content='Inspect workspace')]
+        adapter.generate(messages)
+        manager.compact(history())
+        adapter.generate(messages)
+        assert adapter.registry is registry
+        assert len(registry.specs()) == 1
+        assert adapter.estimate_prompt(messages, tools=False).input_tokens < adapter.estimate_prompt(messages).input_tokens
+    assert 'tools' in requests[0]
+    assert 'tools' not in requests[1]
+    assert 'tools' in requests[2]

@@ -34,19 +34,13 @@ def build_runtime_for_session(
         registry=registry,
     )
 
-    # Setup owns both clients, including rollback if later construction fails.
+    # Setup owns the shared client, including rollback if later construction fails.
     with ExitStack() as resources:
         if close := getattr(model, "close", None):
             resources.callback(close)
         metadata = getattr(model, "metadata", None)
-        kwargs = {"metadata": metadata} if metadata is not None else {}
-        summarizer = provider_registry.create_model(
-            session.provider, model=session.model or DEFAULT_MODEL, registry=ToolRegistry(), **kwargs,
-        )
-        if close := getattr(summarizer, "close", None):
-            resources.callback(close)
         context = (ContextManager(
-            metadata, summarizer=summarizer, model=session.model or DEFAULT_MODEL, ratio=context_config.COMPACTION_THRESHOLD_RATIO,
+            metadata, summarizer=model, model=session.model or DEFAULT_MODEL, ratio=context_config.COMPACTION_THRESHOLD_RATIO,
             near_threshold=(context_config.EXACT_COUNT_NEAR_THRESHOLD_MIN, context_config.EXACT_COUNT_NEAR_THRESHOLD_MAX),
         ) if isinstance(metadata, ModelMetadata) else None)
         runtime = AgentRuntime(

@@ -13,7 +13,7 @@ class TextOnlyModel:
     def __init__(self):
         self.calls = []
 
-    def generate(self, messages, *, model=None):
+    def generate(self, messages, *, model=None, tools=True):
         self.calls.append((messages, model))
         return Message(role=RoleEnum.ASSISTANT, content="## What is left\nContinue the task.")
 
@@ -79,7 +79,7 @@ def test_preview_leaves_cleanup_to_owner_on_failure():
     model.metadata = ModelMetadata(context_window=20_000, max_output_tokens=1000)
     closed = []
 
-    def fail(messages, *, model=None):
+    def fail(messages, *, model=None, tools=True):
         raise RuntimeError("summary generation failed")
 
     model.generate = fail

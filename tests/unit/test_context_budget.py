@@ -123,7 +123,7 @@ def test_one_manager_budgets_and_summarizes_without_constructing_services():
     calls = []
 
     class Summarizer:
-        def generate(self, messages, *, model):
+        def generate(self, messages, *, model, tools=True):
             calls.append((messages, model))
             return assistant('## Completed work\nFinished the first task.')
 

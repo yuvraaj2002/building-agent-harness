@@ -208,7 +208,7 @@ class ContextManager:
         if self.summarizer is None:
             raise RuntimeError("Context summarizer is unavailable")
         prompt_messages = self._prompt_messages(messages, system_prompt)
-        response = self.summarizer.generate(prompt_messages, model=self.model)
+        response = self.summarizer.generate(prompt_messages, model=self.model, tools=False)
         if response.stop_reason or response.tool_calls or not response.content.strip():
             raise RuntimeError("Context compaction did not return a complete text summary")
         return ContextCompaction(

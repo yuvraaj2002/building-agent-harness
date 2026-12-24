@@ -9,14 +9,12 @@ from harness.tools import ToolRegistry
 from harness.types import Session
 
 
-@pytest.mark.parametrize('fail_at', [None, 'summarizer', 'runtime'])
+@pytest.mark.parametrize('fail_at', [None, 'context', 'runtime'])
 def test_setup_owns_eager_dependencies_and_rolls_back(monkeypatch, fail_at):
     created = []
     closed = []
 
     def create(*args, **kwargs):
-        if len(created) == 1 and fail_at == 'summarizer':
-            raise RuntimeError('setup failed')
         name = 'main' if not created else 'summary'
         adapter = SimpleNamespace(metadata=ModelMetadata(), close=lambda: closed.append(name))
         created.append(adapter)
@@ -27,14 +25,22 @@ def test_setup_owns_eager_dependencies_and_rolls_back(monkeypatch, fail_at):
     real_runtime = runtime_factory.AgentRuntime
 
     def runtime(**kwargs):
-        assert len(created) == 2
+        assert len(created) == 1
         assert kwargs['context_manager'].metadata is created[0].metadata
-        assert kwargs['context_manager'].summarizer is created[1]
+        assert kwargs['context_manager'].summarizer is created[0]
         assert callable(kwargs['context_manager'].preview)
         if fail_at == 'runtime':
             raise RuntimeError('setup failed')
         return real_runtime(**kwargs)
 
+    real_context = runtime_factory.ContextManager
+
+    def context(*args, **kwargs):
+        if fail_at == 'context':
+            raise RuntimeError('setup failed')
+        return real_context(*args, **kwargs)
+
+    monkeypatch.setattr(runtime_factory, 'ContextManager', context)
     monkeypatch.setattr(runtime_factory, 'AgentRuntime', runtime)
     session = Session(id='setup', provider='deepseek', model='test')
     if fail_at:
@@ -47,4 +53,4 @@ def test_setup_owns_eager_dependencies_and_rolls_back(monkeypatch, fail_at):
         # Dependencies already exist even when the run never needs compaction.
         resources.close()
         resources.close()
-    assert closed == (['main'] if fail_at == 'summarizer' else ['summary', 'main'])
+    assert closed == ['main']

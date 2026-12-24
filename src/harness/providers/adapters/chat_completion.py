@@ -114,30 +114,30 @@ class ChatCompletionAdapter(ABC):
             raise ValueError("Model history has tool proposals without results.")
         return wire
 
-    def _base_request(self, messages: list[Message], model: str) -> dict:
+    def _base_request(self, messages: list[Message], model: str, *, tools: bool = True) -> dict:
         if not messages:
             raise ValueError("Generation requires at least one message.")
-        tools = [
+        tool_definitions = [
             {"type": "function", "function": {
                 "name": spec.name, "description": spec.description, "parameters": spec.parameters,
             }}
-            for spec in self.registry.specs()
+            for spec in self.registry.specs() if tools
         ]
-        wire = self._messages(messages, model, tools=bool(tools))
+        wire = self._messages(messages, model, tools=bool(tool_definitions))
         body = {
             "model": model, "messages": wire, "stream": True,
             "stream_options": {"include_usage": True}, "max_tokens": self.model_metadata(model).max_output_tokens,
             **self._options(),
         }
-        if tools:
-            body["tools"] = tools
+        if tool_definitions:
+            body["tools"] = tool_definitions
         return body
 
     def estimate_prompt(
-        self, messages: list[Message], *, model: str | None = None,
+        self, messages: list[Message], *, model: str | None = None, tools: bool = True,
     ) -> PromptEstimate:
         model_id = self.model if model is None else self._model_id(model)
-        body = self._request(messages, model_id)
+        body = self._request(messages, model_id, tools=tools)
         # Approximation over the serialized request, including tool schemas and replay.
         size = len(json.dumps(body, ensure_ascii=False, separators=(",", ":")))
         output_limit = body["max_completion_tokens"] if "max_completion_tokens" in body else body["max_tokens"]
@@ -145,17 +145,18 @@ class ChatCompletionAdapter(ABC):
 
     def generate(
         self, messages: list[Message], *, on_token: TokenSink | None = None, model: str | None = None,
+        tools: bool = True,
     ) -> Message:
-        return self._generate(messages, self.model if model is None else self._model_id(model), on_token)
+        return self._generate(messages, self.model if model is None else self._model_id(model), on_token, tools=tools)
 
     def _generate(
-        self, messages: list[Message], model: str, on_token: TokenSink | None,
+        self, messages: list[Message], model: str, on_token: TokenSink | None, *, tools: bool = True,
     ) -> Message:
         if self._requires_api_key() and not self.api_key:
             raise RuntimeError(
                 f"Save a key for {self.provider} in Settings → Providers or export {self.api_key_env}."
             )
-        body = self._request(messages, model)
+        body = self._request(messages, model, tools=tools)
         try:
             with self._client.stream(
                 "POST", f"{self.base_url}/chat/completions", json=body,
@@ -208,8 +209,8 @@ class ChatCompletionAdapter(ABC):
             provider_continuation=ProviderContinuation(provider=self.provider, model=model, data=replay) if replay else None,
         )
 
-    def _request(self, messages: list[Message], model: str) -> dict:
-        return self._base_request(messages, model)
+    def _request(self, messages: list[Message], model: str, *, tools: bool = True) -> dict:
+        return self._base_request(messages, model, tools=tools)
 
     def _options(self) -> dict:
         return {}

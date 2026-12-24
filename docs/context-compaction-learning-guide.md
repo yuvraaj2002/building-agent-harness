@@ -41,7 +41,7 @@ from that history.
   Exact provider counting is optional and is called only when advertised and
   within the configured band (default 75–85% of available input capacity).
   No current adapter advertises a token-count API.
-- The [summarizer](../src/harness/memory/context_compaction.py) uses normal text
+- The [context manager](../src/harness/memory/context_manager.py) uses normal text
   generation and Markdown sections through the same provider/model with no
   tools. Large old tool outputs can be excerpted without changing the transcript.
   The prompt requests the required sections; no schema extraction or
@@ -373,7 +373,9 @@ capacity. A fallback output reserve is reduced to one eighth of the window if
 it would not fit a smaller discovered window. Explicit invalid limits fail
 validation instead of silently changing the user's configuration.
 
-The run factory injects a tool-free summarizer into `ContextManager`. This one
+The run factory injects the same provider adapter into the runtime and
+`ContextManager`. Compaction explicitly calls `generate(..., tools=False)`; normal
+inference keeps tools enabled. The registry is never mutated. This one
 service handles estimates, usage anchors, prefix selection, and Markdown
-summarization. Summary data remains in `context_compaction.py`; setup owns both
-adapter clients and closes them after runtime workers finish.
+summarization. Summary data remains in `context_compaction.py`; setup owns the
+shared adapter client and closes it after runtime workers finish.
