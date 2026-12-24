@@ -2,9 +2,8 @@ from harness.settings.workspace import WorkspaceSettingsStore
 import httpx
 import pytest
 
-from harness.api.runtime_factory import _build_compaction_preview
 from harness.enums import RoleEnum
-from harness.memory.context_compaction import ContextCompactor
+from harness.memory.context_manager import ContextManager
 from harness.providers import DeepSeekAdapter, GroqAdapter, ModelAdapter, OllamaAdapter, OpenRouterAdapter, PromptEstimate
 from harness.providers.model_metadata import ModelMetadata
 from harness.types import Message, ToolCall
@@ -43,7 +42,7 @@ def history():
 def test_text_only_adapter_satisfies_protocol_and_compacts():
     engine = TextModel()
     assert isinstance(engine, ModelAdapter)
-    compactor = ContextCompactor(engine, model="summary-model")
+    compactor = ContextManager(ModelMetadata(), summarizer=engine, model="summary-model")
     assert compactor.select_prefix(history(), input_budget=100_000) == 2
     summary = compactor.compact(history())
     assert summary.summarized_through_message_index == 1
@@ -64,12 +63,12 @@ def test_text_only_adapter_satisfies_protocol_and_compacts():
 ])
 def test_compaction_rejects_unusable_answers(response):
     with pytest.raises(RuntimeError, match="complete text summary"):
-        ContextCompactor(TextModel(response), model="summary").compact(history())
+        ContextManager(ModelMetadata(), summarizer=TextModel(response), model="summary").compact(history())
 
 
 def test_custom_summary_prompt_is_used_for_estimation_and_generation():
     engine = TextModel()
-    compactor = ContextCompactor(engine, model="summary")
+    compactor = ContextManager(ModelMetadata(), summarizer=engine, model="summary")
     compactor.select_prefix(history(), input_budget=100_000, system_prompt="Custom instructions")
     compactor.compact(history(), system_prompt="Custom instructions")
     assert len(engine.calls) == 1
@@ -79,7 +78,7 @@ def test_custom_summary_prompt_is_used_for_estimation_and_generation():
 def test_preview_uses_injected_compactor_without_closing_it():
     engine = TextModel()
 
-    preview = _build_compaction_preview(ContextCompactor(engine, model="summary"))
+    preview = ContextManager(ModelMetadata(), summarizer=engine, model="summary").preview
     result = preview(history(), ContextSnapshot(
         model="summary", context_window=100_000, requested_context_window=100_000,
         input_tokens=100, reserved_output=4096, threshold_tokens=100_001,

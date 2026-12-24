@@ -1,7 +1,7 @@
 """Request occupancy uses one usage baseline plus new history, never billing totals."""
 
 from harness.enums import RoleEnum
-from harness.memory.context_budget import ContextBudget, estimate_delta_tokens
+from harness.memory.context_manager import ContextManager, estimate_delta_tokens
 from harness.providers.model_metadata import ModelMetadata
 from harness.types import Message, TokenUsage
 from harness.types.context import ContextSnapshot
@@ -19,7 +19,7 @@ def assistant(text="Done", *, input_tokens=1000, output_tokens=100):
 
 
 def budget():
-    return ContextBudget(ModelMetadata(context_window=10_000, max_output_tokens=1000))
+    return ContextManager(ModelMetadata(context_window=10_000, max_output_tokens=1000))
 
 
 def test_next_request_uses_latest_response_total_plus_delta_only():
@@ -58,7 +58,7 @@ def test_initial_request_uses_full_local_request_estimate():
 
 def test_threshold_is_configurable_and_output_is_reserved_once():
     metadata = ModelMetadata(context_window=10_000, max_output_tokens=1000)
-    tracker = ContextBudget(metadata, ratio=.5)
+    tracker = ContextManager(metadata, ratio=.5)
     snapshot = tracker.estimate([user("hello")], model="model", full_estimate=lambda: 4500)
     assert snapshot.threshold_tokens == 4500
     assert snapshot.max_input_tokens == 4499
@@ -117,3 +117,26 @@ def test_serialized_history_fallback_is_local_and_conservative():
     snapshot = budget().estimate([user("x" * 350)], model="model")
     assert snapshot.input_tokens >= 100
     assert snapshot.input_tokens < 200
+
+
+def test_one_manager_budgets_and_summarizes_without_constructing_services():
+    calls = []
+
+    class Summarizer:
+        def generate(self, messages, *, model):
+            calls.append((messages, model))
+            return assistant('## Completed work\nFinished the first task.')
+
+    manager = ContextManager(
+        ModelMetadata(context_window=10_000, max_output_tokens=1000),
+        summarizer=Summarizer(), model='summary-model',
+    )
+    history = [user('First task'), assistant(), user('Next task')]
+    snapshot = manager.estimate(history, model='summary-model', full_estimate=lambda: 7500)
+    assert snapshot.compaction_required
+    summary = manager.preview(history, snapshot)
+    assert summary.summarized_through_message_index == 1
+    assert summary.text.startswith('## Completed work')
+    assert len(calls) == 1
+    assert calls[0][1] == 'summary-model'
+    assert 'Next task' not in calls[0][0][0].content

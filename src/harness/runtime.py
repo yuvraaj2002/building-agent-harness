@@ -8,7 +8,7 @@ from concurrent.futures import Future, wait
 from typing import Literal, TypeVar
 
 from harness.enums import RoleEnum
-from harness.memory.context_budget import ContextBudget, estimate_delta_tokens
+from harness.memory.context_manager import ContextManager, estimate_delta_tokens
 from harness.memory.context_compaction import ContextCompaction
 from harness.prompts import SYSTEM_PROMPT
 from harness.providers.errors import ContextLengthExceeded
@@ -21,7 +21,6 @@ from harness.types.steer import PendingSteer
 
 EventSink = Callable[[RuntimeEvent], None]
 ToolApprovalDecision = Literal["approved", "denied", "expired", "cancelled"]
-CompactionPreview = Callable[[list[Message], ContextSnapshot], ContextCompaction | None]
 
 
 class ContextCountingUnavailable(RuntimeError):
@@ -85,9 +84,8 @@ class AgentRuntime:
         adapter: ModelAdapter | None = None,
         max_steps: int = DEFAULT_MAX_STEPS,
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
-        preview_compaction: CompactionPreview | None = None,
         selected_skills: list[tuple[str, str]] | None = None,
-        context_budget: ContextBudget | None = None,
+        context_manager: ContextManager | None = None,
     ) -> None:
         model = adapter if adapter is not None else model
         if model is None or registry is None:
@@ -100,11 +98,12 @@ class AgentRuntime:
             raise ValueError("max_run_seconds must be a positive finite number")
         self.max_steps = max_steps
         self.max_run_seconds = max_run_seconds
-        self.preview_compaction = preview_compaction
+        self.preview_compaction = (context_manager.preview
+                                   if context_manager is not None and context_manager.summarizer is not None else None)
         self.selected_skills = selected_skills or []
         self.adapter = model
         self.model = model
-        self.context_budget = context_budget
+        self.context_manager = context_manager
         self.registry = registry
         self._workers: list[threading.Thread] = []
         self.last_run_usage: TokenUsage | None = None
@@ -154,7 +153,7 @@ class AgentRuntime:
     def _measure_context(
         self, history: list[Message], previous: ContextSnapshot | None, *, model: str,
     ) -> ContextSnapshot:
-        budget = self.context_budget
+        budget = self.context_manager
         if budget is None:
             raise ContextCountingUnavailable("Context metadata is unavailable.")
         signature = self._context_signature()
@@ -185,7 +184,7 @@ class AgentRuntime:
         self, session: Session, *, on_event: EventSink,
     ) -> tuple[ContextCompaction, ContextSnapshot, ContextSnapshot] | None:
         """Compact completed session history on demand without running the agent."""
-        if self.context_budget is None or self.preview_compaction is None:
+        if self.context_manager is None or self.preview_compaction is None:
             raise ContextCountingUnavailable("Session compaction is unavailable.")
         start, prior_summary, tail, history = self._model_input(session.messages)
         if not any(message.role == RoleEnum.USER for message in tail):
@@ -432,7 +431,7 @@ class AgentRuntime:
                 response = None
                 _, _, _, history = self._model_input(session.messages)
                 measured_context = None
-                if self.context_budget is not None:
+                if self.context_manager is not None:
                     should_compact, measured_context = measure(history)
                     if should_compact:
                         if not compact(measured_context):
@@ -462,8 +461,8 @@ class AgentRuntime:
                         input_tokens=response.usage.input_tokens or 0,
                         output_tokens=response.usage.output_tokens or 0,
                     )
-                if self.context_budget is not None and response.usage is not None and response.usage.complete:
-                    set_context(self.context_budget.record(
+                if self.context_manager is not None and response.usage is not None and response.usage.complete:
+                    set_context(self.context_manager.record(
                         [*history, response], response.usage,
                         model=session.model or getattr(self.adapter, "model", "unknown"),
                         request_signature=self._context_signature(),

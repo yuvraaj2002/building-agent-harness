@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from harness.enums import RoleEnum
-from harness.memory.context_budget import ContextBudget, estimate_delta_tokens
+from harness.memory.context_manager import ContextManager, estimate_delta_tokens
 from harness.memory.context_compaction import ContextCompaction
 from harness.providers import PromptEstimate
 from harness.providers.errors import ContextLengthExceeded
@@ -45,6 +45,12 @@ class Adapter:
         return response
 
 
+def manager_with_preview(adapter, preview):
+    manager = ContextManager(adapter.metadata, summarizer=adapter)
+    manager.preview = preview
+    return manager
+
+
 def reply(text="Done", *, input_tokens=1000, output_tokens=100):
     return Message(
         role=RoleEnum.ASSISTANT, provider="fixture", model="model", content=text,
@@ -63,12 +69,12 @@ def test_usage_baseline_survives_runtime_recreation_and_ignores_billing_total():
     session = new_session()
     session.input_tokens = 1_000_000
     events = []
-    AgentRuntime(adapter=adapter, context_budget=ContextBudget(adapter.metadata), registry=ToolRegistry()).advance(session)
+    AgentRuntime(adapter=adapter, context_manager=ContextManager(adapter.metadata), registry=ToolRegistry()).advance(session)
     assert session.context.last_turn_total_tokens == 1100
 
     addition = Message(role=RoleEnum.USER, content="Continue with the next task")
     session.append_message(addition)
-    AgentRuntime(adapter=adapter, context_budget=ContextBudget(adapter.metadata), registry=ToolRegistry()).advance(session, on_event=events.append)
+    AgentRuntime(adapter=adapter, context_manager=ContextManager(adapter.metadata), registry=ToolRegistry()).advance(session, on_event=events.append)
     estimates = [event.data for event in events if event.type == "context_updated" and event.data["measurement"] == "preflight"]
     assert estimates[0]["input_tokens"] == 1100 + estimate_delta_tokens([addition])
     assert len(adapter.histories) == 2
@@ -84,7 +90,7 @@ def test_large_tool_result_is_budgeted_before_following_model_call():
     adapter = Adapter([proposal])
     session = new_session()
     events = []
-    AgentRuntime(adapter=adapter, context_budget=ContextBudget(adapter.metadata), registry=registry).advance(session, on_event=events.append)
+    AgentRuntime(adapter=adapter, context_manager=ContextManager(adapter.metadata), registry=registry).advance(session, on_event=events.append)
 
     assert len(adapter.histories) == 1
     estimates = [event.data for event in events if event.type == "context_updated" and event.data["measurement"] == "preflight"]
@@ -102,7 +108,7 @@ def test_large_tool_result_is_budgeted_before_following_model_call():
 def test_exact_count_is_optional_and_only_near_threshold(advertised, local_input, expected_calls):
     adapter = Adapter([reply()], full_input=local_input, exact_input=6000)
     adapter.metadata = replace(adapter.metadata, supports_token_count_api=advertised)
-    AgentRuntime(adapter=adapter, context_budget=ContextBudget(adapter.metadata), registry=ToolRegistry()).advance(new_session())
+    AgentRuntime(adapter=adapter, context_manager=ContextManager(adapter.metadata), registry=ToolRegistry()).advance(new_session())
     assert adapter.count_calls == expected_calls
 
 
@@ -120,7 +126,7 @@ def test_context_rejection_compacts_once_retries_and_keeps_current_user_message(
         compactions.append(messages)
         return ContextCompaction(summarized_through_message_index=1, text="## What is done\nOlder task done.")
 
-    produced = AgentRuntime(adapter=adapter, context_budget=ContextBudget(adapter.metadata), registry=ToolRegistry(), preview_compaction=compact).advance(session)
+    produced = AgentRuntime(adapter=adapter, context_manager=manager_with_preview(adapter, compact), registry=ToolRegistry()).advance(session)
     assert len(compactions) == 1
     assert len(adapter.histories) == 2
     assert produced[-1].content == "Recovered"
@@ -138,7 +144,7 @@ def test_second_context_rejection_does_not_loop_or_compact_again():
         return ContextCompaction(summarized_through_message_index=1, text="Older task done.")
 
     with pytest.raises(ContextLengthExceeded, match="second"):
-        AgentRuntime(adapter=adapter, context_budget=ContextBudget(adapter.metadata), registry=ToolRegistry(), preview_compaction=compact).advance(session)
+        AgentRuntime(adapter=adapter, context_manager=manager_with_preview(adapter, compact), registry=ToolRegistry()).advance(session)
     assert len(compactions) == 1
     assert len(adapter.histories) == 2
 
@@ -148,7 +154,7 @@ def test_other_provider_errors_do_not_trigger_compaction_or_retry():
     session = Session(id="auth", provider="fixture", model="model", messages=recoverable_history())
     compactions = []
     with pytest.raises(RuntimeError, match="authentication"):
-        AgentRuntime(adapter=adapter, context_budget=ContextBudget(adapter.metadata), registry=ToolRegistry(), preview_compaction=lambda *args: compactions.append(args)).advance(session)
+        AgentRuntime(adapter=adapter, context_manager=manager_with_preview(adapter, lambda *args: compactions.append(args)), registry=ToolRegistry()).advance(session)
     assert compactions == []
     assert len(adapter.histories) == 1
 
@@ -170,7 +176,7 @@ def test_oversized_compaction_candidate_is_not_activated_and_prior_summary_remai
     def compact(messages, context):
         return ContextCompaction(summarized_through_message_index=0, text="OVERSIZED " * 10_000)
 
-    runtime = AgentRuntime(adapter=adapter, context_budget=ContextBudget(adapter.metadata), registry=ToolRegistry(), preview_compaction=compact)
+    runtime = AgentRuntime(adapter=adapter, context_manager=manager_with_preview(adapter, compact), registry=ToolRegistry())
     runtime.advance(session)
 
     assert adapter.histories == []
@@ -194,7 +200,7 @@ def test_optional_exact_count_failure_falls_back_to_local_estimate(error):
     adapter.count_tokens = fail_count
     session = new_session()
     events = []
-    AgentRuntime(adapter=adapter, context_budget=ContextBudget(adapter.metadata), registry=ToolRegistry()).advance(session, on_event=events.append)
+    AgentRuntime(adapter=adapter, context_manager=ContextManager(adapter.metadata), registry=ToolRegistry()).advance(session, on_event=events.append)
 
     assert adapter.count_calls == 1
     assert len(adapter.histories) == 1
@@ -217,7 +223,7 @@ def test_missing_or_partial_usage_does_not_block_tool_execution(usage):
     adapter = Adapter([proposal, reply("Completed")])
     session = new_session()
 
-    AgentRuntime(adapter=adapter, context_budget=ContextBudget(adapter.metadata), registry=registry).advance(session)
+    AgentRuntime(adapter=adapter, context_manager=ContextManager(adapter.metadata), registry=registry).advance(session)
 
     assert executed == ["echo"]
     assert len(adapter.histories) == 2

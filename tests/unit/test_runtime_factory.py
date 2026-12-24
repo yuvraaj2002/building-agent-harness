@@ -28,8 +28,9 @@ def test_setup_owns_eager_dependencies_and_rolls_back(monkeypatch, fail_at):
 
     def runtime(**kwargs):
         assert len(created) == 2
-        assert kwargs['context_budget'].metadata is created[0].metadata
-        assert callable(kwargs['preview_compaction'])
+        assert kwargs['context_manager'].metadata is created[0].metadata
+        assert kwargs['context_manager'].summarizer is created[1]
+        assert callable(kwargs['context_manager'].preview)
         if fail_at == 'runtime':
             raise RuntimeError('setup failed')
         return real_runtime(**kwargs)

@@ -2,8 +2,10 @@
 
 import pytest
 
+from harness.providers.model_metadata import ModelMetadata
+
 from harness.enums import RoleEnum
-from harness.memory.context_compaction import ContextCompactor
+from harness.memory.context_manager import ContextManager
 from harness.types import Message, ToolCall
 
 
@@ -23,7 +25,7 @@ def history():
 
 def test_text_only_model_needs_no_preflight_estimator_or_capabilities():
     model = TextOnlyModel()
-    compactor = ContextCompactor(model, model="arbitrary-model")
+    compactor = ContextManager(ModelMetadata(), summarizer=model, model="arbitrary-model")
     assert compactor.select_prefix(history(), input_budget=20_000) == 2
     assert model.calls == []
     summary = compactor.compact(history())
@@ -48,7 +50,7 @@ def test_bulky_tool_outputs_are_excerpted_without_mutating_the_transcript():
     messages = tool_history()
     original = [message.model_dump() for message in messages]
     model = TextOnlyModel()
-    compactor = ContextCompactor(model, model="any", max_tool_output_chars=256)
+    compactor = ContextManager(ModelMetadata(), summarizer=model, model="any", max_tool_output_chars=256)
     assert compactor.select_prefix(messages, input_budget=20_000) == len(messages)
     compactor.compact(messages)
     prompt = model.calls[0][0][0].content
@@ -63,15 +65,13 @@ def test_bulky_tool_outputs_are_excerpted_without_mutating_the_transcript():
 def test_tool_output_excerpting_can_be_disabled():
     messages = tool_history()
     model = TextOnlyModel()
-    ContextCompactor(model, model="any", max_tool_output_chars=None).compact(messages)
+    ContextManager(ModelMetadata(), summarizer=model, model="any", max_tool_output_chars=None).compact(messages)
     prompt = model.calls[0][0][0].content
     assert "Tool output excerpt:" not in prompt
     assert "verbose source\\n" * 1000 in prompt
 
 
 def test_preview_leaves_cleanup_to_owner_on_failure():
-    from harness.api.runtime_factory import _build_compaction_preview
-    from harness.providers.model_metadata import ModelMetadata
     from harness.types.context import ContextSnapshot
 
     model = TextOnlyModel()
@@ -85,7 +85,7 @@ def test_preview_leaves_cleanup_to_owner_on_failure():
     model.generate = fail
     model.close = lambda: closed.append(True)
 
-    preview = _build_compaction_preview(ContextCompactor(model, model="arbitrary-id"))
+    preview = ContextManager(ModelMetadata(), summarizer=model, model="arbitrary-id").preview
     snapshot = ContextSnapshot(
         model="arbitrary-id", context_window=20_000, requested_context_window=20_000,
         input_tokens=100, reserved_output=1000, threshold_tokens=15_200,

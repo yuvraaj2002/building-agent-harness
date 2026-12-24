@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from contextlib import ExitStack
 from pathlib import Path
 
 from harness.memory import context_config
-from harness.memory.context_budget import ContextBudget
-from harness.memory.context_compaction import ContextCompaction, ContextCompactor
+from harness.memory.context_manager import ContextManager
 from harness.providers import DEFAULT_MODEL
 from harness.providers.model_metadata import ModelMetadata
 from harness.providers.registry import provider_registry
@@ -14,8 +13,6 @@ from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SEC
 from harness.skills import SkillRegistry
 from harness.tools import ToolRegistry, from_workspace
 from harness.types import Session
-from harness.types.context import ContextSnapshot
-from harness.types.message import Message
 from harness.types.tool_result import ToolError
 from harness.workspaces.git import GitClient
 
@@ -42,21 +39,20 @@ def build_runtime_for_session(
         if close := getattr(model, "close", None):
             resources.callback(close)
         metadata = getattr(model, "metadata", None)
-        budget = (ContextBudget(
-            metadata, ratio=context_config.COMPACTION_THRESHOLD_RATIO,
-            near_threshold=(context_config.EXACT_COUNT_NEAR_THRESHOLD_MIN, context_config.EXACT_COUNT_NEAR_THRESHOLD_MAX),
-        ) if isinstance(metadata, ModelMetadata) else None)
         kwargs = {"metadata": metadata} if metadata is not None else {}
         summarizer = provider_registry.create_model(
             session.provider, model=session.model or DEFAULT_MODEL, registry=ToolRegistry(), **kwargs,
         )
         if close := getattr(summarizer, "close", None):
             resources.callback(close)
-        compactor = ContextCompactor(summarizer, model=session.model or DEFAULT_MODEL)
+        context = (ContextManager(
+            metadata, summarizer=summarizer, model=session.model or DEFAULT_MODEL, ratio=context_config.COMPACTION_THRESHOLD_RATIO,
+            near_threshold=(context_config.EXACT_COUNT_NEAR_THRESHOLD_MIN, context_config.EXACT_COUNT_NEAR_THRESHOLD_MAX),
+        ) if isinstance(metadata, ModelMetadata) else None)
         runtime = AgentRuntime(
-            adapter=model, registry=registry, context_budget=budget,
+            adapter=model, registry=registry, context_manager=context,
             max_steps=max_steps, max_run_seconds=max_run_seconds,
-            preview_compaction=_build_compaction_preview(compactor), selected_skills=selected_skills,
+            selected_skills=selected_skills,
         )
         return runtime, resources.pop_all(), registry
 
@@ -98,20 +94,3 @@ def _load_selected_skills(
             raise ToolError("io_error", f"could not read skill: {name}") from exc
         selected.append((name, instructions))
     return selected
-
-
-def _build_compaction_preview(
-    compactor: ContextCompactor,
-) -> Callable[[list[Message], ContextSnapshot], ContextCompaction | None]:
-    """Wire an already constructed compactor; resource lifetime belongs to setup."""
-    def preview(messages: list[Message], context: ContextSnapshot) -> ContextCompaction | None:
-        input_budget = (
-            context.context_window * context_config.COMPACTION_PREVIEW_BUDGET_PERCENT // 100
-            - context.reserved_output
-        )
-        if input_budget <= 0:
-            return None
-        cut = compactor.select_prefix(messages, input_budget=input_budget)
-        return compactor.compact(messages[:cut]) if cut else None
-
-    return preview

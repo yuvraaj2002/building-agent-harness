@@ -28,7 +28,7 @@ from that history.
   model catalog or branch on model IDs. Unknown models use a configurable
   32,768-token window and 4,096-token output reserve; these are deployment
   assumptions, not verified model capacities.
-- The [budget tracker](../src/harness/memory/context_budget.py) estimates the next
+- The [context manager](../src/harness/memory/context_manager.py) estimates the next
   input as the latest response's input plus output usage, plus newly added
   messages at `ceil(serialized_chars / 3.5)`. Initial requests, partial/missing
   usage, and changed history/configuration use a full local estimate instead.
@@ -65,7 +65,7 @@ from that history.
 
 Explicit adapter `ModelMetadata` overrides and runtime `context_ratio` /
 `exact_count_band` arguments support per-model configuration. Both optional
-capability flags default to false. `ContextCompactor(max_tool_output_chars=None)`
+capability flags default to false. `ContextManager(..., max_tool_output_chars=None)`
 disables excerpts; the default keeps the first and last 6,000 characters of a
 large tool output and marks the omitted middle. Exact error lines in that middle
 may be absent from the summary, but remain in the original transcript.
@@ -372,3 +372,8 @@ models retain the 32768/4096 fallback; these are assumptions, not discovered
 capacity. A fallback output reserve is reduced to one eighth of the window if
 it would not fit a smaller discovered window. Explicit invalid limits fail
 validation instead of silently changing the user's configuration.
+
+The run factory injects a tool-free summarizer into `ContextManager`. This one
+service handles estimates, usage anchors, prefix selection, and Markdown
+summarization. Summary data remains in `context_compaction.py`; setup owns both
+adapter clients and closes them after runtime workers finish.
