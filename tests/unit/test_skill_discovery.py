@@ -85,16 +85,16 @@ def test_runtime_keeps_unselected_skills_out_of_model_request(
         encoding="utf-8",
     )
 
-    _, model, _ = build_runtime_for_session(Session(id="skills-test"))
+    runtime, resources, _ = build_runtime_for_session(Session(id="skills-test"))
     try:
-        body = model._request([Message(role=RoleEnum.USER, content="Inspect the workspace.")], model.model)
+        body = runtime.adapter._request([Message(role=RoleEnum.USER, content="Inspect the workspace.")], runtime.adapter.model)
         prompt = body["messages"][0]["content"]
         assert "Review changes." not in prompt
         assert "Detailed instructions." not in prompt
         assert str(tmp_path) not in prompt
         assert all(tool["function"]["name"] != "load_skill" for tool in body.get("tools", []))
     finally:
-        model.close()
+        resources.close()
 
 
 def test_load_rechecks_skill_path_after_discovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

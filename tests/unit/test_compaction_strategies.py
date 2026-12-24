@@ -69,7 +69,7 @@ def test_tool_output_excerpting_can_be_disabled():
     assert "verbose source\\n" * 1000 in prompt
 
 
-def test_preview_does_not_require_estimation_capability_and_closes_on_failure(monkeypatch):
+def test_preview_leaves_cleanup_to_owner_on_failure():
     from harness.api.runtime_factory import _build_compaction_preview
     from harness.providers.model_metadata import ModelMetadata
     from harness.types.context import ContextSnapshot
@@ -85,18 +85,11 @@ def test_preview_does_not_require_estimation_capability_and_closes_on_failure(mo
     model.generate = fail
     model.close = lambda: closed.append(True)
 
-    def create(provider, *, model: str, registry, metadata):
-        assert provider == "custom-provider"
-        assert registry.specs() == []
-        return engine
-
-    engine = model
-    monkeypatch.setattr("harness.api.runtime_factory.provider_registry.create_model", create)
-    preview = _build_compaction_preview(model, "arbitrary-id")
+    preview = _build_compaction_preview(ContextCompactor(model, model="arbitrary-id"))
     snapshot = ContextSnapshot(
         model="arbitrary-id", context_window=20_000, requested_context_window=20_000,
         input_tokens=100, reserved_output=1000, threshold_tokens=15_200,
     )
     with pytest.raises(RuntimeError, match="summary generation failed"):
         preview(history(), snapshot)
-    assert closed == [True]
+    assert closed == []

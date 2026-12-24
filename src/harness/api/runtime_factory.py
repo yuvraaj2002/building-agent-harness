@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection
+from contextlib import ExitStack
 from pathlib import Path
 
 from harness.memory import context_config
+from harness.memory.context_budget import ContextBudget
 from harness.memory.context_compaction import ContextCompaction, ContextCompactor
 from harness.providers import DEFAULT_MODEL
-from harness.providers.model_adapter import ModelAdapter
+from harness.providers.model_metadata import ModelMetadata
 from harness.providers.registry import provider_registry
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
 from harness.skills import SkillRegistry
@@ -23,12 +25,11 @@ def build_runtime_for_session(
     max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
     skill_names: list[str] | None = None,
     disabled_tools: Collection[str] = (),
-) -> tuple[AgentRuntime, ModelAdapter, ToolRegistry]:
-    """Build the model, tools, and agent runtime used for one API run."""
+) -> tuple[AgentRuntime, ExitStack, ToolRegistry]:
+    """Build the run dependencies; caller closes the returned ExitStack after idle."""
     workspace = Path(session.workspace) if session.workspace else None
-    # Preparing the tool registry for the workspace based upon Git availability or workspace availability.
+    # Resolve tools and selected skills before opening provider clients.
     registry = _build_tool_registry(workspace, disabled_tools=disabled_tools)
-    #Discovering and loading up these specific skills from the skill registry.
     selected_skills = _load_selected_skills(session, skill_names)
     model = provider_registry.create_model(
         session.provider,
@@ -36,17 +37,28 @@ def build_runtime_for_session(
         registry=registry,
     )
 
-    # Every model can summarize through normal text generation.
-    preview_compaction = _build_compaction_preview(model, session.model or DEFAULT_MODEL)
-    runtime = AgentRuntime(
-        adapter=model,
-        registry=registry,
-        max_steps=max_steps,
-        max_run_seconds=max_run_seconds,
-        preview_compaction=preview_compaction,
-        selected_skills=selected_skills,
-    )
-    return runtime, model, registry
+    # Setup owns both clients, including rollback if later construction fails.
+    with ExitStack() as resources:
+        if close := getattr(model, "close", None):
+            resources.callback(close)
+        metadata = getattr(model, "metadata", None)
+        budget = (ContextBudget(
+            metadata, ratio=context_config.COMPACTION_THRESHOLD_RATIO,
+            near_threshold=(context_config.EXACT_COUNT_NEAR_THRESHOLD_MIN, context_config.EXACT_COUNT_NEAR_THRESHOLD_MAX),
+        ) if isinstance(metadata, ModelMetadata) else None)
+        kwargs = {"metadata": metadata} if metadata is not None else {}
+        summarizer = provider_registry.create_model(
+            session.provider, model=session.model or DEFAULT_MODEL, registry=ToolRegistry(), **kwargs,
+        )
+        if close := getattr(summarizer, "close", None):
+            resources.callback(close)
+        compactor = ContextCompactor(summarizer, model=session.model or DEFAULT_MODEL)
+        runtime = AgentRuntime(
+            adapter=model, registry=registry, context_budget=budget,
+            max_steps=max_steps, max_run_seconds=max_run_seconds,
+            preview_compaction=_build_compaction_preview(compactor), selected_skills=selected_skills,
+        )
+        return runtime, resources.pop_all(), registry
 
 
 def _build_tool_registry(workspace: Path | None, *, disabled_tools: Collection[str] = ()) -> ToolRegistry:
@@ -89,10 +101,9 @@ def _load_selected_skills(
 
 
 def _build_compaction_preview(
-    model: ModelAdapter, model_name: str,
-) -> Callable[[list[Message], ContextSnapshot], ContextCompaction | None] | None:
-    """Build normal text compaction without requiring provider counting APIs."""
-
+    compactor: ContextCompactor,
+) -> Callable[[list[Message], ContextSnapshot], ContextCompaction | None]:
+    """Wire an already constructed compactor; resource lifetime belongs to setup."""
     def preview(messages: list[Message], context: ContextSnapshot) -> ContextCompaction | None:
         input_budget = (
             context.context_window * context_config.COMPACTION_PREVIEW_BUDGET_PERCENT // 100
@@ -100,19 +111,7 @@ def _build_compaction_preview(
         )
         if input_budget <= 0:
             return None
-        # Use the same provider/model with an empty registry: summarization cannot
-        # request workspace tools, and estimation covers exactly this request.
-        metadata = getattr(model, "metadata", None)
-        kwargs = {"metadata": metadata} if metadata is not None else {}
-        summarizer = provider_registry.create_model(model.provider, model=model_name, registry=ToolRegistry(), **kwargs)
-        try:
-            compactor = ContextCompactor(summarizer, model=model_name)
-            cut = compactor.select_prefix(
-                messages,
-                input_budget=input_budget,
-            )
-            return compactor.compact(messages[:cut]) if cut else None
-        finally:
-            summarizer.close()
+        cut = compactor.select_prefix(messages, input_budget=input_budget)
+        return compactor.compact(messages[:cut]) if cut else None
 
     return preview

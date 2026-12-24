@@ -8,12 +8,10 @@ from concurrent.futures import Future, wait
 from typing import Literal, TypeVar
 
 from harness.enums import RoleEnum
-from harness.memory import context_config
 from harness.memory.context_budget import ContextBudget, estimate_delta_tokens
 from harness.memory.context_compaction import ContextCompaction
 from harness.prompts import SYSTEM_PROMPT
 from harness.providers.errors import ContextLengthExceeded
-from harness.providers.model_metadata import ModelMetadata
 from harness.providers.model_adapter import ModelAdapter
 from harness.session_events.events import RuntimeEvent, SessionEventType
 from harness.tools import ToolRegistry
@@ -89,10 +87,7 @@ class AgentRuntime:
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
         preview_compaction: CompactionPreview | None = None,
         selected_skills: list[tuple[str, str]] | None = None,
-        context_ratio: float = context_config.COMPACTION_THRESHOLD_RATIO,
-        exact_count_band: tuple[float, float] = (
-            context_config.EXACT_COUNT_NEAR_THRESHOLD_MIN, context_config.EXACT_COUNT_NEAR_THRESHOLD_MAX,
-        ),
+        context_budget: ContextBudget | None = None,
     ) -> None:
         model = adapter if adapter is not None else model
         if model is None or registry is None:
@@ -109,9 +104,7 @@ class AgentRuntime:
         self.selected_skills = selected_skills or []
         self.adapter = model
         self.model = model
-        metadata = getattr(model, "metadata", None)
-        self.context_budget = (ContextBudget(metadata, ratio=context_ratio, near_threshold=exact_count_band)
-                               if isinstance(metadata, ModelMetadata) else None)
+        self.context_budget = context_budget
         self.registry = registry
         self._workers: list[threading.Thread] = []
         self.last_run_usage: TokenUsage | None = None

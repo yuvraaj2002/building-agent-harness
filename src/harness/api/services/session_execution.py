@@ -18,7 +18,6 @@ from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas.sessions import CompactSessionResponse, CreateMessageRequest
 from harness.api.store import SessionRepository
 from harness.enums import RoleEnum
-from harness.providers.model_adapter import ModelAdapter
 from harness.providers.credentials import CredentialStorageError
 from harness.runtime import ContextCountingUnavailable
 from harness.providers.registry import provider_registry
@@ -57,19 +56,19 @@ class SessionExecutionService:
         return f"event: {event}\ndata: {payload}\n\n"
 
     @staticmethod
-    def _close_model(model: ModelAdapter | None) -> None:
-        close = getattr(model, "close", None)
+    def _close_resources(resources) -> None:
+        close = getattr(resources, "close", None)
         if close is not None:
             close()
 
     def compact(self, session_id: str, store: SessionRepository) -> CompactSessionResponse:
         try:
-            started = store.reserve_run(session_id)
+            started = store.reserve_run_if_free(session_id)
         except LookupError:
             raise HTTPException(404, f"session not found: {session_id}") from None
         if not started:
             raise HTTPException(409, "Wait for the current run to finish before compacting.")
-        model = None
+        resources = None
         try:
             session = store.get(session_id)
             assert session is not None
@@ -79,7 +78,7 @@ class SessionExecutionService:
                 raise HTTPException(422, "Select a provider and model before running this session.")
             session.provider, session.model = saved.provider, saved.model
             settings = saved.effective(defaults)
-            runtime, model, _ = build_runtime_for_session(
+            runtime, resources, _ = build_runtime_for_session(
                 session, max_steps=settings.agent.max_steps, max_run_seconds=settings.agent.max_run_seconds,
                 disabled_tools=tuple(settings.disabled_tools),
             )
@@ -105,7 +104,7 @@ class SessionExecutionService:
             raise HTTPException(502, str(exc)) from exc
         finally:
             try:
-                SessionExecutionService._close_model(model)
+                SessionExecutionService._close_resources(resources)
             finally:
                 store.release_run(session_id)
 
@@ -195,7 +194,7 @@ class SessionExecutionService:
             publish(event)
 
         handler = None
-        model = None
+        resources = None
         try:
             # Get session against the session id
             session = store.get(session_id)
@@ -214,7 +213,7 @@ class SessionExecutionService:
             run_session = session.model_copy(update={"provider": provider, "model": model_id})
             limits = settings.agent
             approval_policy = settings.tool_approval
-            runtime, model, _registry = build_runtime_for_session(
+            runtime, resources, _registry = build_runtime_for_session(
                 run_session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds,
                 skill_names=body.skill_names,
                 disabled_tools=tuple(settings.disabled_tools),
@@ -239,7 +238,7 @@ class SessionExecutionService:
                     handler.finish_error(exc, {"run_id": run_id, "status": "error", "usage": None})
             finally:
                 try:
-                    SessionExecutionService._close_model(model)
+                    SessionExecutionService._close_resources(resources)
                 finally:
                     store.release_run(session_id)
             if isinstance(exc, WorkspaceSettingsError):
@@ -272,7 +271,7 @@ class SessionExecutionService:
                 runtime.wait_for_idle()
             finally:
                 try:
-                    SessionExecutionService._close_model(model)
+                    SessionExecutionService._close_resources(resources)
                 finally:
                     store.release_run(session_id)
 

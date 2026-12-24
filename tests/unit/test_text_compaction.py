@@ -76,24 +76,16 @@ def test_custom_summary_prompt_is_used_for_estimation_and_generation():
     assert engine.calls[0][0][0].content.startswith("Custom instructions\n\n")
 
 
-def test_preview_uses_separate_tool_free_model_and_closes_it(monkeypatch):
+def test_preview_uses_injected_compactor_without_closing_it():
     engine = TextModel()
 
-    def create(provider, *, model, registry, metadata):
-        assert provider == "deepseek"
-        assert model == "summary"
-        assert registry.specs() == []
-        assert metadata == engine.metadata
-        return engine
-
-    monkeypatch.setattr("harness.api.runtime_factory.provider_registry.create_model", create)
-    preview = _build_compaction_preview(TextModel(), "summary")
+    preview = _build_compaction_preview(ContextCompactor(engine, model="summary"))
     result = preview(history(), ContextSnapshot(
         model="summary", context_window=100_000, requested_context_window=100_000,
         input_tokens=100, reserved_output=4096, threshold_tokens=100_001,
     ))
     assert result.text == engine.response.content
-    assert engine.closed
+    assert not engine.closed
 
 
 @pytest.mark.parametrize("adapter", [DeepSeekAdapter, GroqAdapter, OllamaAdapter, OpenRouterAdapter])

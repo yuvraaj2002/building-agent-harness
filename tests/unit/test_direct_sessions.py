@@ -46,7 +46,7 @@ def test_direct_session_reads_and_edits_live_workspace(tmp_path, has_git):
 
         assert client.put(f"/sessions/{body['id']}/settings", json={"provider": "deepseek", "model": DEFAULT_MODEL}).status_code == 200
         session = app.state.sessions.get(body["id"])
-        _, model, registry = build_runtime_for_session(session)
+        runtime, resources, registry = build_runtime_for_session(session)
         try:
             names = {spec.name for spec in registry.specs()}
             assert ("git_status" in names) == has_git
@@ -62,7 +62,7 @@ def test_direct_session_reads_and_edits_live_workspace(tmp_path, has_git):
             assert result.error is None, result
             assert source.read_text() == "updated\n"
         finally:
-            model.close()
+            resources.close()
 
         assert client.delete(f"/sessions/{session.id}").status_code == 204
         assert source.read_text() == "updated\n"
