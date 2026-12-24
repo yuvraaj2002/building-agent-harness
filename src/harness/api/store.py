@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4, uuid7
 
-from harness.api.approvals import ApprovalBroker
+from harness.tools.approvals import ApprovalBroker
 from harness.providers.registry import DEFAULT_PROVIDER, provider_registry
 from harness.session_events.events import RuntimeEvent, SessionEvent, SessionEventHandler, SessionEventType
 from harness.session_events.replay import replay_session

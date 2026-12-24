@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
-from harness.api.approvals import ApprovalDecision
+from harness.tools.approvals import ApprovalDecision
 from harness.api.deps import get_session_store
 from harness.api.local import require_local_settings_write
 from harness.api.store import SessionRepository

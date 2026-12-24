@@ -1,4 +1,4 @@
-"""Coordinate live tool approvals between run workers and the HTTP API."""
+"""Coordinate tool approval requests, decisions, cancellation, and expiry."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field

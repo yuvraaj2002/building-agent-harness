@@ -13,7 +13,7 @@ import httpx
 from fastapi import HTTPException, status
 from starlette.concurrency import run_in_threadpool
 
-from harness.api.approvals import ApprovalOutcome
+from harness.tools.approvals import ApprovalOutcome
 from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas.sessions import CompactSessionResponse, CreateMessageRequest
 from harness.api.store import SessionRepository
