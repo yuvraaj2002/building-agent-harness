@@ -17,7 +17,6 @@ import {
   Settings2,
   Sun,
   Moon,
-  Terminal,
   X,
 } from "lucide-react";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -30,6 +29,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { ToolApprovalCard } from "./components/ToolApprovalCard";
 import { WorkspaceAgents } from "./components/WorkspaceAgents";
 import { WorkspaceFiles } from "./components/WorkspaceFiles";
+import { WorkspaceSidePane } from "./components/WorkspaceSidePane";
 import { WorkspaceTerminal } from "./components/WorkspaceTerminal";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { readCollapsedWorkspaces, saveCollapsedWorkspaces } from "./lib/workspaceCollapse";
@@ -230,11 +230,9 @@ export default function App() {
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
-  const [filesOpen, setFilesOpen] = useState(false);
-  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [rightPane, setRightPane] = useState<"home" | "files" | "terminal" | null>(null);
   const [agentsOpen, setAgentsOpen] = useState(false);
-  const filesToggle = useRef<HTMLButtonElement>(null);
-  const terminalToggle = useRef<HTMLButtonElement>(null);
+  const rightPaneToggle = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSession, setSettingsSession] = useState<Session | null>(null);
   const [workspaceSettingsPath, setWorkspaceSettingsPath] = useState<string | null>(null);
@@ -342,7 +340,7 @@ export default function App() {
       }
       if (e.key === "Escape") {
         setNavOpen(false);
-        if (!navOpen && !searchOpen) setFilesOpen(false);
+        if (!navOpen && !searchOpen) setRightPane(null);
         setSearchOpen(false);
       }
     };
@@ -442,36 +440,38 @@ export default function App() {
               Harness
             </span>
           </div>
-          <button
-            className="icon-button sidebar-collapse"
-            aria-label="Hide sidebar"
-            onClick={() => {
-              setSidebarHidden(true);
-              setNavOpen(false);
-            }}
-          >
-            <PanelLeft size={17} />
-          </button>
+          <div className="sidebar-brand-actions">
+            <button
+              className="icon-button"
+              aria-label="New chat"
+              title="New chat (⇧⌘O)"
+              onClick={() => void startNew()}
+              disabled={booting || pickingWorkspace}
+            >
+              <Plus size={16} />
+            </button>
+            <button
+              className={`icon-button${searchOpen ? " is-active" : ""}`}
+              aria-label="Search chats"
+              aria-expanded={searchOpen}
+              title="Search chats (⌘K)"
+              onClick={() => setSearchOpen(!searchOpen)}
+            >
+              <Search size={15} />
+            </button>
+            <button
+              className="icon-button sidebar-collapse"
+              aria-label="Hide sidebar"
+              title="Hide sidebar"
+              onClick={() => {
+                setSidebarHidden(true);
+                setNavOpen(false);
+              }}
+            >
+              <PanelLeft size={17} />
+            </button>
+          </div>
         </div>
-        <nav className="primary-nav">
-          <button
-            className="nav-item new-chat"
-            onClick={() => void startNew()}
-            disabled={booting || pickingWorkspace}
-          >
-            <Plus size={17} />
-            <span>New chat</span>
-            <kbd>⇧ ⌘ O</kbd>
-          </button>
-          <button
-            className="nav-item"
-            onClick={() => setSearchOpen(!searchOpen)}
-          >
-            <Search size={16} />
-            <span>Search chats</span>
-            <kbd>⌘ K</kbd>
-          </button>
-        </nav>
         {searchOpen && (
           <div className="sidebar-search">
             <Search size={14} />
@@ -584,38 +584,15 @@ export default function App() {
                   <Bot size={16} /><span>Agents</span>
                 </button>
                 <button
-                  ref={filesToggle}
-                  className="workspace-files-toggle"
-                  aria-expanded={filesOpen}
-                  aria-controls={filesOpen ? "workspace-files-panel" : undefined}
-                  aria-label="Workspace files"
-                  title="Workspace files"
-                  onClick={() => {
-                    setFilesOpen((open) => {
-                      if (!open) setTerminalOpen(false);
-                      return !open;
-                    });
-                  }}
+                  ref={rightPaneToggle}
+                  type="button"
+                  className={`workspace-panel-toggle${rightPane !== null ? " is-active" : ""}`}
+                  aria-expanded={rightPane !== null}
+                  aria-label="Toggle right side pane"
+                  title="Toggle right side pane"
+                  onClick={() => setRightPane((current) => (current ? null : "home"))}
                 >
                   <PanelRight size={16} />
-                  <span>Files</span>
-                </button>
-                <button
-                  ref={terminalToggle}
-                  className="workspace-files-toggle"
-                  aria-expanded={terminalOpen}
-                  aria-controls={terminalOpen ? "workspace-terminal-panel" : undefined}
-                  aria-label="Workspace terminal"
-                  title="Workspace terminal"
-                  onClick={() => {
-                    setTerminalOpen((open) => {
-                      if (!open) setFilesOpen(false);
-                      return !open;
-                    });
-                  }}
-                >
-                  <Terminal size={16} />
-                  <span>Terminal</span>
                 </button>
               </>
             )}
@@ -778,23 +755,37 @@ export default function App() {
               )}
             </div>}
           </div>
-          {filesOpen && session?.workspace && (
-            <WorkspaceFiles
-              key={session.id}
-              sessionId={session.id}
+          {rightPane === "home" && session?.workspace && (
+            <WorkspaceSidePane
+              key={`side-pane-${session.id}`}
+              onOpenFiles={() => setRightPane("files")}
+              onOpenTerminal={() => setRightPane("terminal")}
+              onOpenAgents={() => setAgentsOpen(true)}
               onClose={() => {
-                setFilesOpen(false);
-                filesToggle.current?.focus();
+                setRightPane(null);
+                rightPaneToggle.current?.focus();
               }}
             />
           )}
-          {terminalOpen && session?.workspace && (
+          {rightPane === "files" && session?.workspace && (
+            <WorkspaceFiles
+              key={session.id}
+              sessionId={session.id}
+              onBack={() => setRightPane("home")}
+              onClose={() => {
+                setRightPane(null);
+                rightPaneToggle.current?.focus();
+              }}
+            />
+          )}
+          {rightPane === "terminal" && session?.workspace && (
             <WorkspaceTerminal
               key={session.id}
               sessionId={session.id}
+              onBack={() => setRightPane("home")}
               onClose={() => {
-                setTerminalOpen(false);
-                terminalToggle.current?.focus();
+                setRightPane(null);
+                rightPaneToggle.current?.focus();
               }}
             />
           )}

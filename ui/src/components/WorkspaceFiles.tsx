@@ -22,13 +22,14 @@ interface Location {
 interface Props {
   sessionId: string;
   onClose: () => void;
+  onBack?: () => void;
 }
 
 function fileName(path: string) {
   return path.split("/").filter(Boolean).at(-1) ?? path;
 }
 
-export function WorkspaceFiles({ sessionId, onClose }: Props) {
+export function WorkspaceFiles({ sessionId, onClose, onBack }: Props) {
   const [folders, setFolders] = useState<Location[]>([{ path: ".", offset: 0 }]);
   const [file, setFile] = useState<string>();
   const [browserMode, setBrowserMode] = useState<"files" | "changes">("files");
@@ -153,6 +154,20 @@ export function WorkspaceFiles({ sessionId, onClose }: Props) {
       }}
     >
       <div className="workspace-files-heading">
+        {onBack && (
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => {
+              dialog.current?.close();
+              onBack();
+            }}
+            aria-label="Back to side pane"
+            title="Back to side pane"
+          >
+            <ArrowLeft size={16} />
+          </button>
+        )}
         <h2 id="workspace-files-title">Workspace files</h2>
         <button className="icon-button" onClick={() => setRevision((value) => value + 1)} aria-label="Refresh files" title="Refresh files">
           <RefreshCw size={15} />

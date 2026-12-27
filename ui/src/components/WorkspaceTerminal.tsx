@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Maximize2, Minimize2, Plus, RotateCw, X } from "lucide-react";
+import { ArrowLeft, Maximize2, Minimize2, Plus, RotateCw, X } from "lucide-react";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -10,6 +10,7 @@ import { useTheme, type Theme } from "../hooks/useTheme";
 interface Props {
   sessionId: string;
   onClose: () => void;
+  onBack?: () => void;
 }
 
 type ConnectionStatus = "connecting" | "connected" | "exited";
@@ -235,7 +236,7 @@ function TerminalInstance({
   );
 }
 
-export function WorkspaceTerminal({ sessionId, onClose }: Props) {
+export function WorkspaceTerminal({ sessionId, onClose, onBack }: Props) {
   const { theme } = useTheme();
   const [expanded, setExpanded] = useState(false);
   const nextNumberRef = useRef(2);
@@ -296,6 +297,20 @@ export function WorkspaceTerminal({ sessionId, onClose }: Props) {
       }}
     >
       <div className="workspace-files-heading">
+        {onBack && (
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => {
+              dialog.current?.close();
+              onBack();
+            }}
+            aria-label="Back to side pane"
+            title="Back to side pane"
+          >
+            <ArrowLeft size={16} />
+          </button>
+        )}
         <h2 id="workspace-terminal-title">Terminal</h2>
         <span className="workspace-terminal-status" data-status={activeTab.status} role="status">
           {STATUS_LABEL[activeTab.status]}
