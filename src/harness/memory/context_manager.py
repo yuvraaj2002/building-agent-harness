@@ -3,7 +3,6 @@
 import hashlib
 import json
 import math
-from collections import deque
 from collections.abc import Callable
 from math import ceil
 
@@ -14,7 +13,7 @@ from harness.prompts import SYSTEM_PROMPT
 from harness.prompts.context_compaction_prompt import CONTEXT_COMPACTION_SYSTEM_PROMPT, CONTEXT_COMPACTION_USER_PROMPT
 from harness.providers.model_adapter import ModelAdapter
 from harness.providers.model_metadata import ModelMetadata
-from harness.types import Message, TokenUsage
+from harness.types import Message, TokenUsage, ToolCall
 from harness.types.context import ContextSnapshot
 
 
@@ -158,31 +157,51 @@ class ContextManager:
             raise ValueError("Compaction input budget cannot be negative")
 
         boundaries: list[int] = []
-        pending_tools: deque[str] = deque()
+        pending_tools: list[ToolCall] = []
         in_turn = False
         turn_complete = False
+
+        def add_boundary(pos: int) -> None:
+            if not boundaries or boundaries[-1] != pos:
+                boundaries.append(pos)
+
+        def match_pending_tool(message: Message) -> int | None:
+            if message.tool_call_id is not None:
+                for idx, call in enumerate(pending_tools):
+                    if call.id == message.tool_call_id and (message.name is None or call.name == message.name):
+                        return idx
+                return None
+            for idx, call in enumerate(pending_tools):
+                if call.name == message.name:
+                    return idx
+            return None
+
         for index, message in enumerate(messages):
             if pending_tools:
-                if message.role != RoleEnum.TOOL or message.name != pending_tools[0]:
+                if message.role != RoleEnum.TOOL:
                     break
-                pending_tools.popleft()
+                matched = match_pending_tool(message)
+                if matched is None:
+                    break
+                pending_tools.pop(matched)
+                if not pending_tools:
+                    turn_complete = True
+                    add_boundary(index + 1)
             elif message.role == RoleEnum.USER:
                 if in_turn:
                     if not turn_complete:
                         break
-                    boundaries.append(index)
+                    add_boundary(index)
                 in_turn = True
                 turn_complete = False
-            elif message.role == RoleEnum.ASSISTANT and in_turn:
-                pending_tools.extend(call.name for call in message.tool_calls)
+            elif message.role == RoleEnum.ASSISTANT:
+                in_turn = True
+                pending_tools.extend(message.tool_calls)
                 turn_complete = not pending_tools
+                if turn_complete and message.stop_reason is None:
+                    add_boundary(index + 1)
             elif message.role == RoleEnum.TOOL:
                 break
-
-        else:
-            # An on-demand request can end directly after a completed reply.
-            if turn_complete and messages[-1].role == RoleEnum.ASSISTANT and messages[-1].stop_reason is None:
-                boundaries.append(len(messages))
 
         for cut in reversed(boundaries):
             prompt = self._prompt_messages(messages[:cut], system_prompt)[0].content

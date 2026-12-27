@@ -30,6 +30,10 @@ class Message(BaseModel):
         default=None,
         description="Tool name on TOOL turns; unused for other roles.",
     )
+    tool_call_id: str | None = Field(
+        default=None,
+        description="Tool call id on TOOL turns when recorded; optional for legacy messages.",
+    )
     tool_calls: list[ToolCall] = Field(
         default_factory=list,
         description="Tool invocations proposed on assistant turns; empty for other roles.",

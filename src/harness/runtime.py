@@ -61,7 +61,9 @@ def _model_history(messages: list[Message]) -> list[Message]:
             if result_index >= len(history):
                 break
             result = history[result_index]
-            if result.role != RoleEnum.TOOL or result.name != call.name:
+            if result.role != RoleEnum.TOOL or (
+                result.tool_call_id != call.id if result.tool_call_id is not None else result.name != call.name
+            ):
                 break
             completed += 1
         if completed < len(message.tool_calls):
@@ -187,7 +189,10 @@ class AgentRuntime:
         if self.context_manager is None or self.preview_compaction is None:
             raise ContextCountingUnavailable("Session compaction is unavailable.")
         start, prior_summary, tail, history = self._model_input(session.messages)
-        if not any(message.role == RoleEnum.USER for message in tail):
+        if not any(
+            message.role in (RoleEnum.USER, RoleEnum.ASSISTANT) and message.stop_reason != "compaction_required"
+            for message in tail
+        ):
             return None
 
         model_id = session.model or getattr(self.adapter, "model", "unknown")
@@ -307,7 +312,7 @@ class AgentRuntime:
             error_code: str | None = None,
         ) -> None:
             content = f"[{error_code}] {error}" if error is not None else str(result)
-            tool_message = Message(role=RoleEnum.TOOL, content=content, name=call.name)
+            tool_message = Message(role=RoleEnum.TOOL, content=content, name=call.name, tool_call_id=call.id)
             emit(SessionEventType.TOOL_RESULT, {
                 "tool_call_id": call.id, "name": call.name,
                 "result": result, "error": error, "error_code": error_code,
@@ -540,7 +545,7 @@ class AgentRuntime:
             if active_tool is not None:
                 # This is an observation of uncertainty, not a claim of rollback.
                 error = "Run deadline exceeded; tool result unavailable. Execution may still be finishing."
-                tool_message = Message(role=RoleEnum.TOOL, name=active_tool.name,
+                tool_message = Message(role=RoleEnum.TOOL, name=active_tool.name, tool_call_id=active_tool.id,
                                        content=error, stop_reason="run_timeout")
                 emit(SessionEventType.TOOL_RESULT, {
                     "tool_call_id": active_tool.id, "name": active_tool.name,

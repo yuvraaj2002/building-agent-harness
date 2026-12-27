@@ -93,3 +93,71 @@ def test_preview_leaves_cleanup_to_owner_on_failure():
     with pytest.raises(RuntimeError, match="summary generation failed"):
         preview(history(), snapshot)
     assert closed == []
+
+
+def test_select_prefix_picks_mid_turn_completed_batch_boundary_without_splitting_batch():
+    compactor = ContextManager(ModelMetadata(), max_tool_output_chars=None)
+    messages = [
+        Message(role=RoleEnum.USER, content="Inspect and update the project"),
+        Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="c1", name="read_file", arguments={"path": "a.py"})]),
+        Message(role=RoleEnum.TOOL, name="read_file", tool_call_id="c1", content="alpha"),
+        Message(role=RoleEnum.ASSISTANT, tool_calls=[
+            ToolCall(id="c2", name="read_file", arguments={"path": "b.py"}),
+            ToolCall(id="c3", name="grep", arguments={"q": "foo"}),
+        ]),
+        Message(role=RoleEnum.TOOL, name="read_file", tool_call_id="c2", content="beta"),
+        Message(role=RoleEnum.TOOL, name="grep", tool_call_id="c3", content="gamma" * 200),
+    ]
+    # Budget fits prefix through index 2 (User + first Assistant/Tool batch),
+    # and is too small for the second batch ending at index 5.
+    budget_for_first_batch = compactor._prompt_messages(messages[:3])[0].content
+    cut = compactor.select_prefix(
+        messages,
+        input_budget=len(budget_for_first_batch),
+        count_tokens=len,
+    )
+    assert cut == 3
+
+
+def test_select_prefix_matches_out_of_order_multi_tool_batch_by_id_and_name():
+    compactor = ContextManager(ModelMetadata(), max_tool_output_chars=None)
+    by_id = [
+        Message(role=RoleEnum.USER, content="Run checks"),
+        Message(role=RoleEnum.ASSISTANT, tool_calls=[
+            ToolCall(id="c1", name="read_file", arguments={"path": "a.py"}),
+            ToolCall(id="c2", name="read_file", arguments={"path": "b.py"}),
+        ]),
+        Message(role=RoleEnum.TOOL, name="read_file", tool_call_id="c2", content="b"),
+        Message(role=RoleEnum.TOOL, name="read_file", tool_call_id="c1", content="a"),
+    ]
+    assert compactor.select_prefix(by_id, input_budget=20_000) == 4
+
+    by_name = [
+        Message(role=RoleEnum.USER, content="Run checks"),
+        Message(role=RoleEnum.ASSISTANT, tool_calls=[
+            ToolCall(id="c1", name="read_file", arguments={"path": "a.py"}),
+            ToolCall(id="c2", name="grep", arguments={"q": "x"}),
+        ]),
+        Message(role=RoleEnum.TOOL, name="grep", content="match"),
+        Message(role=RoleEnum.TOOL, name="read_file", content="a"),
+    ]
+    assert compactor.select_prefix(by_name, input_budget=20_000) == 4
+
+
+def test_select_prefix_never_cuts_incomplete_batch_or_orphaned_tool():
+    compactor = ContextManager(ModelMetadata(), max_tool_output_chars=None)
+    incomplete = [
+        Message(role=RoleEnum.USER, content="Run two tools"),
+        Message(role=RoleEnum.ASSISTANT, tool_calls=[
+            ToolCall(id="c1", name="read_file", arguments={"path": "a.py"}),
+            ToolCall(id="c2", name="grep", arguments={"q": "x"}),
+        ]),
+        Message(role=RoleEnum.TOOL, name="read_file", tool_call_id="c1", content="a"),
+    ]
+    assert compactor.select_prefix(incomplete, input_budget=20_000) == 0
+
+    orphaned = [
+        Message(role=RoleEnum.USER, content="Hello"),
+        Message(role=RoleEnum.TOOL, name="read_file", tool_call_id="c1", content="orphan"),
+    ]
+    assert compactor.select_prefix(orphaned, input_budget=20_000) == 0

@@ -229,3 +229,42 @@ def test_missing_or_partial_usage_does_not_block_tool_execution(usage):
     assert len(adapter.histories) == 2
     assert any(message.role == RoleEnum.TOOL and message.content == "echo result" for message in session.messages)
     assert session.messages[-1].content == "Completed"
+
+
+def test_compact_session_supports_mid_turn_prefix_and_assistant_tool_tail():
+    adapter = Adapter([], full_input=100)
+    messages = [
+        Message(role=RoleEnum.USER, content="Inspect and fix"),
+        Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="c1", name="read_file", arguments={})]),
+        Message(role=RoleEnum.TOOL, name="read_file", tool_call_id="c1", content="first"),
+        Message(role=RoleEnum.ASSISTANT, tool_calls=[ToolCall(id="c2", name="write_file", arguments={})]),
+        Message(role=RoleEnum.TOOL, name="write_file", tool_call_id="c2", content="second"),
+    ]
+    session = Session(id="mid-turn", provider="fixture", model="model", messages=messages)
+
+    compactions = []
+
+    def compact(preview_messages, context):
+        compactions.append(preview_messages)
+        # First compaction summarizes through index 2 (first Assistant/Tool batch);
+        # second compaction summarizes through Tool(c2) (index 2 in preview_messages, index 4 in session.messages).
+        cut_index = 2
+        return ContextCompaction(summarized_through_message_index=cut_index, text="## What is done\nCompacted.")
+
+    runtime = AgentRuntime(adapter=adapter, context_manager=manager_with_preview(adapter, compact), registry=ToolRegistry())
+    events = []
+    first = runtime.compact_session(session, on_event=events.append)
+    assert first is not None
+    assert first[0].summarized_through_message_index == 2
+
+    start, prior_summary, tail, history = runtime._model_input(session.messages)
+    assert start == 3
+    assert prior_summary is not None
+    assert tail[0].role == RoleEnum.ASSISTANT
+    assert tail[0].tool_calls[0].id == "c2"
+    assert [m.role for m in history] == [RoleEnum.SYSTEM, RoleEnum.ASSISTANT, RoleEnum.TOOL]
+
+    # A follow-up compaction on the Assistant(tool_calls)-led tail also succeeds without a User message in tail.
+    second = runtime.compact_session(session, on_event=events.append)
+    assert second is not None
+    assert second[0].summarized_through_message_index == 4
