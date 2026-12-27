@@ -14,7 +14,9 @@ from harness.api.routes.providers import router as providers_router
 from harness.api.routes.sessions import router as sessions_router
 from harness.api.routes.steering import router as steering_router
 from harness.api.routes.skills import router as skills_router
+from harness.api.routes.terminal import router as terminal_router
 from harness.api.routes.workspaces import router as workspaces_router
+from harness.api.services.terminal import TerminalManager
 from harness.api.store import SessionRepository
 from harness.session_events import TranscriptStore
 from harness.workspaces.path_search import WorkspacePathSearch
@@ -26,9 +28,11 @@ async def lifespan(application: FastAPI):
     application.state.transcripts = transcripts
     application.state.sessions = SessionRepository(transcripts)
     application.state.workspace_path_search = WorkspacePathSearch()
+    application.state.terminal_manager = TerminalManager()
     try:
         yield
     finally:
+        await application.state.terminal_manager.close_all()
         application.state.workspace_path_search.close()
 
 
@@ -58,6 +62,7 @@ def create_app() -> FastAPI:
     application.include_router(steering_router)
     application.include_router(context_router)
     application.include_router(skills_router)
+    application.include_router(terminal_router)
     add_scalar_reference(application, route="/scalar", agent=AgentScalarConfig(disabled=True), telemetry=False)
 
     @application.get("/docs", include_in_schema=False)

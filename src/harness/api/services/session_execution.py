@@ -81,6 +81,7 @@ class SessionExecutionService:
             runtime, resources, _ = build_runtime_for_session(
                 session, max_steps=settings.agent.max_steps, max_run_seconds=settings.agent.max_run_seconds,
                 disabled_tools=tuple(settings.disabled_tools),
+                session_settings=saved,
             )
             run_id = str(uuid4())
             handler = SessionEventHandler(store.open_transcript(session_id), session_id=session_id, run_id=run_id)
@@ -217,6 +218,7 @@ class SessionExecutionService:
                 run_session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds,
                 skill_names=body.skill_names,
                 disabled_tools=tuple(settings.disabled_tools),
+                session_settings=saved_settings,
             )
             transcript = store.open_transcript(session_id)
             handler = SessionEventHandler(transcript, session_id=session_id, run_id=run_id, forward=forward)

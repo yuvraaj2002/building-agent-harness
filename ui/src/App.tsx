@@ -17,6 +17,7 @@ import {
   Settings2,
   Sun,
   Moon,
+  Terminal,
   X,
 } from "lucide-react";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -29,6 +30,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { ToolApprovalCard } from "./components/ToolApprovalCard";
 import { WorkspaceAgents } from "./components/WorkspaceAgents";
 import { WorkspaceFiles } from "./components/WorkspaceFiles";
+import { WorkspaceTerminal } from "./components/WorkspaceTerminal";
 import { WorkspaceList } from "./components/WorkspaceList";
 import { readCollapsedWorkspaces, saveCollapsedWorkspaces } from "./lib/workspaceCollapse";
 import { Composer } from "./components/Composer";
@@ -229,8 +231,10 @@ export default function App() {
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const filesToggle = useRef<HTMLButtonElement>(null);
+  const terminalToggle = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSession, setSettingsSession] = useState<Session | null>(null);
   const [workspaceSettingsPath, setWorkspaceSettingsPath] = useState<string | null>(null);
@@ -586,10 +590,32 @@ export default function App() {
                   aria-controls={filesOpen ? "workspace-files-panel" : undefined}
                   aria-label="Workspace files"
                   title="Workspace files"
-                  onClick={() => setFilesOpen((open) => !open)}
+                  onClick={() => {
+                    setFilesOpen((open) => {
+                      if (!open) setTerminalOpen(false);
+                      return !open;
+                    });
+                  }}
                 >
                   <PanelRight size={16} />
                   <span>Files</span>
+                </button>
+                <button
+                  ref={terminalToggle}
+                  className="workspace-files-toggle"
+                  aria-expanded={terminalOpen}
+                  aria-controls={terminalOpen ? "workspace-terminal-panel" : undefined}
+                  aria-label="Workspace terminal"
+                  title="Workspace terminal"
+                  onClick={() => {
+                    setTerminalOpen((open) => {
+                      if (!open) setFilesOpen(false);
+                      return !open;
+                    });
+                  }}
+                >
+                  <Terminal size={16} />
+                  <span>Terminal</span>
                 </button>
               </>
             )}
@@ -759,6 +785,16 @@ export default function App() {
               onClose={() => {
                 setFilesOpen(false);
                 filesToggle.current?.focus();
+              }}
+            />
+          )}
+          {terminalOpen && session?.workspace && (
+            <WorkspaceTerminal
+              key={session.id}
+              sessionId={session.id}
+              onClose={() => {
+                setTerminalOpen(false);
+                terminalToggle.current?.focus();
               }}
             />
           )}

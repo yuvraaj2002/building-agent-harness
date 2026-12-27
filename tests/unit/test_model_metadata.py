@@ -165,3 +165,69 @@ def test_invalid_per_model_overrides_fail_explicitly(monkeypatch, override):
     monkeypatch.setenv('HARNESS_MODEL_LIMITS', json.dumps({'example/test': override}))
     with pytest.raises(ValueError):
         resolve_model_metadata('example', 'test')
+
+
+def test_catalog_ttl_hit_and_expiry_evicts_on_read(monkeypatch):
+    from harness.providers import model_metadata
+
+    monkeypatch.setattr(model_metadata, 'CATALOG_LIMITS', {})
+    now = [100.0]
+    monkeypatch.setattr(model_metadata.time, 'monotonic', lambda: now[0])
+
+    model_metadata.record_catalog_limits('openrouter', 'ttl-model', 'https://one/v1', {
+        'context_length': 64000, 'top_provider': {'max_completion_tokens': 8192},
+    })
+    assert ('openrouter', 'ttl-model', 'https://one/v1') in model_metadata.CATALOG_LIMITS
+
+    now[0] = 699.9  # 599.9s elapsed (< 600s)
+    hit = model_metadata.resolve_model_metadata('openrouter', 'ttl-model', 'https://one/v1')
+    assert (hit.context_window, hit.max_output_tokens, hit.context_window_source) == (64000, 8192, 'catalog')
+
+    now[0] = 700.0  # 600.0s elapsed (expired)
+    expired = model_metadata.resolve_model_metadata('openrouter', 'ttl-model', 'https://one/v1')
+    assert expired.context_window_source == 'fallback'
+    assert expired.context_window == 32768
+    assert ('openrouter', 'ttl-model', 'https://one/v1') not in model_metadata.CATALOG_LIMITS
+
+
+def test_get_or_fetch_model_metadata_caches_refreshes_and_falls_back(monkeypatch):
+    from harness.providers import model_metadata
+
+    monkeypatch.setattr(model_metadata, 'CATALOG_LIMITS', {})
+    now = [10.0]
+    monkeypatch.setattr(model_metadata.time, 'monotonic', lambda: now[0])
+    calls = []
+
+    def fetcher(provider, model, endpoint):
+        calls.append((provider, model, endpoint))
+        return {'context_length': 128000, 'top_provider': {'max_completion_tokens': 16000}}
+
+    first = model_metadata.get_or_fetch_model_metadata(
+        'openrouter', 'gpt-test', 'https://one/v1', fetcher=fetcher,
+    )
+    assert (first.context_window, first.max_output_tokens, first.context_window_source) == (128000, 16000, 'catalog')
+    assert len(calls) == 1
+
+    now[0] = 310.0  # Fresh cache hit
+    second = model_metadata.get_or_fetch_model_metadata(
+        'openrouter', 'gpt-test', 'https://one/v1', fetcher=fetcher,
+    )
+    assert (second.context_window, second.max_output_tokens) == (128000, 16000)
+    assert len(calls) == 1
+
+    now[0] = 610.0  # Expired -> refetch
+    third = model_metadata.get_or_fetch_model_metadata(
+        'openrouter', 'gpt-test', 'https://one/v1', fetcher=fetcher,
+    )
+    assert (third.context_window, third.max_output_tokens) == (128000, 16000)
+    assert len(calls) == 2
+
+    # Failure or missing limits falls back gracefully to known/fallback metadata.
+    def failing_fetcher(provider, model, endpoint):
+        raise RuntimeError('network down')
+
+    fallback = model_metadata.get_or_fetch_model_metadata(
+        'deepseek', 'deepseek-flash', 'https://api.deepseek.com', fetcher=failing_fetcher,
+    )
+    assert fallback.context_window == 1_000_000
+    assert fallback.context_window_source == 'known'

@@ -10,6 +10,8 @@ export interface CatalogModel {
   configured: boolean;
   capabilities: string[];
   status: "available" | "not_configured" | "offline" | "unavailable";
+  contextWindow?: number;
+  contextWindowSource?: string;
 }
 export interface CatalogProvider {
   provider: ProviderId;

@@ -1,8 +1,11 @@
 """Local provider/model limits used for budgeting without provider round trips."""
 
+from collections.abc import Callable
+from dataclasses import dataclass, field
 import json
 import os
-from dataclasses import dataclass, field
+import time
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -36,8 +39,17 @@ MODEL_METADATA: dict[tuple[str, str], ModelMetadata] = {
 }
 
 
+CATALOG_TTL_SECONDS: float = 600.0
+
+
+@dataclass(frozen=True)
+class _CatalogCacheEntry:
+    limits: dict[str, int]
+    recorded_at: float
+
+
 # Catalog snapshots are endpoint-scoped and populated only during model discovery.
-CATALOG_LIMITS: dict[tuple[str, str, str], dict[str, int]] = {}
+CATALOG_LIMITS: dict[tuple[str, str, str], _CatalogCacheEntry] = {}
 
 
 def record_catalog_limits(provider: str, model: str, endpoint: str, entry: dict) -> None:
@@ -48,18 +60,46 @@ def record_catalog_limits(provider: str, model: str, endpoint: str, entry: dict)
         "context_window": entry.get("context_length") or entry.get("context_window"),
         "max_output_tokens": top.get("max_completion_tokens") or entry.get("max_completion_tokens"),
     }
-    CATALOG_LIMITS[(provider, model, endpoint.rstrip("/"))] = {
+    limits = {
         name: value for name, value in candidates.items() if type(value) is int and value > (1 if name == "context_window" else 0)
     }
+    CATALOG_LIMITS[(provider, model, endpoint.rstrip("/"))] = _CatalogCacheEntry(
+        limits=limits,
+        recorded_at=time.monotonic(),
+    )
 
 
-def resolve_model_metadata(provider: str, model: str, endpoint: str = "") -> ModelMetadata:
+def _get_fresh_catalog_limits(
+    provider: str,
+    model: str,
+    endpoint: str = "",
+    *,
+    ttl_seconds: float | None = None,
+) -> dict[str, int] | None:
+    key = (provider, model, endpoint.rstrip("/"))
+    entry = CATALOG_LIMITS.get(key)
+    if entry is None:
+        return None
+    ttl = CATALOG_TTL_SECONDS if ttl_seconds is None else ttl_seconds
+    if time.monotonic() - entry.recorded_at >= ttl:
+        CATALOG_LIMITS.pop(key, None)
+        return None
+    return entry.limits
+
+
+def resolve_model_metadata(
+    provider: str,
+    model: str,
+    endpoint: str = "",
+    *,
+    ttl_seconds: float | None = None,
+) -> ModelMetadata:
     """Resolve explicit overrides > catalog > known defaults > fallback locally."""
     known = MODEL_METADATA.get((provider, model))
     configured = known or ModelMetadata()
     values = {"context_window": configured.context_window, "max_output_tokens": configured.max_output_tokens}
     sources = {name: "known" if known else "fallback" for name in values}
-    for name, value in CATALOG_LIMITS.get((provider, model, endpoint.rstrip("/")), {}).items():
+    for name, value in (_get_fresh_catalog_limits(provider, model, endpoint, ttl_seconds=ttl_seconds) or {}).items():
         values[name], sources[name] = value, "catalog"
     # Existing global environment overrides remain supported. Per-model values win.
     overrides = json.loads(os.getenv("HARNESS_MODEL_LIMITS", "{}"))
@@ -81,6 +121,59 @@ def resolve_model_metadata(provider: str, model: str, endpoint: str = "") -> Mod
         **values, supports_token_count_api=configured.supports_token_count_api,
         context_window_source=sources["context_window"], max_output_tokens_source=sources["max_output_tokens"],
     )
+
+
+def get_or_fetch_model_metadata(
+    provider: str,
+    model: str,
+    endpoint: str = "",
+    *,
+    ttl_seconds: float | None = None,
+    fetcher: Callable[[str, str, str], Any] | None = None,
+) -> ModelMetadata:
+    """Return fresh TTL-cached metadata or fetch the provider's /models catalog."""
+    resolved_endpoint = endpoint
+    adapter = None
+    key: str | None = None
+    configured = False
+    storage_unavailable = False
+
+    if not resolved_endpoint and fetcher is None:
+        try:
+            from harness.api.services.providers import ProviderService
+            from harness.providers.registry import provider_registry
+
+            adapter = provider_registry.providers.get(provider)
+            if adapter is not None:
+                key, resolved_endpoint, configured, storage_unavailable = ProviderService._configuration(provider, adapter)
+        except Exception:
+            storage_unavailable = True
+
+    if _get_fresh_catalog_limits(provider, model, resolved_endpoint, ttl_seconds=ttl_seconds) is None:
+        if fetcher is not None:
+            try:
+                result = fetcher(provider, model, resolved_endpoint)
+                if isinstance(result, dict):
+                    record_catalog_limits(provider, model, resolved_endpoint, result)
+            except Exception:
+                pass
+        elif not storage_unavailable:
+            try:
+                from harness.api.services.providers import ProviderService
+                from harness.providers.registry import provider_registry
+
+                if adapter is None:
+                    adapter = provider_registry.providers.get(provider)
+                    if adapter is not None:
+                        key, cfg_endpoint, configured, storage_unavailable = ProviderService._configuration(provider, adapter)
+                        if not resolved_endpoint:
+                            resolved_endpoint = cfg_endpoint
+                if adapter is not None and not storage_unavailable:
+                    ProviderService._discover_provider(provider, adapter, key, resolved_endpoint, configured)
+            except Exception:
+                pass
+
+    return resolve_model_metadata(provider, model, resolved_endpoint, ttl_seconds=ttl_seconds)
 
 
 @dataclass(frozen=True)

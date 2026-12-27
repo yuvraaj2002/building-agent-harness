@@ -178,7 +178,12 @@ def test_model_selection_is_saved_in_settings_and_cleared_by_replacement(client,
     url = f"/sessions/{sid}/settings"
     response = client.put(url, json={"provider": "openrouter", "model": "example/model:free"})
     assert response.status_code == 200, response.text
-    assert response.json() == {"provider": "openrouter", "model": "example/model:free"}
+    assert response.json() == {
+        "provider": "openrouter",
+        "model": "example/model:free",
+        "context_window": 32768,
+        "max_output_tokens": 4096,
+    }
     transcript = client.app.state.sessions.open_transcript(sid)
     saved = SessionSettingsStore(client.app.state.sessions.data_root).load(transcript)
     assert (saved.provider, saved.model) == ("openrouter", "example/model:free")
@@ -213,7 +218,9 @@ def test_run_requires_saved_selection(client, tmp_path):
 def test_message_rejects_provider_and_model_fields(client, tmp_path, selection):
     _, sid = setup_session(client, tmp_path)
     saved = {"provider": "openrouter", "model": "example/model:free"}
-    assert client.put(f"/sessions/{sid}/settings", json=saved).status_code == 200
+    put_response = client.put(f"/sessions/{sid}/settings", json=saved)
+    assert put_response.status_code == 200
+    expected_overrides = put_response.json()
     transcript = client.app.state.sessions.open_transcript(sid).path
     before = transcript.read_bytes()
 
@@ -224,7 +231,7 @@ def test_message_rejects_provider_and_model_fields(client, tmp_path, selection):
         ("body", field) for field in selection
     }
     assert all(error["type"] == "extra_forbidden" for error in response.json()["detail"])
-    assert client.get(f"/sessions/{sid}/settings").json()["overrides"] == saved
+    assert client.get(f"/sessions/{sid}/settings").json()["overrides"] == expected_overrides
     assert transcript.read_bytes() == before
 
 
@@ -237,3 +244,59 @@ def test_settings_put_rejected_while_run_is_active(client, tmp_path):
     client.app.state.sessions.release_run(sid)
     assert response.status_code == 409
     assert client.get(f"/sessions/{sid}/settings").json()["overrides"] == {}
+
+
+def test_put_settings_persists_fetched_limits_and_respects_explicit_overrides(client, tmp_path, monkeypatch):
+    from harness.api.services.providers import ProviderService
+    from harness.providers import model_metadata
+    from harness.settings.session import SessionSettingsStore
+
+    monkeypatch.setattr(model_metadata, "CATALOG_LIMITS", {})
+    monkeypatch.setattr(
+        ProviderService,
+        "_fetch_models",
+        staticmethod(lambda base_url, path, api_key: [
+            {
+                "id": "openai/gpt-4o-mini",
+                "context_length": 128000,
+                "top_provider": {"max_completion_tokens": 16384},
+            }
+        ]),
+    )
+    _, sid = setup_session(client, tmp_path)
+    url = f"/sessions/{sid}/settings"
+
+    response = client.put(url, json={"provider": "openrouter", "model": "openai/gpt-4o-mini"})
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "provider": "openrouter",
+        "model": "openai/gpt-4o-mini",
+        "context_window": 128000,
+        "max_output_tokens": 16384,
+    }
+
+    # Explicit limits are preserved rather than overwritten by catalog limits.
+    explicit = client.put(url, json={
+        "provider": "openrouter",
+        "model": "openai/gpt-4o-mini",
+        "context_window": 65536,
+        "max_output_tokens": 8192,
+    })
+    assert explicit.status_code == 200, explicit.text
+    assert explicit.json() == {
+        "provider": "openrouter",
+        "model": "openai/gpt-4o-mini",
+        "context_window": 65536,
+        "max_output_tokens": 8192,
+    }
+
+    # Legacy settings.json without context_window/max_output_tokens still loads cleanly.
+    path = settings_path(client, sid)
+    path.write_text(json.dumps({"provider": "openrouter", "model": "openai/gpt-4o-mini"}) + "\n")
+    loaded = SessionSettingsStore(client.app.state.sessions.data_root).load(
+        client.app.state.sessions.open_transcript(sid)
+    )
+    assert loaded.provider == "openrouter"
+    assert loaded.model == "openai/gpt-4o-mini"
+    assert loaded.context_window is None
+    assert loaded.max_output_tokens is None

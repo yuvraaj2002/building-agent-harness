@@ -54,3 +54,53 @@ def test_setup_owns_eager_dependencies_and_rolls_back(monkeypatch, fail_at):
         resources.close()
         resources.close()
     assert closed == ['main']
+
+
+def test_runtime_factory_prefers_saved_session_settings_limits(monkeypatch):
+    from harness.providers import model_metadata
+    from harness.settings.session import SessionSettings
+
+    monkeypatch.setattr(model_metadata, 'CATALOG_LIMITS', {})
+    monkeypatch.setattr(runtime_factory, '_build_tool_registry', lambda *args, **kwargs: ToolRegistry())
+    captured_metadata = []
+
+    def create(provider, *, model, registry, metadata=None):
+        captured_metadata.append(metadata)
+        return SimpleNamespace(
+            metadata=metadata or model_metadata.resolve_model_metadata(provider, model),
+            close=lambda: None,
+        )
+
+    monkeypatch.setattr(runtime_factory.provider_registry, 'create_model', create)
+    session = Session(id='saved-limits', provider='openrouter', model='openai/gpt-4o-mini')
+    saved = SessionSettings(
+        provider='openrouter',
+        model='openai/gpt-4o-mini',
+        context_window=200_000,
+        max_output_tokens=16_000,
+    )
+
+    built, resources, _ = runtime_factory.build_runtime_for_session(session, session_settings=saved)
+    try:
+        assert built.context_manager.metadata.context_window == 200_000
+        assert built.context_manager.metadata.max_output_tokens == 16_000
+        assert built.context_manager.metadata.context_window_source == 'session'
+        assert captured_metadata[-1].context_window == 200_000
+    finally:
+        resources.close()
+
+    # Without saved limits, falls back to TTL cache / resolve_model_metadata.
+    model_metadata.record_catalog_limits('openrouter', 'openai/gpt-4o-mini', '', {
+        'context_length': 128_000,
+        'top_provider': {'max_completion_tokens': 12_000},
+    })
+    built_fallback, resources_fallback, _ = runtime_factory.build_runtime_for_session(
+        session, session_settings=SessionSettings(provider='openrouter', model='openai/gpt-4o-mini'),
+    )
+    try:
+        assert captured_metadata[-1] is None
+        assert built_fallback.context_manager.metadata.context_window == 128_000
+        assert built_fallback.context_manager.metadata.max_output_tokens == 12_000
+        assert built_fallback.context_manager.metadata.context_window_source == 'catalog'
+    finally:
+        resources_fallback.close()

@@ -7,9 +7,10 @@ from pathlib import Path
 from harness.memory import context_config
 from harness.memory.context_manager import ContextManager
 from harness.providers import DEFAULT_MODEL
-from harness.providers.model_metadata import ModelMetadata
+from harness.providers.model_metadata import ModelMetadata, resolve_model_metadata
 from harness.providers.registry import provider_registry
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
+from harness.settings.session import SessionSettings
 from harness.skills import SkillRegistry
 from harness.tools import ToolRegistry, from_workspace
 from harness.types import Session
@@ -17,28 +18,63 @@ from harness.types.tool_result import ToolError
 from harness.workspaces.git import GitClient
 
 
+def _resolve_session_metadata(
+    session: Session,
+    session_settings: SessionSettings | None,
+) -> ModelMetadata | None:
+    """Build ModelMetadata from persisted SessionSettings limits when present."""
+    if session_settings is None or (
+        session_settings.context_window is None and session_settings.max_output_tokens is None
+    ):
+        return None
+    base = resolve_model_metadata(session.provider or "", session.model or DEFAULT_MODEL)
+    context_window = (
+        session_settings.context_window
+        if session_settings.context_window is not None
+        else base.context_window
+    )
+    max_output_tokens = (
+        session_settings.max_output_tokens
+        if session_settings.max_output_tokens is not None
+        else base.max_output_tokens
+    )
+    if max_output_tokens >= context_window and session_settings.max_output_tokens is None:
+        max_output_tokens = max(1, context_window // 8)
+    return ModelMetadata(
+        context_window=context_window,
+        max_output_tokens=max_output_tokens,
+        supports_token_count_api=base.supports_token_count_api,
+        context_window_source="session" if session_settings.context_window is not None else base.context_window_source,
+        max_output_tokens_source="session" if session_settings.max_output_tokens is not None else base.max_output_tokens_source,
+    )
+
+
 def build_runtime_for_session(
     session: Session, *, max_steps: int = DEFAULT_MAX_STEPS,
     max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
     skill_names: list[str] | None = None,
     disabled_tools: Collection[str] = (),
+    session_settings: SessionSettings | None = None,
 ) -> tuple[AgentRuntime, ExitStack, ToolRegistry]:
     """Build the run dependencies; caller closes the returned ExitStack after idle."""
     workspace = Path(session.workspace) if session.workspace else None
     # Resolve tools and selected skills before opening provider clients.
     registry = _build_tool_registry(workspace, disabled_tools=disabled_tools)
     selected_skills = _load_selected_skills(session, skill_names)
+    saved_metadata = _resolve_session_metadata(session, session_settings)
+    model_kwargs = {"metadata": saved_metadata} if saved_metadata is not None else {}
     model = provider_registry.create_model(
         session.provider,
         model=session.model or DEFAULT_MODEL,
         registry=registry,
+        **model_kwargs,
     )
 
     # Setup owns the shared client, including rollback if later construction fails.
     with ExitStack() as resources:
         if close := getattr(model, "close", None):
             resources.callback(close)
-        metadata = getattr(model, "metadata", None)
+        metadata = saved_metadata if saved_metadata is not None else getattr(model, "metadata", None)
         context = (ContextManager(
             metadata, summarizer=model, model=session.model or DEFAULT_MODEL, ratio=context_config.COMPACTION_THRESHOLD_RATIO,
             near_threshold=(context_config.EXACT_COUNT_NEAR_THRESHOLD_MIN, context_config.EXACT_COUNT_NEAR_THRESHOLD_MAX),

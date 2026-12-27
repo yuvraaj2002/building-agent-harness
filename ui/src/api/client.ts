@@ -359,6 +359,14 @@ export function workspaceImageUrl(sessionId: string, path: string): string {
   return `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/image?${params}`;
 }
 
+export function terminalWebSocketUrl(sessionId: string, terminalId?: string): string {
+  const base = API_BASE.startsWith("http")
+    ? API_BASE.replace(/^http/, "ws")
+    : `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${API_BASE}`;
+  const url = `${base}/sessions/${encodeURIComponent(sessionId)}/terminal`;
+  return terminalId ? `${url}?terminal_id=${encodeURIComponent(terminalId)}` : url;
+}
+
 export interface WorkspaceChanges {
   is_git_repo: boolean;
   changes: { path: string; status: string }[];

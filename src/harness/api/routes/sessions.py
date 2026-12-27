@@ -24,6 +24,7 @@ from harness.api.local import require_local_settings_write
 from harness.tools import ToolRegistry
 from harness.api.store import SessionInUseError, SessionRepository
 from harness.types import Session
+from harness.providers.model_metadata import get_or_fetch_model_metadata
 from harness.providers.registry import provider_registry
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -150,6 +151,14 @@ def update_session_settings(session_id: str, body: SessionSettings, request: Req
                     candidate["model"] = provider_registry.normalize_model_id(candidate["provider"], candidate["model"].strip())
                 except ValueError as exc:
                     raise HTTPException(422, str(exc)) from exc
+                if "context_window" not in candidate or "max_output_tokens" not in candidate:
+                    resolved = get_or_fetch_model_metadata(candidate["provider"], candidate["model"])
+                    candidate.setdefault("context_window", resolved.context_window)
+                    if "max_output_tokens" not in candidate:
+                        max_output = resolved.max_output_tokens
+                        if max_output >= candidate["context_window"]:
+                            max_output = max(1, candidate["context_window"] // 8)
+                        candidate["max_output_tokens"] = max_output
             previous = current.model_dump(exclude_unset=True, exclude_none=True)
             catalog = ToolRegistry.builtin_tool_names()
             unknown = set(candidate.get("disabled_tools", [])) - catalog - set(previous.get("disabled_tools", []))

@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 from typing import Literal
 
 from harness.session_events.transcript_store import check_storage_directory
@@ -55,13 +55,28 @@ class SessionSettings(BaseModel):
         default=None, min_length=1, max_length=200,
         description="Explicit model ID for provider. Set with provider; omit both to clear the selection.",
     )
+    context_window: int | None = Field(default=None, gt=0)
+    max_output_tokens: int | None = Field(default=None, gt=0)
 
-    @field_validator("agent", "disabled_tools", "tool_approval", "provider", "model", mode="before")
+    @field_validator(
+        "agent", "disabled_tools", "tool_approval", "provider", "model",
+        "context_window", "max_output_tokens", mode="before",
+    )
     @classmethod
     def _no_null(cls, value):
         if value is None:
             raise ValueError("null overrides are not allowed")
         return value
+
+    @model_validator(mode="after")
+    def _validate_limits(self):
+        if (
+            self.context_window is not None
+            and self.max_output_tokens is not None
+            and self.max_output_tokens >= self.context_window
+        ):
+            raise ValueError("max_output_tokens must be smaller than context_window")
+        return self
 
     @field_validator("disabled_tools")
     @classmethod
