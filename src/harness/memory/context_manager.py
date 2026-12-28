@@ -56,6 +56,7 @@ class ContextManager:
         model: str | None = None, ratio: float = 0.80,
         near_threshold: tuple[float, float] = (0.75, 0.85),
         max_tool_output_chars: int | None = 12_000,
+        tail_ratio: float = context_config.TAIL_PRESERVATION_RATIO,
     ) -> None:
         if not 0 < ratio <= 1:
             raise ValueError("Context compaction ratio must be between zero and one")
@@ -64,12 +65,15 @@ class ContextManager:
         if (max_tool_output_chars is not None
                 and (type(max_tool_output_chars) is not int or max_tool_output_chars < 256)):
             raise ValueError("Tool output limit must be at least 256 characters or None")
+        if not 0 <= tail_ratio < 1:
+            raise ValueError("Tail preservation ratio must be at least zero and less than one")
         self.metadata = metadata
         self.ratio = ratio
         self.near_threshold = near_threshold
         self.summarizer = summarizer
         self.model = model
         self.max_tool_output_chars = max_tool_output_chars
+        self.tail_ratio = tail_ratio
 
     @property
     def input_budget(self) -> int:
@@ -137,7 +141,8 @@ class ContextManager:
         )
         if input_budget <= 0 or self.summarizer is None:
             return None
-        cut = self.select_prefix(messages, input_budget=input_budget)
+        tail_budget = math.floor(self.input_budget * self.tail_ratio)
+        cut = self.select_prefix(messages, input_budget=input_budget, tail_budget=tail_budget)
         return self.compact(messages[:cut]) if cut else None
 
     def select_prefix(
@@ -145,6 +150,7 @@ class ContextManager:
         messages: list[Message],
         *,
         input_budget: int,
+        tail_budget: int | None = None,
         count_tokens: Callable[[str], int] | None = None,
         system_prompt: str = CONTEXT_COMPACTION_SYSTEM_PROMPT,
     ) -> int:
@@ -155,6 +161,10 @@ class ContextManager:
         """
         if input_budget < 0:
             raise ValueError("Compaction input budget cannot be negative")
+        if tail_budget is None:
+            tail_budget = math.floor(self.input_budget * self.tail_ratio)
+        if tail_budget < 0:
+            raise ValueError("Tail preservation budget cannot be negative")
 
         boundaries: list[int] = []
         pending_tools: list[ToolCall] = []
@@ -203,7 +213,11 @@ class ContextManager:
             elif message.role == RoleEnum.TOOL:
                 break
 
-        for cut in reversed(boundaries):
+        fits_cache: dict[int, bool] = {}
+
+        def prompt_fits(cut: int) -> bool:
+            if cut in fits_cache:
+                return fits_cache[cut]
             prompt = self._prompt_messages(messages[:cut], system_prompt)[0].content
             if count_tokens is not None:
                 tokens = count_tokens(prompt)
@@ -214,7 +228,17 @@ class ContextManager:
                 tokens = ceil(len(json.dumps(wire, ensure_ascii=False)) / 3.5)
             if tokens < 0:
                 raise ValueError("Rendered prompt token count cannot be negative")
-            if tokens <= input_budget:
+            fits = tokens <= input_budget
+            fits_cache[cut] = fits
+            return fits
+
+        if tail_budget > 0:
+            for cut in reversed(boundaries):
+                if cut < len(messages) and estimate_delta_tokens(messages[cut:]) >= tail_budget and prompt_fits(cut):
+                    return cut
+
+        for cut in reversed(boundaries):
+            if prompt_fits(cut):
                 return cut
         return 0
 

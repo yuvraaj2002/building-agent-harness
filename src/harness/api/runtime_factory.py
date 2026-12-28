@@ -78,6 +78,7 @@ def build_runtime_for_session(
         context = (ContextManager(
             metadata, summarizer=model, model=session.model or DEFAULT_MODEL, ratio=context_config.COMPACTION_THRESHOLD_RATIO,
             near_threshold=(context_config.EXACT_COUNT_NEAR_THRESHOLD_MIN, context_config.EXACT_COUNT_NEAR_THRESHOLD_MAX),
+            tail_ratio=context_config.TAIL_PRESERVATION_RATIO,
         ) if isinstance(metadata, ModelMetadata) else None)
         runtime = AgentRuntime(
             adapter=model, registry=registry, context_manager=context,

@@ -161,3 +161,52 @@ def test_select_prefix_never_cuts_incomplete_batch_or_orphaned_tool():
         Message(role=RoleEnum.TOOL, name="read_file", tool_call_id="c1", content="orphan"),
     ]
     assert compactor.select_prefix(orphaned, input_budget=20_000) == 0
+
+
+def test_select_prefix_preserves_raw_tail_when_multiple_breakpoints_exist():
+    from harness.memory.context_manager import estimate_delta_tokens
+
+    compactor = ContextManager(ModelMetadata(context_window=2_000, max_output_tokens=200), tail_ratio=0.20)
+    # input_budget = 1800, default tail_budget = floor(1800 * 0.20) = 360.
+    messages = [
+        Message(role=RoleEnum.USER, content="Turn 1 " + "a" * 300),
+        Message(role=RoleEnum.ASSISTANT, content="Reply 1 " + "b" * 300),
+        Message(role=RoleEnum.USER, content="Turn 2 " + "c" * 300),
+        Message(role=RoleEnum.ASSISTANT, content="Reply 2 " + "d" * 300),
+        Message(role=RoleEnum.USER, content="Turn 3 " + "e" * 300),
+        Message(role=RoleEnum.ASSISTANT, content="Reply 3 " + "f" * 300),
+    ]
+    # Boundaries are [2, 4, 6].
+    # messages[4:] has ~640 chars (~195 tokens) < 360; messages[2:] has ~1280 chars (~385 tokens) >= 360.
+    cut = compactor.select_prefix(messages, input_budget=20_000)
+    assert cut == 2
+    assert estimate_delta_tokens(messages[cut:]) >= 360
+
+    # Explicit tail_budget=0 disables tail preservation and picks the latest boundary.
+    assert compactor.select_prefix(messages, input_budget=20_000, tail_budget=0) == len(messages)
+
+
+def test_select_prefix_falls_back_to_single_safe_breakpoint():
+    compactor = ContextManager(ModelMetadata(context_window=2_000, max_output_tokens=200), tail_ratio=0.20)
+    # Scenario B: 1 user message + 1 assistant message with multiple tool calls -> only 1 safe boundary at len(messages).
+    messages = [
+        Message(role=RoleEnum.USER, content="Inspect all files"),
+        Message(role=RoleEnum.ASSISTANT, tool_calls=[
+            ToolCall(id="c1", name="read_file", arguments={"path": "a.py"}),
+            ToolCall(id="c2", name="read_file", arguments={"path": "b.py"}),
+        ]),
+        Message(role=RoleEnum.TOOL, name="read_file", tool_call_id="c1", content="alpha " * 50),
+        Message(role=RoleEnum.TOOL, name="read_file", tool_call_id="c2", content="beta " * 50),
+    ]
+    assert compactor.select_prefix(messages, input_budget=20_000) == len(messages)
+
+
+def test_context_manager_validates_tail_ratio_and_tail_budget():
+    with pytest.raises(ValueError, match="Tail preservation ratio"):
+        ContextManager(ModelMetadata(), tail_ratio=-0.1)
+    with pytest.raises(ValueError, match="Tail preservation ratio"):
+        ContextManager(ModelMetadata(), tail_ratio=1.0)
+
+    compactor = ContextManager(ModelMetadata())
+    with pytest.raises(ValueError, match="Tail preservation budget"):
+        compactor.select_prefix(history(), input_budget=20_000, tail_budget=-1)

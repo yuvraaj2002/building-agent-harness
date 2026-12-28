@@ -268,3 +268,42 @@ def test_compact_session_supports_mid_turn_prefix_and_assistant_tool_tail():
     second = runtime.compact_session(session, on_event=events.append)
     assert second is not None
     assert second[0].summarized_through_message_index == 4
+
+
+def test_compact_session_preserves_raw_tail_with_context_manager():
+    class SummaryAdapter(Adapter):
+        def generate(self, messages, *, on_token=None, model=None, tools=True):
+            return Message(role=RoleEnum.ASSISTANT, content="## What is done\nEarlier turns summarized.")
+
+    metadata = ModelMetadata(context_window=6_000, max_output_tokens=1_000)
+    # input_budget = 5000, tail_budget = floor(5000 * 0.20) = 1000, threshold = 4000.
+    adapter = SummaryAdapter([], full_input=100)
+    adapter.metadata = metadata
+    manager = ContextManager(metadata, summarizer=adapter, model="model", tail_ratio=0.20)
+
+    messages = [
+        Message(role=RoleEnum.USER, content="Turn 1 " + "a" * 2_000),
+        Message(role=RoleEnum.ASSISTANT, content="Reply 1 " + "b" * 2_000),
+        Message(role=RoleEnum.USER, content="Turn 2 " + "c" * 2_000),
+        Message(role=RoleEnum.ASSISTANT, content="Reply 2 " + "d" * 2_000),
+    ]
+    # messages[2:] is ~4050 chars (~1160 tokens >= 1000 tail_budget), so cut == 2.
+    session = Session(id="tail-preserve", provider="fixture", model="model", messages=messages)
+    runtime = AgentRuntime(adapter=adapter, context_manager=manager, registry=ToolRegistry())
+
+    events = []
+    result = runtime.compact_session(session, on_event=events.append)
+    assert result is not None
+    summary, _, _ = result
+    assert summary.summarized_through_message_index == 1
+
+    start, prior_summary, tail, history = runtime._model_input(session.messages)
+    assert start == 2
+    assert prior_summary is not None
+    assert "Earlier turns summarized." in prior_summary.content
+    assert [m.content for m in tail if m.stop_reason != "compaction_required"] == [
+        messages[2].content,
+        messages[3].content,
+    ]
+    assert history[0].role == RoleEnum.SYSTEM
+    assert [m.content for m in history[1:]] == [messages[2].content, messages[3].content]
