@@ -1,7 +1,6 @@
 import { WorkspaceSettingsDialog } from "./components/WorkspaceSettingsDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Bot,
   ArrowRight,
   ChevronRight,
   CircleAlert,
@@ -578,23 +577,17 @@ export default function App() {
           <div className="topbar-right">
             {zoomPercent !== undefined && <div className="zoom-indicator" role="status">{zoomPercent}%</div>}
             {session?.workspace && (
-              <>
-                <button className="workspace-files-toggle" aria-haspopup="dialog" aria-label="Workspace agents"
-                  title="Workspace agents" onClick={() => setAgentsOpen(true)}>
-                  <Bot size={16} /><span>Agents</span>
-                </button>
-                <button
-                  ref={rightPaneToggle}
-                  type="button"
-                  className={`workspace-panel-toggle${rightPane !== null ? " is-active" : ""}`}
-                  aria-expanded={rightPane !== null}
-                  aria-label="Toggle right side pane"
-                  title="Toggle right side pane"
-                  onClick={() => setRightPane((current) => (current ? null : "home"))}
-                >
-                  <PanelRight size={16} />
-                </button>
-              </>
+              <button
+                ref={rightPaneToggle}
+                type="button"
+                className={`workspace-panel-toggle${rightPane !== null ? " is-active" : ""}`}
+                aria-expanded={rightPane !== null}
+                aria-label="Toggle right side pane"
+                title="Toggle right side pane"
+                onClick={() => setRightPane((current) => (current ? null : "home"))}
+              >
+                <PanelRight size={16} />
+              </button>
             )}
           </div>
         </header>
