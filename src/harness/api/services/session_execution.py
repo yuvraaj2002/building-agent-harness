@@ -83,6 +83,7 @@ class SessionExecutionService:
                 disabled_tools=tuple(settings.disabled_tools),
                 session_settings=saved,
                 workspace_settings=defaults,
+                data_dir=store.data_root,
             )
             run_id = str(uuid4())
             handler = SessionEventHandler(store.open_transcript(session_id), session_id=session_id, run_id=run_id)
@@ -220,6 +221,7 @@ class SessionExecutionService:
                 disabled_tools=tuple(settings.disabled_tools),
                 session_settings=saved_settings,
                 workspace_settings=workspace_defaults,
+                data_dir=store.data_root,
             )
             transcript = store.open_transcript(session_id)
             handler = SessionEventHandler(transcript, session_id=session_id, run_id=run_id, forward=forward)

@@ -151,3 +151,50 @@ def test_runtime_factory_passes_effective_compaction_ratios_to_context_manager(m
         assert built_override.context_manager.tail_ratio == 0.12
     finally:
         res_override.close()
+
+
+def test_runtime_factory_passes_effective_max_tool_output_chars_to_context_and_runtime(monkeypatch):
+    from harness.memory import context_config
+    from harness.settings.session import SessionSettings
+    from harness.settings.workspace import WorkspaceSettings
+
+    monkeypatch.setattr(runtime_factory, '_build_tool_registry', lambda *args, **kwargs: ToolRegistry())
+    monkeypatch.setattr(
+        runtime_factory.provider_registry,
+        'create_model',
+        lambda *args, **kwargs: SimpleNamespace(metadata=ModelMetadata(), close=lambda: None),
+    )
+    session = Session(id='tool-cap', provider='deepseek', model='test')
+
+    # 1. Defaults from context_config when no settings are provided.
+    built_default, res_default, _ = runtime_factory.build_runtime_for_session(session)
+    try:
+        assert built_default.context_manager.max_tool_output_chars == context_config.MAX_TOOL_OUTPUT_CHARS
+        assert built_default.max_tool_output_chars == context_config.MAX_TOOL_OUTPUT_CHARS
+    finally:
+        res_default.close()
+
+    # 2. WorkspaceSettings value used when SessionSettings does not override it.
+    ws_settings = WorkspaceSettings(max_tool_output_chars=2048)
+    built_ws, res_ws, _ = runtime_factory.build_runtime_for_session(
+        session,
+        session_settings=SessionSettings(),
+        workspace_settings=ws_settings,
+    )
+    try:
+        assert built_ws.context_manager.max_tool_output_chars == 2048
+        assert built_ws.max_tool_output_chars == 2048
+    finally:
+        res_ws.close()
+
+    # 3. SessionSettings override takes precedence over WorkspaceSettings.
+    built_override, res_override, _ = runtime_factory.build_runtime_for_session(
+        session,
+        session_settings=SessionSettings(max_tool_output_chars=512),
+        workspace_settings=ws_settings,
+    )
+    try:
+        assert built_override.context_manager.max_tool_output_chars == 512
+        assert built_override.max_tool_output_chars == 512
+    finally:
+        res_override.close()

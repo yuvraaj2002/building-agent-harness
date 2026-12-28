@@ -62,6 +62,9 @@ class WorkspaceSettings(BaseModel):
     tail_preservation_ratio: float = Field(
         default=context_config.TAIL_PRESERVATION_RATIO, ge=0, lt=1, allow_inf_nan=False,
     )
+    max_tool_output_chars: int = Field(
+        default=context_config.MAX_TOOL_OUTPUT_CHARS, ge=256,
+    )
 
     @field_validator("disabled_tools")
     @classmethod

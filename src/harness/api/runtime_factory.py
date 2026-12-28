@@ -10,6 +10,7 @@ from harness.providers import DEFAULT_MODEL
 from harness.providers.model_metadata import ModelMetadata, resolve_model_metadata
 from harness.providers.registry import provider_registry
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
+from harness.session_events import TranscriptStore
 from harness.settings.session import SessionSettings
 from harness.settings.workspace import WorkspaceSettings
 from harness.skills import SkillRegistry
@@ -57,6 +58,7 @@ def build_runtime_for_session(
     disabled_tools: Collection[str] = (),
     session_settings: SessionSettings | None = None,
     workspace_settings: WorkspaceSettings | None = None,
+    data_dir: Path | str | None = None,
 ) -> tuple[AgentRuntime, ExitStack, ToolRegistry]:
     """Build the run dependencies; caller closes the returned ExitStack after idle."""
     workspace = Path(session.workspace) if session.workspace else None
@@ -92,15 +94,29 @@ def build_runtime_for_session(
             if effective_settings is not None
             else context_config.TAIL_PRESERVATION_RATIO
         )
+        max_tool_output_chars = (
+            effective_settings.max_tool_output_chars
+            if effective_settings is not None
+            else context_config.MAX_TOOL_OUTPUT_CHARS
+        )
         context = (ContextManager(
             metadata, summarizer=model, model=session.model or DEFAULT_MODEL, ratio=compaction_threshold_ratio,
             near_threshold=(context_config.EXACT_COUNT_NEAR_THRESHOLD_MIN, context_config.EXACT_COUNT_NEAR_THRESHOLD_MAX),
+            max_tool_output_chars=max_tool_output_chars,
             tail_ratio=tail_preservation_ratio,
         ) if isinstance(metadata, ModelMetadata) else None)
+        tool_output_dir = (
+            TranscriptStore(data_dir)
+            .session_path(workspace_root=session.workspace, session_id=session.id)
+            .parent
+            / "tool_outputs"
+        )
         runtime = AgentRuntime(
             adapter=model, registry=registry, context_manager=context,
             max_steps=max_steps, max_run_seconds=max_run_seconds,
             selected_skills=selected_skills,
+            max_tool_output_chars=max_tool_output_chars,
+            tool_output_dir=tool_output_dir,
         )
         return runtime, resources.pop_all(), registry
 

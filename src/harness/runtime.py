@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 import re
@@ -5,10 +6,12 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, wait
-from typing import Literal, TypeVar
+from pathlib import Path
+from typing import Any, Literal, TypeVar
 
 from harness.enums import RoleEnum
-from harness.memory.context_manager import ContextManager, estimate_delta_tokens
+from harness.memory import context_config
+from harness.memory.context_manager import ContextManager, cap_tool_output, estimate_delta_tokens
 from harness.memory.context_compaction import ContextCompaction
 from harness.prompts import SYSTEM_PROMPT
 from harness.providers.errors import ContextLengthExceeded
@@ -28,6 +31,16 @@ class ContextCountingUnavailable(RuntimeError):
 T = TypeVar("T")
 DEFAULT_MAX_STEPS = 20
 DEFAULT_MAX_RUN_SECONDS = 300.0
+_SAFE_TOOL_CALL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+def _safe_tool_output_filename(tool_call_id: str) -> str:
+    """Return a safe filename for an offloaded tool output."""
+    if _SAFE_TOOL_CALL_ID.fullmatch(tool_call_id):
+        return f"{tool_call_id}.txt"
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", tool_call_id).strip("_") or "tool_output"
+    suffix = hashlib.sha256(tool_call_id.encode("utf-8", errors="replace")).hexdigest()[:8]
+    return f"{stem[:48]}_{suffix}.txt"
 
 
 def _tool_call_details(calls: list[ToolCall]) -> str:
@@ -88,6 +101,8 @@ class AgentRuntime:
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
         selected_skills: list[tuple[str, str]] | None = None,
         context_manager: ContextManager | None = None,
+        max_tool_output_chars: int | None = context_config.MAX_TOOL_OUTPUT_CHARS,
+        tool_output_dir: Path | str | None = None,
     ) -> None:
         model = adapter if adapter is not None else model
         if model is None or registry is None:
@@ -98,8 +113,15 @@ class AgentRuntime:
                 or not isinstance(max_run_seconds, (int, float))
                 or not math.isfinite(max_run_seconds) or max_run_seconds <= 0):
             raise ValueError("max_run_seconds must be a positive finite number")
+        if (max_tool_output_chars is not None
+                and (isinstance(max_tool_output_chars, bool)
+                     or not isinstance(max_tool_output_chars, int)
+                     or max_tool_output_chars < 1)):
+            raise ValueError("max_tool_output_chars must be a positive integer or None")
         self.max_steps = max_steps
         self.max_run_seconds = max_run_seconds
+        self.max_tool_output_chars = max_tool_output_chars
+        self.tool_output_dir = Path(tool_output_dir) if tool_output_dir is not None else None
         self.preview_compaction = (context_manager.preview
                                    if context_manager is not None and context_manager.summarizer is not None else None)
         self.selected_skills = selected_skills or []
@@ -312,13 +334,26 @@ class AgentRuntime:
             error_code: str | None = None,
         ) -> None:
             content = f"[{error_code}] {error}" if error is not None else str(result)
+            offloaded_path: str | None = None
+            if self.max_tool_output_chars is not None and len(content) > self.max_tool_output_chars:
+                if self.tool_output_dir is not None:
+                    self.tool_output_dir.mkdir(parents=True, exist_ok=True)
+                    target = self.tool_output_dir / _safe_tool_output_filename(call.id)
+                    target.write_text(content, encoding="utf-8")
+                    offloaded_path = str(target)
+                content = cap_tool_output(
+                    content, self.max_tool_output_chars, offloaded_path=offloaded_path,
+                )
             tool_message = Message(role=RoleEnum.TOOL, content=content, name=call.name, tool_call_id=call.id)
-            emit(SessionEventType.TOOL_RESULT, {
+            event_data: dict[str, Any] = {
                 "tool_call_id": call.id, "name": call.name,
                 "result": result, "error": error, "error_code": error_code,
                 "message": tool_message.model_dump(mode="json"),
                 "message_index": len(session.messages),
-            })
+            }
+            if offloaded_path is not None:
+                event_data["offloaded_path"] = offloaded_path
+            emit(SessionEventType.TOOL_RESULT, event_data)
             append(tool_message)
 
         def approve_and_execute(

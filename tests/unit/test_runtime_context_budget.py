@@ -90,7 +90,12 @@ def test_large_tool_result_is_budgeted_before_following_model_call():
     adapter = Adapter([proposal])
     session = new_session()
     events = []
-    AgentRuntime(adapter=adapter, context_manager=ContextManager(adapter.metadata), registry=registry).advance(session, on_event=events.append)
+    AgentRuntime(
+        adapter=adapter,
+        context_manager=ContextManager(adapter.metadata),
+        registry=registry,
+        max_tool_output_chars=None,
+    ).advance(session, on_event=events.append)
 
     assert len(adapter.histories) == 1
     estimates = [event.data for event in events if event.type == "context_updated" and event.data["measurement"] == "preflight"]

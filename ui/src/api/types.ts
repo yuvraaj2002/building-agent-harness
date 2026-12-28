@@ -91,6 +91,7 @@ export interface WorkspaceSettings {
   };
   compaction_threshold_ratio?: number;
   tail_preservation_ratio?: number;
+  max_tool_output_chars?: number;
 }
 
 export interface RegisteredWorkspace {
@@ -125,6 +126,7 @@ export interface SessionSettings {
   tool_approval?: WorkspaceSettings["tool_approval"];
   compaction_threshold_ratio?: number | null;
   tail_preservation_ratio?: number | null;
+  max_tool_output_chars?: number | null;
 }
 export interface WorkspaceSummary { id: string; path: string }
 export interface SessionSummary { id: string; title: string; created_at: string; updated_at: string }

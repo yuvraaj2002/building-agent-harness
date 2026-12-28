@@ -11,6 +11,8 @@ type ApprovalMode = WorkspaceSettings["tool_approval"]["mode"];
 
 const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8;
 const DEFAULT_TAIL_PRESERVATION_RATIO = 0.2;
+const DEFAULT_MAX_TOOL_OUTPUT_CHARS = 12000;
+const MIN_TOOL_OUTPUT_CHARS = 256;
 
 function toggleTool(names: string[], name: string) {
   return names.includes(name) ? names.filter(tool => tool !== name) : [...names, name];
@@ -36,6 +38,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
   const [seconds, setSeconds] = useState("");
   const [compactionThreshold, setCompactionThreshold] = useState("");
   const [tailPreservation, setTailPreservation] = useState("");
+  const [maxToolOutputChars, setMaxToolOutputChars] = useState("");
   const [mode, setMode] = useState<ApprovalMode>("never");
   const [approvalTools, setApprovalTools] = useState<string[]>([]);
   const [disabledTools, setDisabledTools] = useState<string[]>([]);
@@ -50,6 +53,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
     setSeconds(String(settings.agent.max_run_seconds));
     setCompactionThreshold(String(settings.compaction_threshold_ratio ?? DEFAULT_COMPACTION_THRESHOLD_RATIO));
     setTailPreservation(String(settings.tail_preservation_ratio ?? DEFAULT_TAIL_PRESERVATION_RATIO));
+    setMaxToolOutputChars(String(settings.max_tool_output_chars ?? DEFAULT_MAX_TOOL_OUTPUT_CHARS));
     setMode(settings.tool_approval.mode);
     setApprovalTools(settings.tool_approval.tools);
     setDisabledTools(settings.disabled_tools);
@@ -74,7 +78,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
           setOverrides(result.overrides);
           const keys = [
             ...Object.keys(result.overrides.agent ?? {}),
-            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio"] as const)
+            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars"] as const)
               .filter(key => result.overrides[key] != null),
           ];
           setOverrideKeys(keys);
@@ -98,17 +102,21 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
   const secondsValid = Number.isFinite(secondValue) && secondValue > 0;
   const compactionValue = compactionThreshold.trim() === "" ? NaN : Number(compactionThreshold);
   const tailValue = tailPreservation.trim() === "" ? NaN : Number(tailPreservation);
+  const maxToolOutputValue = maxToolOutputChars.trim() === "" ? NaN : Number(maxToolOutputChars);
   const compactionValid = Number.isFinite(compactionValue) && compactionValue > 0 && compactionValue <= 1;
   const tailValid = Number.isFinite(tailValue) && tailValue >= 0 && tailValue < 1;
-  const valid = stepsValid && secondsValid && compactionValid && tailValid;
+  const maxToolOutputValid = Number.isSafeInteger(maxToolOutputValue) && maxToolOutputValue >= MIN_TOOL_OUTPUT_CHARS;
+  const valid = stepsValid && secondsValid && compactionValid && tailValid && maxToolOutputValid;
   const selectedTools = mode === "selected" ? approvalTools : [];
   const savedCompaction = saved?.compaction_threshold_ratio ?? DEFAULT_COMPACTION_THRESHOLD_RATIO;
   const savedTail = saved?.tail_preservation_ratio ?? DEFAULT_TAIL_PRESERVATION_RATIO;
+  const savedMaxToolOutput = saved?.max_tool_output_chars ?? DEFAULT_MAX_TOOL_OUTPUT_CHARS;
   const dirty = Boolean(saved && (!sameTools(overrideKeys, savedKeys)
     || stepValue !== saved.agent.max_steps
     || secondValue !== saved.agent.max_run_seconds
     || compactionValue !== savedCompaction
     || tailValue !== savedTail
+    || maxToolOutputValue !== savedMaxToolOutput
     || mode !== saved.tool_approval.mode
     || !sameTools(selectedTools, saved.tool_approval.tools)
     || !sameTools(disabledTools, saved.disabled_tools)));
@@ -148,6 +156,9 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
               if (key === "tail_preservation_ratio") {
                 setTailPreservation(String(defaults.tail_preservation_ratio ?? DEFAULT_TAIL_PRESERVATION_RATIO));
               }
+              if (key === "max_tool_output_chars") {
+                setMaxToolOutputChars(String(defaults.max_tool_output_chars ?? DEFAULT_MAX_TOOL_OUTPUT_CHARS));
+              }
               if (key === "disabled_tools") setDisabledTools(defaults.disabled_tools);
               if (key === "tool_approval") {
                 setMode(defaults.tool_approval.mode);
@@ -176,6 +187,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         agent: { max_steps: stepValue, max_run_seconds: secondValue },
         compaction_threshold_ratio: compactionValue,
         tail_preservation_ratio: tailValue,
+        max_tool_output_chars: maxToolOutputValue,
       };
       let result = values;
       if (sessionId) {
@@ -185,6 +197,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         delete next.tool_approval;
         delete next.compaction_threshold_ratio;
         delete next.tail_preservation_ratio;
+        delete next.max_tool_output_chars;
         const agent: Partial<WorkspaceSettings["agent"]> = {};
         for (const key of ["max_steps", "max_run_seconds"] as const) {
           if (overrideKeys.includes(key)) agent[key] = values.agent[key];
@@ -194,6 +207,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         if (overrideKeys.includes("tool_approval")) next.tool_approval = values.tool_approval;
         if (overrideKeys.includes("compaction_threshold_ratio")) next.compaction_threshold_ratio = compactionValue;
         if (overrideKeys.includes("tail_preservation_ratio")) next.tail_preservation_ratio = tailValue;
+        if (overrideKeys.includes("max_tool_output_chars")) next.max_tool_output_chars = maxToolOutputValue;
         const stored = await saveSessionSettings(sessionId, next);
         setOverrides(stored);
         setSavedKeys([...overrideKeys]);
@@ -218,7 +232,9 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         ? "Compaction threshold ratio must be greater than 0 and at most 1."
         : !tailValid
           ? "Tail preservation ratio must be at least 0 and less than 1."
-          : "Enter positive limits and a whole number of steps.")
+          : !maxToolOutputValid
+            ? `Tool output limit must be a whole number of at least ${MIN_TOOL_OUTPUT_CHARS} characters.`
+            : "Enter positive limits and a whole number of steps.")
       : dirty
         ? "You have unsaved changes."
         : sessionId
@@ -446,6 +462,32 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                   <span className="workspace-ratio-pill" data-invalid={!tailValid || undefined}>
                     {tailValid ? `${Math.round(tailValue * 100)}%` : "—"}
                   </span>
+                </div>
+              </div>
+
+              <div className="workspace-setting-row">
+                <div className="workspace-setting-meta">
+                  <div className="workspace-setting-label-row">
+                    <label htmlFor="settings-max-tool-output">Tool output limit</label>
+                    {inheritance("max_tool_output_chars")}
+                  </div>
+                  <p>Outputs above this threshold are head+tail capped and offloaded to disk (min 256, default 12,000).</p>
+                </div>
+                <div className="workspace-setting-control">
+                  <div className="workspace-compact-input" data-invalid={!maxToolOutputValid || undefined} data-disabled={locked("max_tool_output_chars") || undefined}>
+                    <input
+                      type="text"
+                      id="settings-max-tool-output"
+                      aria-label="Tool output limit"
+                      inputMode="numeric"
+                      required
+                      aria-invalid={!maxToolOutputValid}
+                      value={maxToolOutputChars}
+                      disabled={locked("max_tool_output_chars")}
+                      onChange={event => setMaxToolOutputChars(event.target.value)}
+                    />
+                    <span className="workspace-input-unit">chars</span>
+                  </div>
                 </div>
               </div>
             </div>

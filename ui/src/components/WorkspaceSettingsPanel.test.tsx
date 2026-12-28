@@ -85,6 +85,7 @@ it("displays, validates, resets, and saves compaction ratios in workspace settin
     tool_approval: { mode: "never", tools: [] },
     compaction_threshold_ratio: 0.75,
     tail_preservation_ratio: 0.15,
+    max_tool_output_chars: 12000,
   }));
 });
 
@@ -104,5 +105,56 @@ it("allows overriding compaction ratios in session settings", async () => {
     model: "example",
     agent: { max_steps: 5 },
     compaction_threshold_ratio: 0.9,
+  }));
+});
+
+it("displays, validates, resets, and saves max_tool_output_chars in workspace settings", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" onRegister={onRegister} />);
+  const outputLimit = await screen.findByRole("textbox", { name: "Tool output limit" }) as HTMLInputElement;
+  expect(outputLimit.value).toBe("12000");
+
+  const saveButton = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+  const resetButton = screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
+
+  fireEvent.change(outputLimit, { target: { value: "100" } });
+  expect(outputLimit.getAttribute("aria-invalid")).toBe("true");
+  expect(saveButton.disabled).toBe(true);
+  expect(resetButton.disabled).toBe(false);
+
+  fireEvent.click(resetButton);
+  expect(outputLimit.value).toBe("12000");
+  expect(saveButton.disabled).toBe(true);
+
+  fireEvent.change(outputLimit, { target: { value: "24000" } });
+  expect(saveButton.disabled).toBe(false);
+  fireEvent.click(saveButton);
+
+  await waitFor(() => expect(saveWorkspaceSettings).toHaveBeenCalledWith("w", {
+    agent: { max_steps: 20, max_run_seconds: 120 },
+    disabled_tools: [],
+    tool_approval: { mode: "never", tools: [] },
+    compaction_threshold_ratio: 0.8,
+    tail_preservation_ratio: 0.2,
+    max_tool_output_chars: 24000,
+  }));
+});
+
+it("allows overriding max_tool_output_chars in session settings", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" onRegister={onRegister} />);
+  const overrideLimit = await screen.findByRole("checkbox", { name: "Override max_tool_output_chars" });
+  const outputLimit = screen.getByRole("textbox", { name: "Tool output limit" }) as HTMLInputElement;
+  expect(outputLimit.disabled).toBe(true);
+
+  fireEvent.click(overrideLimit);
+  expect(outputLimit.disabled).toBe(false);
+  fireEvent.change(outputLimit, { target: { value: "4096" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+  await waitFor(() => expect(saveSessionSettings).toHaveBeenCalledWith("s", {
+    provider: "ollama",
+    model: "example",
+    agent: { max_steps: 5 },
+    max_tool_output_chars: 4096,
   }));
 });

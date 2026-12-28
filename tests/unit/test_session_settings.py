@@ -78,6 +78,9 @@ def test_session_settings_do_not_change_workspace_or_other_session(client, tmp_p
     {"compaction_threshold_ratio": 1.1}, {"compaction_threshold_ratio": True},
     {"tail_preservation_ratio": None}, {"tail_preservation_ratio": -0.1},
     {"tail_preservation_ratio": 1}, {"tail_preservation_ratio": True},
+    {"max_tool_output_chars": None}, {"max_tool_output_chars": 255},
+    {"max_tool_output_chars": 0}, {"max_tool_output_chars": True},
+    {"max_tool_output_chars": 256.0}, {"max_tool_output_chars": "256"},
 ])
 def test_invalid_settings_rejected(client, tmp_path, value):
     _, sid = setup_session(client, tmp_path)
@@ -349,3 +352,29 @@ def test_session_compaction_ratios_inherit_and_override(client, tmp_path):
     assert reset["overrides"] == {}
     assert reset["effective"]["compaction_threshold_ratio"] == 0.7
     assert reset["effective"]["tail_preservation_ratio"] == 0.15
+
+
+def test_session_max_tool_output_chars_inherit_and_override(client, tmp_path):
+    workspace_id, sid = setup_session(client, tmp_path)
+    workspace_url = f"/workspaces/{workspace_id}/settings"
+    session_url = f"/sessions/{sid}/settings"
+
+    assert client.put(workspace_url, json={"max_tool_output_chars": 4000}).status_code == 200
+
+    initial = client.get(session_url).json()
+    assert initial["overrides"] == {}
+    assert initial["effective"]["max_tool_output_chars"] == 4000
+
+    # Override with exact minimum boundary (256).
+    put_override = client.put(session_url, json={"max_tool_output_chars": 256})
+    assert put_override.status_code == 200
+    assert put_override.json() == {"max_tool_output_chars": 256}
+    after_override = client.get(session_url).json()
+    assert after_override["overrides"] == {"max_tool_output_chars": 256}
+    assert after_override["effective"]["max_tool_output_chars"] == 256
+
+    # Clearing overrides restores workspace inheritance.
+    assert client.put(session_url, json={}).json() == {}
+    reset = client.get(session_url).json()
+    assert reset["overrides"] == {}
+    assert reset["effective"]["max_tool_output_chars"] == 4000

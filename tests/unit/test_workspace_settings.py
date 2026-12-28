@@ -36,6 +36,7 @@ def test_missing_settings_are_defaults_without_creating_data(storage):
     assert settings == WorkspaceSettings()
     assert settings.tool_approval.mode == "never"
     assert settings.agent == AgentSettings()
+    assert settings.max_tool_output_chars == 12_000
     assert not transcripts.data_root.exists()
 
 
@@ -303,13 +304,18 @@ def test_settings_api_validation_and_persistence(tmp_path, sample_workspace):
             {"compaction_threshold_ratio": True}, {"compaction_threshold_ratio": "0.8"},
             {"tail_preservation_ratio": -0.1}, {"tail_preservation_ratio": 1},
             {"tail_preservation_ratio": True}, {"tail_preservation_ratio": "0.2"},
+            {"max_tool_output_chars": 255}, {"max_tool_output_chars": 0},
+            {"max_tool_output_chars": -1}, {"max_tool_output_chars": True},
+            {"max_tool_output_chars": 256.0}, {"max_tool_output_chars": "256"},
+            {"max_tool_output_chars": None},
         ):
             assert client.put(url, json=payload).status_code == 422
         policy = {"disabled_tools": ["git_log", "apply_patch", "git_log"],
                   "tool_approval": {"mode": "selected", "tools": ["git_diff", "git_diff"]},
                   "agent": {"max_steps": 17, "max_run_seconds": 45.5},
                   "compaction_threshold_ratio": 0.72,
-                  "tail_preservation_ratio": 0.15}
+                  "tail_preservation_ratio": 0.15,
+                  "max_tool_output_chars": 4096}
         stored = {**policy, "disabled_tools": ["apply_patch", "git_log"],
                   "tool_approval": {"mode": "selected", "tools": ["git_diff"]}}
         assert client.put(url, json=policy, headers={"origin": "https://example.com"}).status_code == 403

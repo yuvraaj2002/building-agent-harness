@@ -5,6 +5,7 @@ import json
 import math
 from collections.abc import Callable
 from math import ceil
+from pathlib import Path
 
 from harness.enums import RoleEnum
 from harness.memory import context_config
@@ -39,6 +40,31 @@ def estimate_delta_tokens(messages: list[Message]) -> int:
     return math.ceil(len(wire) / 3.5)
 
 
+def cap_tool_output(
+    content: str,
+    max_chars: int | None,
+    *,
+    offloaded_path: str | Path | None = None,
+    in_transcript: bool = False,
+) -> str:
+    """Cap oversized tool output with head/tail excerpts and an informative placeholder."""
+    if max_chars is None or len(content) <= max_chars:
+        return content
+    half = max_chars // 2
+    omitted = len(content) - 2 * half
+    total_lines = len(content.splitlines())
+    if in_transcript:
+        note = "the full output remains in the transcript."
+    elif offloaded_path is not None:
+        note = f"full output saved to: {offloaded_path}"
+    else:
+        note = "full output was not saved."
+    placeholder = f"[Tool output excerpt: {omitted} characters omitted ({total_lines} lines total); {note}]"
+    head = content[:half]
+    tail = content[-half:] if half > 0 else ""
+    return f"{head}\n{placeholder}\n{tail}"
+
+
 def _fingerprint(messages: list[Message], request_signature: str) -> str:
     wire = json.dumps(_message_data(messages), ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256((request_signature + "\n" + wire).encode()).hexdigest()
@@ -55,7 +81,7 @@ class ContextManager:
         self, metadata: ModelMetadata, *, summarizer: ModelAdapter | None = None,
         model: str | None = None, ratio: float = 0.80,
         near_threshold: tuple[float, float] = (0.75, 0.85),
-        max_tool_output_chars: int | None = 12_000,
+        max_tool_output_chars: int | None = context_config.MAX_TOOL_OUTPUT_CHARS,
         tail_ratio: float = context_config.TAIL_PRESERVATION_RATIO,
     ) -> None:
         if not 0 < ratio <= 1:
@@ -276,13 +302,9 @@ class ContextManager:
                 ),
             }
             content = message.content
-            limit = self.max_tool_output_chars
-            if message.role == RoleEnum.TOOL and limit is not None and len(content) > limit:
-                half = limit // 2
-                omitted = len(content) - 2 * half
-                entry["content"] = (
-                    f"{content[:half]}\n[Tool output excerpt: {omitted} characters omitted; "
-                    f"the full output remains in the transcript.]\n{content[-half:]}"
+            if message.role == RoleEnum.TOOL:
+                entry["content"] = cap_tool_output(
+                    content, self.max_tool_output_chars, in_transcript=True,
                 )
             transcript.append(entry)
         prompt = CONTEXT_COMPACTION_USER_PROMPT.format(
