@@ -780,6 +780,16 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 }
 .message-preview-content strong { font-weight: 580; }
 .message-preview-content > span { color: var(--secondary); }
+.message-preview-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+  font-size: var(--text-caption);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 @media (pointer: coarse) {
   .message-navigator-marker { height: 24px; }
 }

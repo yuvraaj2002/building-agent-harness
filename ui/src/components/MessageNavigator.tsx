@@ -6,6 +6,14 @@ function excerpt(text: string, limit: number) {
   return compact.length > limit ? compact.slice(0, limit).trimEnd() + "…" : compact;
 }
 
+function formatMessageTime(timestamp: number) {
+  if (!Number.isFinite(timestamp)) return "";
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(timestamp);
+}
+
 export function MessageNavigator({ messages, responses, activeId, onJump }: {
   messages: Message[];
   responses: Record<string, string>;
@@ -21,6 +29,7 @@ export function MessageNavigator({ messages, responses, activeId, onJump }: {
   const [preview, setPreview] = useState<{ id: string; top: number }>();
   const previewIndex = messages.findIndex(message => message.id === preview?.id);
   const previewMessage = messages[previewIndex];
+  const previewTime = previewMessage ? formatMessageTime(previewMessage.created_at) : "";
 
   useEffect(() => {
     const list = rail.current;
@@ -51,7 +60,7 @@ export function MessageNavigator({ messages, responses, activeId, onJump }: {
     const viewport = rail.current?.getBoundingClientRect();
     if (!viewport) return;
     const top = button.getBoundingClientRect().top - viewport.top - 24;
-    setPreview({ id, top: Math.max(0, Math.min(top, viewport.height - 166)) });
+    setPreview({ id, top: Math.max(0, Math.min(top, viewport.height - 188)) });
   }
 
   function updateWave() {
@@ -139,6 +148,14 @@ export function MessageNavigator({ messages, responses, activeId, onJump }: {
           <div id={previewId} className="message-preview-content">
             <strong>{excerpt(previewMessage.content, 100)}</strong>
             {responses[previewMessage.id] && <span>{excerpt(responses[previewMessage.id], 160)}</span>}
+            <div className="message-preview-meta">
+              <span>{previewIndex + 1} of {messages.length}</span>
+              {previewTime && (
+                <time dateTime={new Date(previewMessage.created_at).toISOString()}>
+                  {previewTime}
+                </time>
+              )}
+            </div>
           </div>
         </div>
       )}
