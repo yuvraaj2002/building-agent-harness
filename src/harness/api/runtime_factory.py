@@ -11,6 +11,7 @@ from harness.providers.model_metadata import ModelMetadata, resolve_model_metada
 from harness.providers.registry import provider_registry
 from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SECONDS
 from harness.settings.session import SessionSettings
+from harness.settings.workspace import WorkspaceSettings
 from harness.skills import SkillRegistry
 from harness.tools import ToolRegistry, from_workspace
 from harness.types import Session
@@ -55,6 +56,7 @@ def build_runtime_for_session(
     skill_names: list[str] | None = None,
     disabled_tools: Collection[str] = (),
     session_settings: SessionSettings | None = None,
+    workspace_settings: WorkspaceSettings | None = None,
 ) -> tuple[AgentRuntime, ExitStack, ToolRegistry]:
     """Build the run dependencies; caller closes the returned ExitStack after idle."""
     workspace = Path(session.workspace) if session.workspace else None
@@ -75,10 +77,25 @@ def build_runtime_for_session(
         if close := getattr(model, "close", None):
             resources.callback(close)
         metadata = saved_metadata if saved_metadata is not None else getattr(model, "metadata", None)
+        effective_settings = (
+            session_settings.effective(workspace_settings or WorkspaceSettings())
+            if session_settings is not None
+            else workspace_settings
+        )
+        compaction_threshold_ratio = (
+            effective_settings.compaction_threshold_ratio
+            if effective_settings is not None
+            else context_config.COMPACTION_THRESHOLD_RATIO
+        )
+        tail_preservation_ratio = (
+            effective_settings.tail_preservation_ratio
+            if effective_settings is not None
+            else context_config.TAIL_PRESERVATION_RATIO
+        )
         context = (ContextManager(
-            metadata, summarizer=model, model=session.model or DEFAULT_MODEL, ratio=context_config.COMPACTION_THRESHOLD_RATIO,
+            metadata, summarizer=model, model=session.model or DEFAULT_MODEL, ratio=compaction_threshold_ratio,
             near_threshold=(context_config.EXACT_COUNT_NEAR_THRESHOLD_MIN, context_config.EXACT_COUNT_NEAR_THRESHOLD_MAX),
-            tail_ratio=context_config.TAIL_PRESERVATION_RATIO,
+            tail_ratio=tail_preservation_ratio,
         ) if isinstance(metadata, ModelMetadata) else None)
         runtime = AgentRuntime(
             adapter=model, registry=registry, context_manager=context,

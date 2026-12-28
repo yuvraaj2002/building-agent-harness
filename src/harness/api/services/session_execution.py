@@ -82,6 +82,7 @@ class SessionExecutionService:
                 session, max_steps=settings.agent.max_steps, max_run_seconds=settings.agent.max_run_seconds,
                 disabled_tools=tuple(settings.disabled_tools),
                 session_settings=saved,
+                workspace_settings=defaults,
             )
             run_id = str(uuid4())
             handler = SessionEventHandler(store.open_transcript(session_id), session_id=session_id, run_id=run_id)
@@ -203,9 +204,8 @@ class SessionExecutionService:
             turn_start = len(session.messages)
             # Snapshot workspace settings before writing to the transcript.
             saved_settings = SessionSettingsStore(store.data_root).load(store.open_transcript(session_id))
-            settings = saved_settings.effective(
-                _load_workspace_settings(session.workspace, store),
-            )
+            workspace_defaults = _load_workspace_settings(session.workspace, store)
+            settings = saved_settings.effective(workspace_defaults)
             provider = saved_settings.provider
             model_id = saved_settings.model
             if provider is None or model_id is None:
@@ -219,6 +219,7 @@ class SessionExecutionService:
                 skill_names=body.skill_names,
                 disabled_tools=tuple(settings.disabled_tools),
                 session_settings=saved_settings,
+                workspace_settings=workspace_defaults,
             )
             transcript = store.open_transcript(session_id)
             handler = SessionEventHandler(transcript, session_id=session_id, run_id=run_id, forward=forward)

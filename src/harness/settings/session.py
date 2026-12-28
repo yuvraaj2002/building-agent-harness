@@ -57,10 +57,13 @@ class SessionSettings(BaseModel):
     )
     context_window: int | None = Field(default=None, gt=0)
     max_output_tokens: int | None = Field(default=None, gt=0)
+    compaction_threshold_ratio: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
+    tail_preservation_ratio: float | None = Field(default=None, ge=0, lt=1, allow_inf_nan=False)
 
     @field_validator(
         "agent", "disabled_tools", "tool_approval", "provider", "model",
-        "context_window", "max_output_tokens", mode="before",
+        "context_window", "max_output_tokens", "compaction_threshold_ratio", "tail_preservation_ratio",
+        mode="before",
     )
     @classmethod
     def _no_null(cls, value):
@@ -88,7 +91,12 @@ class SessionSettings(BaseModel):
         override = self.model_dump(exclude_unset=True, exclude_none=True)
         if "agent" in override:
             data["agent"].update(override["agent"])
-        for key in ("disabled_tools", "tool_approval"):
+        for key in (
+            "disabled_tools",
+            "tool_approval",
+            "compaction_threshold_ratio",
+            "tail_preservation_ratio",
+        ):
             if key in override:
                 data[key] = override[key]
         return WorkspaceSettings.model_validate(data)

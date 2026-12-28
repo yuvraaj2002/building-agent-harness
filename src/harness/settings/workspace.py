@@ -11,6 +11,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
+from harness.memory import context_config
 from harness.session_events.transcript_store import (
     application_storage_root,
     check_storage_directory,
@@ -55,6 +56,12 @@ class WorkspaceSettings(BaseModel):
     disabled_tools: list[_ToolName] = Field(default_factory=list)
     tool_approval: ToolApprovalPolicy = Field(default_factory=ToolApprovalPolicy)
     agent: AgentSettings = Field(default_factory=AgentSettings)
+    compaction_threshold_ratio: float = Field(
+        default=context_config.COMPACTION_THRESHOLD_RATIO, gt=0, le=1, allow_inf_nan=False,
+    )
+    tail_preservation_ratio: float = Field(
+        default=context_config.TAIL_PRESERVATION_RATIO, ge=0, lt=1, allow_inf_nan=False,
+    )
 
     @field_validator("disabled_tools")
     @classmethod

@@ -74,6 +74,10 @@ def test_session_settings_do_not_change_workspace_or_other_session(client, tmp_p
     {"tool_approval": {"mode": "bad", "tools": []}},
     {"tool_approval": {"mode": "always", "tools": ["not_a_real_tool"]}},
     {"unknown": True}, {"agent": {"unknown": 3}},
+    {"compaction_threshold_ratio": None}, {"compaction_threshold_ratio": 0},
+    {"compaction_threshold_ratio": 1.1}, {"compaction_threshold_ratio": True},
+    {"tail_preservation_ratio": None}, {"tail_preservation_ratio": -0.1},
+    {"tail_preservation_ratio": 1}, {"tail_preservation_ratio": True},
 ])
 def test_invalid_settings_rejected(client, tmp_path, value):
     _, sid = setup_session(client, tmp_path)
@@ -237,7 +241,7 @@ def test_message_rejects_provider_and_model_fields(client, tmp_path, selection):
 
 def test_settings_put_rejected_while_run_is_active(client, tmp_path):
     _, sid = setup_session(client, tmp_path)
-    assert client.app.state.sessions.reserve_run(sid)
+    assert client.app.state.sessions.reserve_run_if_free(sid)
     response = client.put(f"/sessions/{sid}/settings", json={
         "provider": "openrouter", "model": "example/model:free",
     })
@@ -300,3 +304,48 @@ def test_put_settings_persists_fetched_limits_and_respects_explicit_overrides(cl
     assert loaded.model == "openai/gpt-4o-mini"
     assert loaded.context_window is None
     assert loaded.max_output_tokens is None
+
+
+def test_session_compaction_ratios_inherit_and_override(client, tmp_path):
+    workspace_id, sid = setup_session(client, tmp_path)
+    workspace_url = f"/workspaces/{workspace_id}/settings"
+    session_url = f"/sessions/{sid}/settings"
+
+    ws_payload = {
+        "compaction_threshold_ratio": 0.7,
+        "tail_preservation_ratio": 0.15,
+    }
+    assert client.put(workspace_url, json=ws_payload).status_code == 200
+
+    initial = client.get(session_url).json()
+    assert initial["overrides"] == {}
+    assert initial["effective"]["compaction_threshold_ratio"] == 0.7
+    assert initial["effective"]["tail_preservation_ratio"] == 0.15
+
+    # Override only compaction_threshold_ratio; tail_preservation_ratio still inherits.
+    put_one = client.put(session_url, json={"compaction_threshold_ratio": 1.0})
+    assert put_one.status_code == 200
+    assert put_one.json() == {"compaction_threshold_ratio": 1.0}
+    after_one = client.get(session_url).json()
+    assert after_one["overrides"] == {"compaction_threshold_ratio": 1.0}
+    assert after_one["effective"]["compaction_threshold_ratio"] == 1.0
+    assert after_one["effective"]["tail_preservation_ratio"] == 0.15
+
+    # Override both, including tail_preservation_ratio=0.0 boundary.
+    put_both = client.put(
+        session_url,
+        json={"compaction_threshold_ratio": 0.65, "tail_preservation_ratio": 0.0},
+    )
+    assert put_both.status_code == 200
+    assert put_both.json() == {"compaction_threshold_ratio": 0.65, "tail_preservation_ratio": 0.0}
+    after_both = client.get(session_url).json()
+    assert after_both["overrides"] == {"compaction_threshold_ratio": 0.65, "tail_preservation_ratio": 0.0}
+    assert after_both["effective"]["compaction_threshold_ratio"] == 0.65
+    assert after_both["effective"]["tail_preservation_ratio"] == 0.0
+
+    # Clearing overrides restores workspace inheritance.
+    assert client.put(session_url, json={}).json() == {}
+    reset = client.get(session_url).json()
+    assert reset["overrides"] == {}
+    assert reset["effective"]["compaction_threshold_ratio"] == 0.7
+    assert reset["effective"]["tail_preservation_ratio"] == 0.15

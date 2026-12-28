@@ -104,3 +104,50 @@ def test_runtime_factory_prefers_saved_session_settings_limits(monkeypatch):
         assert built_fallback.context_manager.metadata.context_window_source == 'catalog'
     finally:
         resources_fallback.close()
+
+
+def test_runtime_factory_passes_effective_compaction_ratios_to_context_manager(monkeypatch):
+    from harness.memory import context_config
+    from harness.settings.session import SessionSettings
+    from harness.settings.workspace import WorkspaceSettings
+
+    monkeypatch.setattr(runtime_factory, '_build_tool_registry', lambda *args, **kwargs: ToolRegistry())
+    monkeypatch.setattr(
+        runtime_factory.provider_registry,
+        'create_model',
+        lambda *args, **kwargs: SimpleNamespace(metadata=ModelMetadata(), close=lambda: None),
+    )
+    session = Session(id='ratios', provider='deepseek', model='test')
+
+    # 1. Defaults from context_config when no settings are provided.
+    built_default, res_default, _ = runtime_factory.build_runtime_for_session(session)
+    try:
+        assert built_default.context_manager.ratio == context_config.COMPACTION_THRESHOLD_RATIO
+        assert built_default.context_manager.tail_ratio == context_config.TAIL_PRESERVATION_RATIO
+    finally:
+        res_default.close()
+
+    # 2. WorkspaceSettings ratios used when SessionSettings does not override them.
+    ws_settings = WorkspaceSettings(compaction_threshold_ratio=0.72, tail_preservation_ratio=0.12)
+    built_ws, res_ws, _ = runtime_factory.build_runtime_for_session(
+        session,
+        session_settings=SessionSettings(),
+        workspace_settings=ws_settings,
+    )
+    try:
+        assert built_ws.context_manager.ratio == 0.72
+        assert built_ws.context_manager.tail_ratio == 0.12
+    finally:
+        res_ws.close()
+
+    # 3. SessionSettings overrides take precedence per-field over WorkspaceSettings.
+    built_override, res_override, _ = runtime_factory.build_runtime_for_session(
+        session,
+        session_settings=SessionSettings(compaction_threshold_ratio=0.6),
+        workspace_settings=ws_settings,
+    )
+    try:
+        assert built_override.context_manager.ratio == 0.6
+        assert built_override.context_manager.tail_ratio == 0.12
+    finally:
+        res_override.close()

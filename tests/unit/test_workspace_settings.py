@@ -299,11 +299,17 @@ def test_settings_api_validation_and_persistence(tmp_path, sample_workspace):
             {"tool_approval": {"mode": "never", "tools": ["apply_patch"]}},
             {"tool_approval": {"mode": "invalid", "tools": []}},
             {"agent": {"max_steps": 0}}, {"agent": {"max_run_seconds": "5"}},
+            {"compaction_threshold_ratio": 0}, {"compaction_threshold_ratio": 1.1},
+            {"compaction_threshold_ratio": True}, {"compaction_threshold_ratio": "0.8"},
+            {"tail_preservation_ratio": -0.1}, {"tail_preservation_ratio": 1},
+            {"tail_preservation_ratio": True}, {"tail_preservation_ratio": "0.2"},
         ):
             assert client.put(url, json=payload).status_code == 422
         policy = {"disabled_tools": ["git_log", "apply_patch", "git_log"],
                   "tool_approval": {"mode": "selected", "tools": ["git_diff", "git_diff"]},
-                  "agent": {"max_steps": 17, "max_run_seconds": 45.5}}
+                  "agent": {"max_steps": 17, "max_run_seconds": 45.5},
+                  "compaction_threshold_ratio": 0.72,
+                  "tail_preservation_ratio": 0.15}
         stored = {**policy, "disabled_tools": ["apply_patch", "git_log"],
                   "tool_approval": {"mode": "selected", "tools": ["git_diff"]}}
         assert client.put(url, json=policy, headers={"origin": "https://example.com"}).status_code == 403
@@ -340,7 +346,7 @@ def test_legacy_settings_are_known_without_metadata_and_registration_preserves_f
     settings_file = directory / "settings.json"
     legacy = b'{"disabled_tools":["retired-tool"],"tool_approval":{"mode":"selected","tools":["old-tool"]}}'
     settings_file.write_bytes(legacy)
-    settings = json.loads(legacy) | {"agent": AgentSettings().model_dump()}
+    settings = WorkspaceSettings().model_dump() | json.loads(legacy)
     with _local_client() as client:
         url = f"/workspaces/{workspace_id(workspace)}/settings"
         assert client.get(url).json() == settings

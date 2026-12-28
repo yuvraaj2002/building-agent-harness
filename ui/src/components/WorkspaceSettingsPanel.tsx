@@ -1,9 +1,16 @@
 import { useEffect, useState } from "react";
+import {
+  AlertCircle, Check, Gauge, Layers, ListChecks, Lock,
+  RotateCcw, Search, ShieldCheck, SlidersHorizontal, Wrench, Zap,
+} from "lucide-react";
 import { getWorkspaceSettings, registerWorkspace, saveWorkspaceSettings, getSessionSettings, saveSessionSettings } from "../api/client";
 import type { WorkspaceSettings, SessionSettings } from "../api/types";
 import { BUILTIN_TOOL_NAMES } from "../config";
 
 type ApprovalMode = WorkspaceSettings["tool_approval"]["mode"];
+
+const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8;
+const DEFAULT_TAIL_PRESERVATION_RATIO = 0.2;
 
 function toggleTool(names: string[], name: string) {
   return names.includes(name) ? names.filter(tool => tool !== name) : [...names, name];
@@ -27,9 +34,12 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
   const [saved, setSaved] = useState<WorkspaceSettings | null>(null);
   const [steps, setSteps] = useState("");
   const [seconds, setSeconds] = useState("");
+  const [compactionThreshold, setCompactionThreshold] = useState("");
+  const [tailPreservation, setTailPreservation] = useState("");
   const [mode, setMode] = useState<ApprovalMode>("never");
   const [approvalTools, setApprovalTools] = useState<string[]>([]);
   const [disabledTools, setDisabledTools] = useState<string[]>([]);
+  const [toolQuery, setToolQuery] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
@@ -38,6 +48,8 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
   function loadFields(settings: WorkspaceSettings) {
     setSteps(String(settings.agent.max_steps));
     setSeconds(String(settings.agent.max_run_seconds));
+    setCompactionThreshold(String(settings.compaction_threshold_ratio ?? DEFAULT_COMPACTION_THRESHOLD_RATIO));
+    setTailPreservation(String(settings.tail_preservation_ratio ?? DEFAULT_TAIL_PRESERVATION_RATIO));
     setMode(settings.tool_approval.mode);
     setApprovalTools(settings.tool_approval.tools);
     setDisabledTools(settings.disabled_tools);
@@ -62,7 +74,8 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
           setOverrides(result.overrides);
           const keys = [
             ...Object.keys(result.overrides.agent ?? {}),
-            ...["disabled_tools", "tool_approval"].filter(key => key in result.overrides),
+            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio"] as const)
+              .filter(key => result.overrides[key] != null),
           ];
           setOverrideKeys(keys);
           setSavedKeys(keys);
@@ -81,32 +94,73 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
 
   const stepValue = Number(steps);
   const secondValue = Number(seconds);
-  const valid = Number.isSafeInteger(stepValue) && stepValue > 0
-    && Number.isFinite(secondValue) && secondValue > 0;
+  const stepsValid = Number.isSafeInteger(stepValue) && stepValue > 0;
+  const secondsValid = Number.isFinite(secondValue) && secondValue > 0;
+  const compactionValue = compactionThreshold.trim() === "" ? NaN : Number(compactionThreshold);
+  const tailValue = tailPreservation.trim() === "" ? NaN : Number(tailPreservation);
+  const compactionValid = Number.isFinite(compactionValue) && compactionValue > 0 && compactionValue <= 1;
+  const tailValid = Number.isFinite(tailValue) && tailValue >= 0 && tailValue < 1;
+  const valid = stepsValid && secondsValid && compactionValid && tailValid;
   const selectedTools = mode === "selected" ? approvalTools : [];
-  const dirty = saved && (!sameTools(overrideKeys, savedKeys) || stepValue !== saved.agent.max_steps || secondValue !== saved.agent.max_run_seconds
-    || mode !== saved.tool_approval.mode || !sameTools(selectedTools, saved.tool_approval.tools)
-    || !sameTools(disabledTools, saved.disabled_tools));
+  const savedCompaction = saved?.compaction_threshold_ratio ?? DEFAULT_COMPACTION_THRESHOLD_RATIO;
+  const savedTail = saved?.tail_preservation_ratio ?? DEFAULT_TAIL_PRESERVATION_RATIO;
+  const dirty = Boolean(saved && (!sameTools(overrideKeys, savedKeys)
+    || stepValue !== saved.agent.max_steps
+    || secondValue !== saved.agent.max_run_seconds
+    || compactionValue !== savedCompaction
+    || tailValue !== savedTail
+    || mode !== saved.tool_approval.mode
+    || !sameTools(selectedTools, saved.tool_approval.tools)
+    || !sameTools(disabledTools, saved.disabled_tools)));
   const tools = [...new Set([
     ...BUILTIN_TOOL_NAMES, ...(saved?.disabled_tools ?? []), ...(saved?.tool_approval.tools ?? []),
   ])].sort();
+  const normalizedQuery = toolQuery.trim().toLowerCase();
+  const filteredTools = normalizedQuery
+    ? tools.filter(name => name.toLowerCase().includes(normalizedQuery))
+    : tools;
+  const enabledCount = tools.filter(name => !disabledTools.includes(name)).length;
+
+  const visualThreshold = compactionValid ? Math.round(compactionValue * 100) : Math.round(savedCompaction * 100);
+  const visualTail = tailValid ? Math.round(tailValue * 100) : Math.round(savedTail * 100);
+  const clampedTailWidth = Math.min(visualTail, visualThreshold);
+  const tailStart = Math.max(0, visualThreshold - clampedTailWidth);
 
   function inheritance(key: string) {
     if (!sessionId) return null;
-    return <label className="workspace-inheritance">
-      <input type="checkbox" aria-label={`Override ${key}`} checked={overrideKeys.includes(key)} disabled={saving || running}
-        onChange={() => {
-          setOverrideKeys(current => toggleTool(current, key));
-          setNotice("");
-          if (overrideKeys.includes(key) && defaults) {
-            if (key === "max_steps") setSteps(String(defaults.agent.max_steps));
-            if (key === "max_run_seconds") setSeconds(String(defaults.agent.max_run_seconds));
-            if (key === "disabled_tools") setDisabledTools(defaults.disabled_tools);
-            if (key === "tool_approval") { setMode(defaults.tool_approval.mode); setApprovalTools(defaults.tool_approval.tools); }
-          }
-        }} />Override workspace {overrideKeys.includes(key) ? "· Session value" : "· Inherited"}
-    </label>;
+    const isOverridden = overrideKeys.includes(key);
+    return (
+      <label className="workspace-inheritance" data-overridden={isOverridden}>
+        <input
+          type="checkbox"
+          aria-label={`Override ${key}`}
+          checked={isOverridden}
+          disabled={saving || running}
+          onChange={() => {
+            setOverrideKeys(current => toggleTool(current, key));
+            setNotice("");
+            if (isOverridden && defaults) {
+              if (key === "max_steps") setSteps(String(defaults.agent.max_steps));
+              if (key === "max_run_seconds") setSeconds(String(defaults.agent.max_run_seconds));
+              if (key === "compaction_threshold_ratio") {
+                setCompactionThreshold(String(defaults.compaction_threshold_ratio ?? DEFAULT_COMPACTION_THRESHOLD_RATIO));
+              }
+              if (key === "tail_preservation_ratio") {
+                setTailPreservation(String(defaults.tail_preservation_ratio ?? DEFAULT_TAIL_PRESERVATION_RATIO));
+              }
+              if (key === "disabled_tools") setDisabledTools(defaults.disabled_tools);
+              if (key === "tool_approval") {
+                setMode(defaults.tool_approval.mode);
+                setApprovalTools(defaults.tool_approval.tools);
+              }
+            }
+          }}
+        />
+        <span>{isOverridden ? "Session override" : "Inherited"}</span>
+      </label>
+    );
   }
+
   const locked = (key: string) => saving || running || Boolean(sessionId && !overrideKeys.includes(key));
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
@@ -120,6 +174,8 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         disabled_tools: disabledTools,
         tool_approval: { mode, tools: selectedTools },
         agent: { max_steps: stepValue, max_run_seconds: secondValue },
+        compaction_threshold_ratio: compactionValue,
+        tail_preservation_ratio: tailValue,
       };
       let result = values;
       if (sessionId) {
@@ -127,6 +183,8 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         delete next.agent;
         delete next.disabled_tools;
         delete next.tool_approval;
+        delete next.compaction_threshold_ratio;
+        delete next.tail_preservation_ratio;
         const agent: Partial<WorkspaceSettings["agent"]> = {};
         for (const key of ["max_steps", "max_run_seconds"] as const) {
           if (overrideKeys.includes(key)) agent[key] = values.agent[key];
@@ -134,6 +192,8 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         if (Object.keys(agent).length) next.agent = agent;
         if (overrideKeys.includes("disabled_tools")) next.disabled_tools = disabledTools;
         if (overrideKeys.includes("tool_approval")) next.tool_approval = values.tool_approval;
+        if (overrideKeys.includes("compaction_threshold_ratio")) next.compaction_threshold_ratio = compactionValue;
+        if (overrideKeys.includes("tail_preservation_ratio")) next.tail_preservation_ratio = tailValue;
         const stored = await saveSessionSettings(sessionId, next);
         setOverrides(stored);
         setSavedKeys([...overrideKeys]);
@@ -150,107 +210,396 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
     }
   }
 
+  const statusTone = error ? "error" : !valid ? "warning" : dirty ? "dirty" : notice ? "saved" : "idle";
+  const statusText = error
+    || notice
+    || (!valid
+      ? (!compactionValid
+        ? "Compaction threshold ratio must be greater than 0 and at most 1."
+        : !tailValid
+          ? "Tail preservation ratio must be at least 0 and less than 1."
+          : "Enter positive limits and a whole number of steps.")
+      : dirty
+        ? "You have unsaved changes."
+        : sessionId
+          ? "Overrides apply only to this session."
+          : "Changes apply to new runs in this workspace.");
+
+  if (!saved) {
+    return (
+      <section className="workspace-settings-content workspace-settings-state">
+        {error ? (
+          <div className="workspace-settings-load-error">
+            <p role="alert" className="field-error">{error}</p>
+            <button type="button" className="secondary-button" onClick={() => { setError(""); setAttempt(n => n + 1); }}>Retry</button>
+          </div>
+        ) : (
+          <div className="workspace-settings-loading" role="status">
+            <span className="workspace-loading-dot" aria-hidden="true" />
+            Loading workspace settings…
+          </div>
+        )}
+      </section>
+    );
+  }
+
   return (
     <section className="workspace-settings-content">
-      {sessionId && <p className="workspace-override-notice">Session settings override workspace settings. Unchecked fields inherit workspace values. Uncheck an override and save to restore inheritance.</p>}
-      {running && <p role="status" className="workspace-override-notice">Wait for the current run to finish before saving session settings.</p>}
-      {!saved ? (
-        error ? <div className="workspace-settings-load-error">
-          <p role="alert" className="field-error">{error}</p>
-          <button type="button" className="secondary-button" onClick={() => { setError(""); setAttempt(n => n + 1); }}>Retry</button>
-        </div> : <p role="status">Loading workspace settings…</p>
-      ) : (
-        <form className="workspace-settings-form" onSubmit={save} onChange={() => setNotice("")}>
-          <section className="workspace-settings-card" aria-labelledby="run-limits-heading">
-            <div className="workspace-section-heading">
-              <h3 id="run-limits-heading">Run limits</h3>
-              <p>Set a budget for each turn {sessionId ? "in this session" : "in this workspace"}.</p>
+      <form className="workspace-settings-form" onSubmit={save} onChange={() => setNotice("")}>
+        <div className="workspace-settings-scroll">
+          {running && (
+            <div role="status" className="workspace-banner" data-tone="warning">
+              <AlertCircle size={15} aria-hidden="true" />
+              <span>Wait for the current run to finish before saving session settings.</span>
             </div>
-            <div className="workspace-limits-grid">
-              <div className="workspace-limit-field">
-                <label htmlFor="settings-max-steps">Maximum steps</label>
-                <div className="workspace-limit-input">
-                  <input type="text" id="settings-max-steps" aria-label="Maximum steps" inputMode="numeric" required aria-invalid={!Number.isSafeInteger(stepValue) || stepValue <= 0}
-                    value={steps} disabled={locked("max_steps")} onChange={event => setSteps(event.target.value)} />
-                  <span>steps</span>
+          )}
+          {sessionId && (
+            <div className="workspace-banner" data-tone="info">
+              <Layers size={15} aria-hidden="true" />
+              <span>Session settings override workspace defaults. Toggle any override off and save to restore inheritance.</span>
+            </div>
+          )}
+
+          {/* Section 1: Run Limits */}
+          <section className="workspace-settings-section" aria-labelledby="run-limits-heading">
+            <div className="workspace-section-header">
+              <div className="workspace-section-title">
+                <span className="workspace-section-icon" aria-hidden="true"><Gauge size={15} /></span>
+                <div>
+                  <h3 id="run-limits-heading">Run limits</h3>
+                  <p>Set execution budgets for each agent turn {sessionId ? "in this session" : "in this workspace"}.</p>
                 </div>
-                <small>Model calls per turn</small>
-                {inheritance("max_steps")}
               </div>
-              <div className="workspace-limit-field">
-                <label htmlFor="settings-max-seconds">Maximum run time</label>
-                <div className="workspace-limit-input">
-                  <input type="text" id="settings-max-seconds" aria-label="Maximum run time" inputMode="decimal" required aria-invalid={!Number.isFinite(secondValue) || secondValue <= 0}
-                    value={seconds} disabled={locked("max_run_seconds")} onChange={event => setSeconds(event.target.value)} />
-                  <span>seconds</span>
+            </div>
+            <div className="workspace-settings-card">
+              <div className="workspace-setting-row">
+                <div className="workspace-setting-meta">
+                  <div className="workspace-setting-label-row">
+                    <label htmlFor="settings-max-steps">Maximum steps</label>
+                    {inheritance("max_steps")}
+                  </div>
+                  <p>Maximum model calls allowed per turn before stopping.</p>
                 </div>
-                <small>Overall deadline per turn</small>
-                {inheritance("max_run_seconds")}
+                <div className="workspace-setting-control">
+                  <div className="workspace-compact-input" data-invalid={!stepsValid || undefined} data-disabled={locked("max_steps") || undefined}>
+                    <input
+                      type="text"
+                      id="settings-max-steps"
+                      aria-label="Maximum steps"
+                      inputMode="numeric"
+                      required
+                      aria-invalid={!stepsValid}
+                      value={steps}
+                      disabled={locked("max_steps")}
+                      onChange={event => setSteps(event.target.value)}
+                    />
+                    <span className="workspace-input-unit">steps</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="workspace-setting-row">
+                <div className="workspace-setting-meta">
+                  <div className="workspace-setting-label-row">
+                    <label htmlFor="settings-max-seconds">Maximum run time</label>
+                    {inheritance("max_run_seconds")}
+                  </div>
+                  <p>Overall wall-clock deadline for a single turn.</p>
+                </div>
+                <div className="workspace-setting-control">
+                  <div className="workspace-compact-input" data-invalid={!secondsValid || undefined} data-disabled={locked("max_run_seconds") || undefined}>
+                    <input
+                      type="text"
+                      id="settings-max-seconds"
+                      aria-label="Maximum run time"
+                      inputMode="decimal"
+                      required
+                      aria-invalid={!secondsValid}
+                      value={seconds}
+                      disabled={locked("max_run_seconds")}
+                      onChange={event => setSeconds(event.target.value)}
+                    />
+                    <span className="workspace-input-unit">sec</span>
+                  </div>
+                </div>
               </div>
             </div>
           </section>
-          <fieldset className="workspace-settings-card workspace-approval-policy" disabled={saving}>
-            <legend>Tool approval</legend>
-            <p>Choose when the agent asks for permission.</p>
-            {inheritance("tool_approval")}
+
+          {/* Section 2: Context & Compaction */}
+          <section className="workspace-settings-section" aria-labelledby="context-compaction-heading">
+            <div className="workspace-section-header">
+              <div className="workspace-section-title">
+                <span className="workspace-section-icon" aria-hidden="true"><SlidersHorizontal size={15} /></span>
+                <div>
+                  <h3 id="context-compaction-heading">Context &amp; compaction</h3>
+                  <p>Control when and how conversation history is compacted {sessionId ? "in this session" : "in this workspace"}.</p>
+                </div>
+              </div>
+            </div>
+            <div className="workspace-settings-card">
+              <div className="workspace-budget-preview" aria-hidden="true">
+                <div className="workspace-budget-legend">
+                  <span className="workspace-budget-legend-item">
+                    <i className="workspace-budget-swatch" data-kind="threshold" />
+                    Compacts at <strong>{visualThreshold}%</strong>
+                  </span>
+                  <span className="workspace-budget-legend-item">
+                    <i className="workspace-budget-swatch" data-kind="tail" />
+                    Keeps <strong>{visualTail}%</strong> recent tail
+                  </span>
+                </div>
+                <div className="workspace-budget-bar">
+                  <div className="workspace-budget-fill" style={{ width: `${visualThreshold}%` }} />
+                  <div
+                    className="workspace-budget-tail"
+                    style={{ left: `${tailStart}%`, width: `${clampedTailWidth}%` }}
+                  />
+                  <div className="workspace-budget-marker" style={{ left: `${visualThreshold}%` }} />
+                </div>
+              </div>
+
+              <div className="workspace-setting-row workspace-setting-row-ratio">
+                <div className="workspace-setting-meta">
+                  <div className="workspace-setting-label-row">
+                    <label htmlFor="settings-compaction-threshold">Compaction threshold ratio</label>
+                    {inheritance("compaction_threshold_ratio")}
+                  </div>
+                  <p>Context usage ratio (1%–100%) that triggers automatic compaction.</p>
+                </div>
+                <div className="workspace-ratio-control">
+                  <input
+                    type="range"
+                    className="workspace-range"
+                    aria-label="Compaction threshold slider"
+                    min={0.05}
+                    max={1}
+                    step={0.05}
+                    value={compactionValid ? compactionValue : savedCompaction}
+                    disabled={locked("compaction_threshold_ratio")}
+                    onChange={event => {
+                      setCompactionThreshold(event.target.value);
+                      setNotice("");
+                    }}
+                  />
+                  <div className="workspace-ratio-number" data-invalid={!compactionValid || undefined} data-disabled={locked("compaction_threshold_ratio") || undefined}>
+                    <input
+                      type="number"
+                      id="settings-compaction-threshold"
+                      aria-label="Compaction threshold ratio"
+                      inputMode="decimal"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      required
+                      aria-invalid={!compactionValid}
+                      value={compactionThreshold}
+                      disabled={locked("compaction_threshold_ratio")}
+                      onChange={event => setCompactionThreshold(event.target.value)}
+                    />
+                  </div>
+                  <span className="workspace-ratio-pill" data-invalid={!compactionValid || undefined}>
+                    {compactionValid ? `${Math.round(compactionValue * 100)}%` : "—"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="workspace-setting-row workspace-setting-row-ratio">
+                <div className="workspace-setting-meta">
+                  <div className="workspace-setting-label-row">
+                    <label htmlFor="settings-tail-preservation">Tail preservation ratio</label>
+                    {inheritance("tail_preservation_ratio")}
+                  </div>
+                  <p>Recent context ratio (0%–95%) kept verbatim when compacting.</p>
+                </div>
+                <div className="workspace-ratio-control">
+                  <input
+                    type="range"
+                    className="workspace-range"
+                    aria-label="Tail preservation slider"
+                    min={0}
+                    max={0.95}
+                    step={0.05}
+                    value={tailValid ? tailValue : savedTail}
+                    disabled={locked("tail_preservation_ratio")}
+                    onChange={event => {
+                      setTailPreservation(event.target.value);
+                      setNotice("");
+                    }}
+                  />
+                  <div className="workspace-ratio-number" data-invalid={!tailValid || undefined} data-disabled={locked("tail_preservation_ratio") || undefined}>
+                    <input
+                      type="number"
+                      id="settings-tail-preservation"
+                      aria-label="Tail preservation ratio"
+                      inputMode="decimal"
+                      min={0}
+                      max={0.95}
+                      step={0.05}
+                      required
+                      aria-invalid={!tailValid}
+                      value={tailPreservation}
+                      disabled={locked("tail_preservation_ratio")}
+                      onChange={event => setTailPreservation(event.target.value)}
+                    />
+                  </div>
+                  <span className="workspace-ratio-pill" data-invalid={!tailValid || undefined}>
+                    {tailValid ? `${Math.round(tailValue * 100)}%` : "—"}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Section 3: Tool Approvals */}
+          <fieldset className="workspace-settings-section workspace-approval-policy" disabled={saving}>
+            <div className="workspace-section-header">
+              <div className="workspace-section-title">
+                <span className="workspace-section-icon" aria-hidden="true"><ShieldCheck size={15} /></span>
+                <div>
+                  <legend>Tool approval</legend>
+                  <p>Choose when the agent asks for permission before running a tool.</p>
+                </div>
+              </div>
+              {inheritance("tool_approval")}
+            </div>
             <div className="workspace-approval-options">
               {([
-                ["never", "Never ask", "Run enabled tools directly."],
-                ["selected", "Selected tools", "Choose which tools need approval below."],
-                ["always", "Always ask", "Approve every tool call before it runs."],
-              ] as const).map(([value, title, description]) => (
+                ["never", "Never ask", "Run enabled tools directly.", Zap],
+                ["selected", "Selected tools", "Require approval for chosen tools below.", ListChecks],
+                ["always", "Always ask", "Approve every tool call before it runs.", Lock],
+              ] as const).map(([value, title, description, Icon]) => (
                 <label key={value} className="workspace-approval-option" data-selected={mode === value}>
-                  <input type="radio" name="workspace-approval" disabled={locked("tool_approval")} value={value} checked={mode === value}
-                    onChange={() => setMode(value)} />
-                  <span><strong>{title}</strong><small>{description}</small></span>
+                  <input
+                    type="radio"
+                    name="workspace-approval"
+                    disabled={locked("tool_approval")}
+                    value={value}
+                    checked={mode === value}
+                    onChange={() => setMode(value)}
+                  />
+                  <div className="workspace-approval-option-top">
+                    <span className="workspace-approval-icon" aria-hidden="true"><Icon size={14} /></span>
+                    <strong>{title}</strong>
+                    <span className="workspace-radio-dot" aria-hidden="true" />
+                  </div>
+                  <small>{description}</small>
                 </label>
               ))}
             </div>
           </fieldset>
-          <section className="workspace-settings-card" aria-labelledby="tool-permissions-heading">
-            <div className="workspace-section-heading workspace-tool-heading">
-              <div><h3 id="tool-permissions-heading">Tool permissions</h3><p>Control which tools the agent can use.</p></div>
-              <span className="workspace-tool-count">{tools.filter(name => !disabledTools.includes(name)).length} / {tools.length} enabled</span>
+
+          {/* Section 4: Tool Permissions */}
+          <section className="workspace-settings-section" aria-labelledby="tool-permissions-heading">
+            <div className="workspace-section-header">
+              <div className="workspace-section-title">
+                <span className="workspace-section-icon" aria-hidden="true"><Wrench size={15} /></span>
+                <div>
+                  <h3 id="tool-permissions-heading">Tool permissions</h3>
+                  <p>Control which tools the agent can invoke.</p>
+                </div>
+              </div>
+              <div className="workspace-section-actions">
+                {inheritance("disabled_tools")}
+                <span className="workspace-tool-count">{enabledCount} / {tools.length} enabled</span>
+              </div>
             </div>
-            {inheritance("disabled_tools")}
-            <div className="workspace-permission-list">
-              {tools.map(name => {
-                const builtIn = BUILTIN_TOOL_NAMES.includes(name);
-                const disabled = disabledTools.includes(name);
-                return <div className="workspace-permission-row" key={name}>
-                  <div className="workspace-tool-name"><code>{name}</code>
-                    <small>{disabled ? "Disabled" : mode === "always" || (mode === "selected" && approvalTools.includes(name)) ? "Approval required" : "Runs without approval"}</small>
-                  </div>
-                  <div className="workspace-tool-controls">
-                    {mode === "selected" && <label className="workspace-ask-control">
-                      <input type="checkbox" aria-label={`Ask before ${name}`} checked={approvalTools.includes(name)}
-                        disabled={locked("tool_approval") || disabled || (!builtIn && !saved.tool_approval.tools.includes(name))}
-                        onChange={() => setApprovalTools(current => toggleTool(current, name))} />
-                      Ask first
-                    </label>}
-                    <label className="workspace-toggle">
-                      <input type="checkbox" role="switch" aria-label={`Enable ${name}`} checked={!disabled}
-                        disabled={locked("disabled_tools") || (!builtIn && !saved.disabled_tools.includes(name))}
-                        onChange={() => setDisabledTools(current => toggleTool(current, name))} />
-                      <span aria-hidden="true" />
-                    </label>
-                  </div>
-                </div>;
-              })}
+
+            <div className="workspace-settings-card workspace-tools-card">
+              <div className="workspace-tool-search">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Filter tools"
+                  placeholder="Filter tools…"
+                  value={toolQuery}
+                  onChange={event => setToolQuery(event.target.value)}
+                />
+              </div>
+
+              <div className="workspace-permission-list">
+                {filteredTools.length === 0 ? (
+                  <p className="workspace-tool-empty">No tools match “{toolQuery}”.</p>
+                ) : filteredTools.map(name => {
+                  const builtIn = BUILTIN_TOOL_NAMES.includes(name);
+                  const disabled = disabledTools.includes(name);
+                  const requiresApproval = !disabled && (mode === "always" || (mode === "selected" && approvalTools.includes(name)));
+                  const statusKind = disabled ? "disabled" : requiresApproval ? "approval" : "auto";
+                  return (
+                    <div className="workspace-permission-row" key={name} data-disabled={disabled || undefined}>
+                      <div className="workspace-tool-name">
+                        <code>{name}</code>
+                        <span className="workspace-tool-status" data-kind={statusKind}>
+                          {disabled ? "Disabled" : requiresApproval ? "Approval required" : "Auto-run"}
+                        </span>
+                      </div>
+                      <div className="workspace-tool-controls">
+                        {mode === "selected" && (
+                          <label className="workspace-ask-control" data-checked={approvalTools.includes(name) || undefined}>
+                            <input
+                              type="checkbox"
+                              aria-label={`Ask before ${name}`}
+                              checked={approvalTools.includes(name)}
+                              disabled={locked("tool_approval") || disabled || (!builtIn && !saved.tool_approval.tools.includes(name))}
+                              onChange={() => setApprovalTools(current => toggleTool(current, name))}
+                            />
+                            <span>Ask first</span>
+                          </label>
+                        )}
+                        <label className="workspace-toggle">
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            aria-label={`Enable ${name}`}
+                            checked={!disabled}
+                            disabled={locked("disabled_tools") || (!builtIn && !saved.disabled_tools.includes(name))}
+                            onChange={() => setDisabledTools(current => toggleTool(current, name))}
+                          />
+                          <span aria-hidden="true" />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
             <p className="workspace-permissions-note">Tool availability also depends on the workspace and connected services.</p>
           </section>
-          <div className="workspace-settings-footer">
+        </div>
+
+        {/* Sticky Footer Action Bar */}
+        <footer className="workspace-settings-footer" data-dirty={dirty || undefined}>
+          <div className="workspace-footer-status" data-tone={statusTone}>
+            {statusTone === "saved" ? (
+              <Check size={14} className="workspace-status-check" aria-hidden="true" />
+            ) : (
+              <span className="workspace-status-dot" aria-hidden="true" />
+            )}
             <span role={error ? "alert" : "status"} className={error ? "field-error" : ""}>
-              {error || notice || (!valid ? "Enter positive limits and a whole number of steps." : dirty ? "You have unsaved changes." : sessionId ? "Overrides apply only to this session." : "Changes apply to new runs in this workspace.")}
+              {statusText}
             </span>
-            <button type="button" className="secondary-button" disabled={!dirty || saving} onClick={() => { loadFields(saved); setOverrideKeys([...savedKeys]); setError(""); setNotice(""); }}>Reset</button>
+          </div>
+          <div className="workspace-footer-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={!dirty || saving}
+              onClick={() => {
+                loadFields(saved);
+                setOverrideKeys([...savedKeys]);
+                setError("");
+                setNotice("");
+              }}
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              Reset
+            </button>
             <button className="primary-button" type="submit" disabled={!valid || !dirty || saving || running}>
               {saving ? "Saving…" : "Save changes"}
             </button>
           </div>
-        </form>
-      )}
+        </footer>
+      </form>
     </section>
   );
 }
