@@ -11,8 +11,14 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 from typing import Literal
 
+from harness.enums import SkillSource
 from harness.session_events.transcript_store import check_storage_directory
-from harness.settings.workspace import ToolApprovalPolicy, WorkspaceSettings, WorkspaceSettingsError
+from harness.settings.workspace import (
+    ToolApprovalPolicy,
+    WorkspaceSettings,
+    WorkspaceSettingsError,
+    normalize_skill_sources,
+)
 
 _ToolName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")]
 
@@ -47,6 +53,7 @@ class SessionSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     agent: SessionAgentSettings | None = None
     disabled_tools: list[_ToolName] | None = None
+    skill_sources: list[SkillSource] | None = None
     tool_approval: ToolApprovalPolicy | None = None
     provider: Literal["openrouter", "deepseek", "groq", "ollama"] | None = Field(
         default=None, description="Explicit provider selection. Set with model; omit both to clear the selection.",
@@ -63,7 +70,7 @@ class SessionSettings(BaseModel):
     hot_tail_messages: int | None = Field(default=None, ge=0)
 
     @field_validator(
-        "agent", "disabled_tools", "tool_approval", "provider", "model",
+        "agent", "disabled_tools", "skill_sources", "tool_approval", "provider", "model",
         "context_window", "max_output_tokens", "compaction_threshold_ratio", "tail_preservation_ratio",
         "max_tool_output_chars", "hot_tail_messages",
         mode="before",
@@ -89,6 +96,13 @@ class SessionSettings(BaseModel):
     def _normalize(cls, value):
         return sorted(set(value))
 
+    @field_validator("skill_sources", mode="before")
+    @classmethod
+    def _normalize_skill_sources(cls, value):
+        if value is None:
+            raise ValueError("null overrides are not allowed")
+        return normalize_skill_sources(value)
+
     def effective(self, defaults: WorkspaceSettings) -> WorkspaceSettings:
         data = defaults.model_dump()
         override = self.model_dump(exclude_unset=True, exclude_none=True)
@@ -96,6 +110,7 @@ class SessionSettings(BaseModel):
             data["agent"].update(override["agent"])
         for key in (
             "disabled_tools",
+            "skill_sources",
             "tool_approval",
             "compaction_threshold_ratio",
             "tail_preservation_ratio",

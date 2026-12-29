@@ -15,7 +15,8 @@ from harness.settings.session import SessionSettings
 from harness.settings.workspace import WorkspaceSettings
 from harness.skills import SkillRegistry
 from harness.tools import ToolRegistry, from_workspace
-from harness.types import Session
+from harness.tools.load_skill import LOAD_SKILL_PARAMETERS, make_load_skill
+from harness.types import Session, ToolSpec
 from harness.types.tool_result import ToolError
 from harness.workspaces.git import GitClient
 
@@ -62,9 +63,33 @@ def build_runtime_for_session(
 ) -> tuple[AgentRuntime, ExitStack, ToolRegistry]:
     """Build the run dependencies; caller closes the returned ExitStack after idle."""
     workspace = Path(session.workspace) if session.workspace else None
-    # Resolve tools and selected skills before opening provider clients.
+    effective_settings = (
+        session_settings.effective(workspace_settings or WorkspaceSettings())
+        if session_settings is not None
+        else workspace_settings
+    )
+    skill_sources = effective_settings.skill_sources if effective_settings is not None else None
+
+    # Resolve tools and skills before opening provider clients.
     registry = _build_tool_registry(workspace, disabled_tools=disabled_tools)
-    selected_skills = _load_selected_skills(session, skill_names)
+    skills_registry = SkillRegistry()
+    discovered = skills_registry.discover_skills(session.workspace, sources=skill_sources)
+    selected_skills = _load_selected_skills(session, skill_names, registry=skills_registry)
+    available_skills = [
+        (s.name, s.description, str(s.scope))
+        for s in discovered.values()
+        if not s.disable_model_invocation
+    ]
+    if available_skills and "load_skill" not in disabled_tools:
+        registry.register(ToolSpec(
+            name="load_skill",
+            description="Load full instructions or a bundled resource file for an available skill.",
+            parameters=LOAD_SKILL_PARAMETERS,
+            handler=make_load_skill(
+                skills_registry,
+                already_loaded=[name for name, _ in selected_skills],
+            ),
+        ))
     saved_metadata = _resolve_session_metadata(session, session_settings)
     model_kwargs = {"metadata": saved_metadata} if saved_metadata is not None else {}
     model = provider_registry.create_model(
@@ -79,11 +104,6 @@ def build_runtime_for_session(
         if close := getattr(model, "close", None):
             resources.callback(close)
         metadata = saved_metadata if saved_metadata is not None else getattr(model, "metadata", None)
-        effective_settings = (
-            session_settings.effective(workspace_settings or WorkspaceSettings())
-            if session_settings is not None
-            else workspace_settings
-        )
         compaction_threshold_ratio = (
             effective_settings.compaction_threshold_ratio
             if effective_settings is not None
@@ -120,6 +140,7 @@ def build_runtime_for_session(
             adapter=model, registry=registry, context_manager=context,
             max_steps=max_steps, max_run_seconds=max_run_seconds,
             selected_skills=selected_skills,
+            available_skills=available_skills,
             max_tool_output_chars=max_tool_output_chars,
             tool_output_dir=tool_output_dir,
             hot_tail_messages=hot_tail_messages,
@@ -138,7 +159,10 @@ def _build_tool_registry(workspace: Path | None, *, disabled_tools: Collection[s
 
 
 def _load_selected_skills(
-    session: Session, skill_names: list[str] | None,
+    session: Session,
+    skill_names: list[str] | None,
+    *,
+    registry: SkillRegistry | None = None,
 ) -> list[tuple[str, str]]:
     """Load the explicitly selected skills for one run.
 
@@ -152,8 +176,10 @@ def _load_selected_skills(
     if not names:
         return []
 
-    skills = SkillRegistry()
-    skills.discover_skills(session.workspace)
+    skills = registry
+    if skills is None:
+        skills = SkillRegistry()
+        skills.discover_skills(session.workspace)
     selected: list[tuple[str, str]] = []
     for name in names:
         try:

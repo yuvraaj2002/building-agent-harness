@@ -265,4 +265,38 @@ describe("Conversation inline activity UI", () => {
     expect(screen.getByText("Reading the relevant section now.")).toBeTruthy();
     expect(container.querySelector("details.tool-trace.running")).toBeTruthy();
   });
+
+  it("renders load_skill with Loaded skill and Loaded resource when resource_path is set", () => {
+    const session = makeSession([
+      makeMessage({ id: "u1", role: "user", content: "Explain this concept" }),
+      makeMessage({
+        id: "a1",
+        role: "assistant",
+        tool_calls: [
+          {
+            id: "c-skill",
+            name: "load_skill",
+            arguments: { name: "explain-concept" },
+          },
+          {
+            id: "c-resource",
+            name: "load_skill",
+            arguments: { name: "explain-concept", resource_path: "references/examples.md" },
+          },
+        ],
+      }),
+      makeMessage({ id: "t1", role: "tool", content: "skill body", tool_result: { tool_call_id: "c-skill" } }),
+      makeMessage({ id: "t2", role: "tool", content: "resource body", tool_result: { tool_call_id: "c-resource" } }),
+      makeMessage({ id: "a2", role: "assistant", content: "Here is the explanation." }),
+    ]);
+
+    render(<Conversation session={session} />);
+    fireEvent.click(screen.getByRole("button", { name: /Activity/i }));
+
+    expect(screen.getByText("Loaded skill")).toBeTruthy();
+    expect(screen.getByText("explain-concept")).toBeTruthy();
+    expect(screen.getByText("Loaded resource")).toBeTruthy();
+    expect(screen.getByText("references/examples.md")).toBeTruthy();
+    expect(screen.getByTitle("explain-concept: references/examples.md")).toBeTruthy();
+  });
 });

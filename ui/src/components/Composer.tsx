@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  ArrowUp, ChevronDown, CornerUpRight, FileText, Folder, Pencil, Search,
+  ArrowUp, Bot, ChevronDown, CornerUpRight, Cpu, Eraser, Folder, Gauge, Minimize2, Pencil, Search,
   Sparkles, Square, Trash2, UserRound, X,
 } from "lucide-react";
 import { listSkills, searchWorkspacePaths, type SkillSummary } from "../api/client";
@@ -27,6 +27,13 @@ const SKILL_SOURCES: { value: SkillSourceFilter; label: string }[] = [
   { value: "claude", label: "Claude" },
   { value: "codex", label: "Codex" },
 ];
+
+const COMMAND_ICONS: Record<SlashCommandName, typeof Gauge> = {
+  "/context": Gauge,
+  "/compact": Minimize2,
+  "/clear": Eraser,
+  "/model": Cpu,
+};
 
 function SkillFilter<T extends string>({ value, onChange, options, label }: {
   value: T; onChange: (value: T) => void; options: { value: T; label: string }[]; label: string;
@@ -237,6 +244,12 @@ export function Composer({
     : undefined;
   const filePaths = currentPaths?.paths ?? [];
   const slashMatches = SLASH_COMMANDS.filter((command) => command.name.startsWith(query));
+  const availableSourceOptions = SKILL_SOURCES.filter(
+    (option) => option.value === "all" || !catalog || catalog.some((skill) => skill.source === option.value),
+  );
+  const effectiveSkillSource = availableSourceOptions.some((option) => option.value === skillSource)
+    ? skillSource
+    : "all";
   const matches = fileMode
     ? filePaths.map((path) => ({ name: path, description: "" }))
     : skillMode
@@ -244,7 +257,7 @@ export function Composer({
           (skill.name.toLowerCase().includes(skillQuery.toLowerCase()) ||
             skill.description.toLowerCase().includes(skillQuery.toLowerCase())) &&
           (skillScope === "all" || skill.scope === skillScope) &&
-          (skillSource === "all" || skill.source === skillSource))
+          (effectiveSkillSource === "all" || skill.source === effectiveSkillSource))
       : slashMatches;
   const pickerActive = !dismissed && !busy && !disabled && (fileMode || skillMode || /^\/\S*$/.test(query));
   const showPicker = focused && pickerActive;
@@ -423,12 +436,15 @@ export function Composer({
           {showSkills ? (
             <>
               <div className="skill-picker-header">
-                <strong>Skills</strong><span className="skill-count">{skillNames.length} / {MAX_SELECTED_SKILLS} selected</span>
-                <span className="skill-picker-hints">↑ ↓ navigate · Enter select · Esc dismiss</span>
+                <span className="palette-eyebrow">Skills</span>
+                <span className="skill-count">{skillNames.length} / {MAX_SELECTED_SKILLS}</span>
+                <span className="palette-keys" aria-hidden="true">
+                  <kbd>↑↓</kbd><kbd>↵</kbd><kbd>esc</kbd>
+                </span>
               </div>
               <div className="skill-picker-toolbar">
                 <label className="skill-search">
-                  <Search size={16} aria-hidden="true" />
+                  <Search size={14} aria-hidden="true" />
                   <input ref={skillSearchRef} aria-label="Search skills" placeholder="Search skills…"
                     value={skillQuery}
                     onChange={(event) => {
@@ -444,22 +460,29 @@ export function Composer({
                     setSkillScope(value);
                     setSelected(0);
                   }} />
-                  <SkillFilter label="Filter by source" options={SKILL_SOURCES} value={skillSource} onChange={(value) => {
-                    setSkillSource(value);
-                    setSelected(0);
-                  }} />
+                  {availableSourceOptions.length > 2 && (
+                    <SkillFilter label="Filter by source" options={availableSourceOptions} value={effectiveSkillSource} onChange={(value) => {
+                      setSkillSource(value);
+                      setSelected(0);
+                    }} />
+                  )}
                 </div>
               </div>
             </>
           ) : (
             <div className="slash-command-heading">
-              {pickerLabel}
-              {matches.length > 0 && <span>↑ ↓ to navigate · Enter to {fileMode ? "select" : "run"} · Esc to dismiss</span>}
+              <span className="palette-eyebrow">{pickerLabel}</span>
+              {matches.length > 0 && (
+                <span className="palette-keys" aria-hidden="true">
+                  <kbd>↑↓</kbd><kbd>↵</kbd><kbd>esc</kbd>
+                </span>
+              )}
             </div>
           )}
-          <div id={listId} role="listbox" aria-label={pickerLabel} className={showSkills ? "skill-picker-list" : undefined}>
+          <div id={listId} role="listbox" aria-label={pickerLabel} className={showSkills ? "skill-picker-list" : "slash-command-list"}>
             {matches.map((command, index) => {
               const skill = skillMode && !fileMode ? catalog?.find((item) => item.name === command.name) : undefined;
+              const CommandIcon = !fileMode && !skill ? COMMAND_ICONS[command.name as SlashCommandName] : undefined;
               return (
               <button key={command.name} id={`${listId}-${index}`} type="button" role="option"
                 tabIndex={-1}
@@ -472,25 +495,40 @@ export function Composer({
                 {fileMode && <WorkspacePathIcon path={command.name} />}
                 {skill ? (
                   <>
-                    <span className="skill-option-heading">
-                      <strong>{skill.name}{skillNames.includes(skill.name) && " ✓"}</strong>
-                      <span className="skill-option-badges">
-                        <small className="skill-badge">
-                          {skill.scope === "workspace" ? <Folder size={13} /> : <UserRound size={13} />}
-                          {skill.scope === "workspace" ? "Workspace" : "User"}
-                        </small>
-                        <small className="skill-badge" data-source={skill.source}>
-                          {skill.source === "agents" ? <FileText size={13} aria-hidden="true" /> :
-                            skill.source === "claude" ? <img className="skill-source-logo" src="/providers/claude.svg" alt="" aria-hidden="true" /> :
-                              <span className="skill-source-logo skill-source-openai" aria-hidden="true" />}
-                          {skill.source === "agents" ? "Agents" : skill.source === "claude" ? "Claude" : "Codex"}
-                        </small>
-                      </span>
+                    <span className="skill-option-icon" data-source={skill.source} aria-hidden="true">
+                      {skill.source === "agents" ? <Bot size={14} className="skill-source-logo" /> :
+                        skill.source === "claude" ? <img className="skill-source-logo" src="/providers/claude.svg" alt="" /> :
+                          <span className="skill-source-logo skill-source-openai" />}
                     </span>
-                    <span className="skill-option-description">{skill.description}</span>
+                    <span className="skill-option-body">
+                      <span className="skill-option-heading">
+                        <strong>{skill.name}{skillNames.includes(skill.name) && " ✓"}</strong>
+                        <span className="skill-option-badges">
+                          <small className="skill-badge">
+                            {skill.scope === "workspace" ? <Folder size={11} /> : <UserRound size={11} />}
+                            {skill.scope === "workspace" ? "Workspace" : "User"}
+                          </small>
+                          <small className="skill-badge" data-source={skill.source}>
+                            {skill.source === "agents" ? "Agents" : skill.source === "claude" ? "Claude" : "Codex"}
+                          </small>
+                        </span>
+                      </span>
+                      <span className="skill-option-description">{skill.description}</span>
+                    </span>
                   </>
+                ) : fileMode ? (
+                  <strong className="workspace-path-label">{command.name}</strong>
                 ) : (
-                  <><strong>{command.name}</strong>{command.description && <span>{command.description}</span>}</>
+                  <>
+                    {CommandIcon && (
+                      <span className="slash-command-icon" aria-hidden="true">
+                        <CommandIcon size={14} />
+                      </span>
+                    )}
+                    <strong className="slash-command-name">{command.name}</strong>
+                    {command.description && <span className="slash-command-desc">{command.description}</span>}
+                    <span className="slash-command-enter" aria-hidden="true">↵</span>
+                  </>
                 )}
               </button>
               );

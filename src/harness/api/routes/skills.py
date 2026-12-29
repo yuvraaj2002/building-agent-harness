@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from harness.api.deps import get_session_store
 from harness.api.store import SessionRepository
+from harness.settings.session import SessionSettingsStore
+from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsStore
 from harness.skills import SkillRegistry
 
 router = APIRouter(prefix="/skills", tags=["skills"])
@@ -20,9 +22,19 @@ def list_skills(
     if session is None:
         raise HTTPException(404, "session not found")
 
+    transcript = store.open_transcript(session_id)
+    overrides = SessionSettingsStore(store.data_root).load(transcript)
+    defaults = (
+        WorkspaceSettingsStore(store.data_root).load(session.workspace)
+        if session.workspace
+        else WorkspaceSettings()
+    )
+    effective = overrides.effective(defaults)
+
     registry = SkillRegistry()
-    skills = registry.discover_skills(session.workspace)
+    skills = registry.discover_skills(session.workspace, sources=effective.skill_sources)
     return [
         {"name": skill.name, "description": skill.description, "scope": skill.scope, "source": skill.source}
         for skill in skills.values()
+        if skill.user_invocable
     ]

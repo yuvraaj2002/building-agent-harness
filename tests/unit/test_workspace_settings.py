@@ -322,6 +322,7 @@ def test_settings_api_validation_and_persistence(tmp_path, sample_workspace):
                   "max_tool_output_chars": 4096,
                   "hot_tail_messages": 4}
         stored = {**policy, "disabled_tools": ["apply_patch", "git_log"],
+                  "skill_sources": ["agents", "claude", "codex"],
                   "tool_approval": {"mode": "selected", "tools": ["git_diff"]}}
         assert client.put(url, json=policy, headers={"origin": "https://example.com"}).status_code == 403
         assert client.put(url, json=policy).json() == stored

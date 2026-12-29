@@ -72,3 +72,37 @@ def test_registry_read_failure_is_visible(client, tmp_path, monkeypatch):
 
     assert response.status_code == 500
     assert "Could not list workspace registry" in response.json()["detail"]
+
+
+def test_list_and_sessions_include_transcript_workspaces_without_settings_file(client, tmp_path):
+    registered = register(client, tmp_path, "registered-repo")
+    legacy_dir = tmp_path / "legacy-repo"
+    legacy_dir.mkdir()
+    legacy_session = client.app.state.sessions.create(workspace=str(legacy_dir))
+    from harness.session_events import workspace_id
+    legacy_id = workspace_id(legacy_dir)
+
+    assert not (client.app.state.sessions.data_root / "workspaces" / legacy_id / "settings.json").exists()
+
+    listed = client.get("/workspaces")
+    assert listed.status_code == 200
+    expected = sorted(
+        [registered, {"id": legacy_id, "path": str(legacy_dir.resolve())}],
+        key=lambda item: (item["path"], item["id"]),
+    )
+    assert listed.json() == {"items": expected}
+
+    sessions_resp = client.get(f"/workspaces/{legacy_id}/sessions")
+    assert sessions_resp.status_code == 200
+    assert [item["id"] for item in sessions_resp.json()["items"]] == [legacy_session.id]
+
+    new_chat_resp = client.post("/sessions", json={"workspace_id": legacy_id})
+    assert new_chat_resp.status_code == 201
+    assert new_chat_resp.json()["workspace"] == str(legacy_dir.resolve())
+
+    # Also recover older pre-workspace.json namespaces directly from session_started events.
+    (client.app.state.sessions.data_root / "workspaces" / legacy_id / "workspace.json").unlink()
+    listed_without_metadata = client.get("/workspaces")
+    assert listed_without_metadata.status_code == 200
+    assert listed_without_metadata.json() == {"items": expected}
+    assert client.get(f"/workspaces/{legacy_id}/sessions").status_code == 200

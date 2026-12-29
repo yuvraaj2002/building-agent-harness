@@ -11,6 +11,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
+from harness.enums import SkillSource
 from harness.memory import context_config
 from harness.session_events.transcript_store import (
     application_storage_root,
@@ -18,6 +19,7 @@ from harness.session_events.transcript_store import (
     workspace_storage_directory,
 )
 from harness.settings.models import AgentSettings
+from harness.skills.skills_config import DEFAULT_SKILL_SOURCES
 
 
 _ToolName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")]
@@ -48,12 +50,27 @@ class ToolApprovalPolicy(BaseModel):
         return self.mode == "always" or (self.mode == "selected" and tool_name in self.tools)
 
 
+def normalize_skill_sources(sources: object) -> list[SkillSource]:
+    """Deduplicate skill sources and sort into canonical precedence order."""
+    if not isinstance(sources, list):
+        raise ValueError("skill_sources must be a list")
+    if not sources:
+        raise ValueError("skill_sources must include at least one source")
+    parsed: set[SkillSource] = set()
+    for item in sources:
+        if not isinstance(item, str):
+            raise ValueError("skill_sources entries must be strings")
+        parsed.add(SkillSource(item))
+    return [source for source in DEFAULT_SKILL_SOURCES if source in parsed]
+
+
 class WorkspaceSettings(BaseModel):
     """Workspace agent limits and tool policy; the API checks tool catalog membership."""
 
     model_config = ConfigDict(extra="forbid", strict=True, revalidate_instances="always")
 
     disabled_tools: list[_ToolName] = Field(default_factory=list)
+    skill_sources: list[SkillSource] = Field(default_factory=lambda: list(DEFAULT_SKILL_SOURCES))
     tool_approval: ToolApprovalPolicy = Field(default_factory=ToolApprovalPolicy)
     agent: AgentSettings = Field(default_factory=AgentSettings)
     compaction_threshold_ratio: float = Field(
@@ -73,6 +90,11 @@ class WorkspaceSettings(BaseModel):
     @classmethod
     def _normalize_disabled_tools(cls, names: list[str]) -> list[str]:
         return sorted(set(names))
+
+    @field_validator("skill_sources", mode="before")
+    @classmethod
+    def _normalize_skill_sources(cls, sources: object) -> list[SkillSource]:
+        return normalize_skill_sources(sources)
 
 
 class WorkspaceSettingsError(RuntimeError):
@@ -209,12 +231,58 @@ class WorkspaceSettingsStore:
         except (OSError, ValueError) as exc:
             raise WorkspaceSettingsError(f"Could not publish workspace metadata at {metadata}: {exc}") from exc
 
+    def _recover_legacy_workspace_path(self, workspace_dir: Path, workspace_id: str) -> Path | None:
+        """Recover canonical workspace path from legacy session transcripts when workspace.json is absent."""
+        sessions_dir = workspace_dir / "sessions"
+        check_storage_directory(sessions_dir)
+        try:
+            session_dirs = sorted(sessions_dir.iterdir(), key=lambda item: item.name)
+        except FileNotFoundError:
+            return None
+        read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        for session_dir in session_dirs:
+            try:
+                check_storage_directory(session_dir)
+                events_path = session_dir / "events.jsonl"
+                if not self._has_regular_file(events_path):
+                    continue
+                with os.fdopen(os.open(events_path, read_flags), encoding="utf-8") as stream:
+                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                        continue
+                    first_line = stream.readline(65537)
+                if not first_line or len(first_line) > 65536:
+                    continue
+                record = json.loads(first_line)
+                if not isinstance(record, dict):
+                    continue
+                payload = record.get("payload") if isinstance(record.get("payload"), dict) else record.get("data")
+                if not isinstance(payload, dict):
+                    continue
+                nested = payload.get("session") if isinstance(payload.get("session"), dict) else {}
+                raw_path = payload.get("workspace") or nested.get("workspace") or payload.get("source_repo")
+                if not isinstance(raw_path, str) or not raw_path or not Path(raw_path).is_absolute():
+                    continue
+                canonical = Path(raw_path).resolve()
+                if workspace_storage_directory(self.data_root, canonical).name == workspace_id:
+                    return canonical
+            except (OSError, RuntimeError, ValueError, TypeError, json.JSONDecodeError):
+                continue
+        return None
+
     def resolve_by_id(self, workspace_id: str) -> Path:
-        """Resolve a registered ID only from validated app-owned metadata."""
-        self.load_by_id(workspace_id)
-        metadata = self._path_for_id(workspace_id).parent / "workspace.json"
+        """Resolve a registered or transcript-backed ID only from validated app-owned metadata."""
+        settings_path = self._path_for_id(workspace_id)
+        settings = self._read(settings_path)
+        metadata = settings_path.parent / "workspace.json"
         try:
             self._check_directories(metadata)
+            if not self._has_regular_file(metadata):
+                recovered = self._recover_legacy_workspace_path(settings_path.parent, workspace_id)
+                if recovered is not None:
+                    return recovered
+                if settings is None:
+                    raise WorkspaceSettingsNotFoundError(workspace_id)
+                raise ValueError("missing workspace metadata")
             flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
             with os.fdopen(os.open(metadata, flags), encoding="utf-8") as file:
                 if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
@@ -229,8 +297,17 @@ class WorkspaceSettingsStore:
             if canonical != canonical.resolve():
                 raise ValueError("workspace path is not canonical")
             return canonical
+        except WorkspaceSettingsNotFoundError:
+            raise
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
             raise WorkspaceSettingsError(f"Invalid or missing workspace metadata at {metadata}: {exc}") from exc
+
+    def require_known_id(self, workspace_id: str) -> None:
+        """Verify workspace_id has valid app-owned settings or workspace metadata."""
+        settings_path = self._path_for_id(workspace_id)
+        if self._read(settings_path) is not None:
+            return
+        self.resolve_by_id(workspace_id)
 
     def load_by_id(self, workspace_id: str) -> WorkspaceSettings:
         settings = self._read(self._path_for_id(workspace_id))

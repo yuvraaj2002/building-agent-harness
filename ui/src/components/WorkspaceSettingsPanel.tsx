@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import {
-  AlertCircle, Check, Gauge, Layers, ListChecks, Lock,
-  RotateCcw, Search, ShieldCheck, SlidersHorizontal, Wrench, Zap,
+  AlertCircle, Bot, Check, Gauge, Layers, ListChecks, Lock,
+  RotateCcw, Search, ShieldCheck, SlidersHorizontal, Sparkles, Wrench, Zap,
 } from "lucide-react";
-import { getWorkspaceSettings, registerWorkspace, saveWorkspaceSettings, getSessionSettings, saveSessionSettings } from "../api/client";
-import type { WorkspaceSettings, SessionSettings } from "../api/types";
+import { ApiError, getWorkspaceSettings, registerWorkspace, saveWorkspaceSettings, getSessionSettings, saveSessionSettings } from "../api/client";
+import type { WorkspaceSettings, SessionSettings, SkillSource } from "../api/types";
 import { BUILTIN_TOOL_NAMES } from "../config";
 
 type ApprovalMode = WorkspaceSettings["tool_approval"]["mode"];
@@ -14,6 +14,18 @@ const DEFAULT_TAIL_PRESERVATION_RATIO = 0.2;
 const DEFAULT_MAX_TOOL_OUTPUT_CHARS = 12000;
 const MIN_TOOL_OUTPUT_CHARS = 256;
 const DEFAULT_HOT_TAIL_MESSAGES = 8;
+const DEFAULT_SKILL_SOURCES: SkillSource[] = ["agents", "claude", "codex"];
+const SKILL_SOURCE_OPTIONS: ReadonlyArray<{ id: SkillSource; label: string; dir: string }> = [
+  { id: "agents", label: "Agents", dir: ".agents" },
+  { id: "claude", label: "Claude", dir: ".claude" },
+  { id: "codex", label: "Codex", dir: ".codex" },
+];
+
+function normalizeSkillSources(sources: readonly SkillSource[] | undefined | null): SkillSource[] {
+  if (!sources) return [...DEFAULT_SKILL_SOURCES];
+  const selected = new Set(sources);
+  return DEFAULT_SKILL_SOURCES.filter(source => selected.has(source));
+}
 
 function toggleTool(names: string[], name: string) {
   return names.includes(name) ? names.filter(tool => tool !== name) : [...names, name];
@@ -44,6 +56,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
   const [mode, setMode] = useState<ApprovalMode>("never");
   const [approvalTools, setApprovalTools] = useState<string[]>([]);
   const [disabledTools, setDisabledTools] = useState<string[]>([]);
+  const [skillSources, setSkillSources] = useState<SkillSource[]>(DEFAULT_SKILL_SOURCES);
   const [toolQuery, setToolQuery] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -60,6 +73,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
     setMode(settings.tool_approval.mode);
     setApprovalTools(settings.tool_approval.tools);
     setDisabledTools(settings.disabled_tools);
+    setSkillSources(normalizeSkillSources(settings.skill_sources));
   }
 
   useEffect(() => {
@@ -72,7 +86,18 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
           if (!controller.signal.aborted) onRegister(workspacePath, registered.id);
           return;
         }
-        const settings = await getWorkspaceSettings(workspaceId, controller.signal);
+        let settings: WorkspaceSettings;
+        try {
+          settings = await getWorkspaceSettings(workspaceId, controller.signal);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) {
+            const registered = await registerWorkspace(workspacePath, controller.signal);
+            if (!controller.signal.aborted) onRegister(workspacePath, registered.id);
+            settings = registered.settings;
+          } else {
+            throw err;
+          }
+        }
         if (controller.signal.aborted) return;
         setDefaults(settings);
         if (sessionId) {
@@ -81,7 +106,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
           setOverrides(result.overrides);
           const keys = [
             ...Object.keys(result.overrides.agent ?? {}),
-            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages"] as const)
+            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages", "skill_sources"] as const)
               .filter(key => result.overrides[key] != null),
           ];
           setOverrideKeys(keys);
@@ -112,12 +137,15 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
   const tailValid = Number.isFinite(tailValue) && tailValue >= 0 && tailValue < 1;
   const maxToolOutputValid = Number.isSafeInteger(maxToolOutputValue) && maxToolOutputValue >= MIN_TOOL_OUTPUT_CHARS;
   const hotTailValid = Number.isSafeInteger(hotTailValue) && hotTailValue >= 0;
-  const valid = stepsValid && secondsValid && compactionValid && tailValid && maxToolOutputValid && hotTailValid;
+  const normalizedSkillSources = normalizeSkillSources(skillSources);
+  const skillSourcesValid = normalizedSkillSources.length > 0;
+  const valid = stepsValid && secondsValid && compactionValid && tailValid && maxToolOutputValid && hotTailValid && skillSourcesValid;
   const selectedTools = mode === "selected" ? approvalTools : [];
   const savedCompaction = saved?.compaction_threshold_ratio ?? DEFAULT_COMPACTION_THRESHOLD_RATIO;
   const savedTail = saved?.tail_preservation_ratio ?? DEFAULT_TAIL_PRESERVATION_RATIO;
   const savedMaxToolOutput = saved?.max_tool_output_chars ?? DEFAULT_MAX_TOOL_OUTPUT_CHARS;
   const savedHotTail = saved?.hot_tail_messages ?? DEFAULT_HOT_TAIL_MESSAGES;
+  const savedSkillSources = normalizeSkillSources(saved?.skill_sources);
   const dirty = Boolean(saved && (!sameTools(overrideKeys, savedKeys)
     || stepValue !== saved.agent.max_steps
     || secondValue !== saved.agent.max_run_seconds
@@ -127,7 +155,8 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
     || hotTailValue !== savedHotTail
     || mode !== saved.tool_approval.mode
     || !sameTools(selectedTools, saved.tool_approval.tools)
-    || !sameTools(disabledTools, saved.disabled_tools)));
+    || !sameTools(disabledTools, saved.disabled_tools)
+    || !sameTools(normalizedSkillSources, savedSkillSources)));
   const tools = [...new Set([
     ...BUILTIN_TOOL_NAMES, ...(saved?.disabled_tools ?? []), ...(saved?.tool_approval.tools ?? []),
   ])].sort();
@@ -171,6 +200,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                 setHotTailMessages(String(defaults.hot_tail_messages ?? DEFAULT_HOT_TAIL_MESSAGES));
               }
               if (key === "disabled_tools") setDisabledTools(defaults.disabled_tools);
+              if (key === "skill_sources") setSkillSources(normalizeSkillSources(defaults.skill_sources));
               if (key === "tool_approval") {
                 setMode(defaults.tool_approval.mode);
                 setApprovalTools(defaults.tool_approval.tools);
@@ -183,7 +213,13 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
     );
   }
 
-  const locked = (key: string) => saving || running || Boolean(sessionId && !overrideKeys.includes(key));
+  const locked = (_key?: string) => saving || running;
+
+  function markOverridden(key: string) {
+    if (!sessionId) return;
+    setOverrideKeys(current => (current.includes(key) ? current : [...current, key]));
+    setNotice("");
+  }
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -200,6 +236,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         tail_preservation_ratio: tailValue,
         max_tool_output_chars: maxToolOutputValue,
         hot_tail_messages: hotTailValue,
+        skill_sources: normalizedSkillSources,
       };
       let result = values;
       if (sessionId) {
@@ -211,6 +248,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         delete next.tail_preservation_ratio;
         delete next.max_tool_output_chars;
         delete next.hot_tail_messages;
+        delete next.skill_sources;
         const agent: Partial<WorkspaceSettings["agent"]> = {};
         for (const key of ["max_steps", "max_run_seconds"] as const) {
           if (overrideKeys.includes(key)) agent[key] = values.agent[key];
@@ -222,6 +260,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         if (overrideKeys.includes("tail_preservation_ratio")) next.tail_preservation_ratio = tailValue;
         if (overrideKeys.includes("max_tool_output_chars")) next.max_tool_output_chars = maxToolOutputValue;
         if (overrideKeys.includes("hot_tail_messages")) next.hot_tail_messages = hotTailValue;
+        if (overrideKeys.includes("skill_sources")) next.skill_sources = normalizedSkillSources;
         const stored = await saveSessionSettings(sessionId, next);
         setOverrides(stored);
         setSavedKeys([...overrideKeys]);
@@ -250,7 +289,9 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
             ? `Tool output limit must be a whole number of at least ${MIN_TOOL_OUTPUT_CHARS} characters.`
             : !hotTailValid
               ? "Hot tail messages must be a whole number of 0 or greater."
-              : "Enter positive limits and a whole number of steps.")
+              : !skillSourcesValid
+                ? "Select at least one skill source."
+                : "Enter positive limits and a whole number of steps.")
       : dirty
         ? "You have unsaved changes."
         : sessionId
@@ -323,7 +364,10 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                       aria-invalid={!stepsValid}
                       value={steps}
                       disabled={locked("max_steps")}
-                      onChange={event => setSteps(event.target.value)}
+                      onChange={event => {
+                        markOverridden("max_steps");
+                        setSteps(event.target.value);
+                      }}
                     />
                     <span className="workspace-input-unit">steps</span>
                   </div>
@@ -349,7 +393,10 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                       aria-invalid={!secondsValid}
                       value={seconds}
                       disabled={locked("max_run_seconds")}
-                      onChange={event => setSeconds(event.target.value)}
+                      onChange={event => {
+                        markOverridden("max_run_seconds");
+                        setSeconds(event.target.value);
+                      }}
                     />
                     <span className="workspace-input-unit">sec</span>
                   </div>
@@ -410,6 +457,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                     value={compactionValid ? compactionValue : savedCompaction}
                     disabled={locked("compaction_threshold_ratio")}
                     onChange={event => {
+                      markOverridden("compaction_threshold_ratio");
                       setCompactionThreshold(event.target.value);
                       setNotice("");
                     }}
@@ -427,7 +475,10 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                       aria-invalid={!compactionValid}
                       value={compactionThreshold}
                       disabled={locked("compaction_threshold_ratio")}
-                      onChange={event => setCompactionThreshold(event.target.value)}
+                      onChange={event => {
+                        markOverridden("compaction_threshold_ratio");
+                        setCompactionThreshold(event.target.value);
+                      }}
                     />
                   </div>
                   <span className="workspace-ratio-pill" data-invalid={!compactionValid || undefined}>
@@ -455,6 +506,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                     value={tailValid ? tailValue : savedTail}
                     disabled={locked("tail_preservation_ratio")}
                     onChange={event => {
+                      markOverridden("tail_preservation_ratio");
                       setTailPreservation(event.target.value);
                       setNotice("");
                     }}
@@ -472,7 +524,10 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                       aria-invalid={!tailValid}
                       value={tailPreservation}
                       disabled={locked("tail_preservation_ratio")}
-                      onChange={event => setTailPreservation(event.target.value)}
+                      onChange={event => {
+                        markOverridden("tail_preservation_ratio");
+                        setTailPreservation(event.target.value);
+                      }}
                     />
                   </div>
                   <span className="workspace-ratio-pill" data-invalid={!tailValid || undefined}>
@@ -500,7 +555,10 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                       aria-invalid={!maxToolOutputValid}
                       value={maxToolOutputChars}
                       disabled={locked("max_tool_output_chars")}
-                      onChange={event => setMaxToolOutputChars(event.target.value)}
+                      onChange={event => {
+                        markOverridden("max_tool_output_chars");
+                        setMaxToolOutputChars(event.target.value);
+                      }}
                     />
                     <span className="workspace-input-unit">chars</span>
                   </div>
@@ -526,7 +584,10 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                       aria-invalid={!hotTailValid}
                       value={hotTailMessages}
                       disabled={locked("hot_tail_messages")}
-                      onChange={event => setHotTailMessages(event.target.value)}
+                      onChange={event => {
+                        markOverridden("hot_tail_messages");
+                        setHotTailMessages(event.target.value);
+                      }}
                     />
                     <span className="workspace-input-unit">msgs</span>
                   </div>
@@ -560,7 +621,10 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                     disabled={locked("tool_approval")}
                     value={value}
                     checked={mode === value}
-                    onChange={() => setMode(value)}
+                    onChange={() => {
+                      markOverridden("tool_approval");
+                      setMode(value);
+                    }}
                   />
                   <div className="workspace-approval-option-top">
                     <span className="workspace-approval-icon" aria-hidden="true"><Icon size={14} /></span>
@@ -625,7 +689,10 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                               aria-label={`Ask before ${name}`}
                               checked={approvalTools.includes(name)}
                               disabled={locked("tool_approval") || disabled || (!builtIn && !saved.tool_approval.tools.includes(name))}
-                              onChange={() => setApprovalTools(current => toggleTool(current, name))}
+                              onChange={() => {
+                                markOverridden("tool_approval");
+                                setApprovalTools(current => toggleTool(current, name));
+                              }}
                             />
                             <span>Ask first</span>
                           </label>
@@ -637,7 +704,10 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                             aria-label={`Enable ${name}`}
                             checked={!disabled}
                             disabled={locked("disabled_tools") || (!builtIn && !saved.disabled_tools.includes(name))}
-                            onChange={() => setDisabledTools(current => toggleTool(current, name))}
+                            onChange={() => {
+                              markOverridden("disabled_tools");
+                              setDisabledTools(current => toggleTool(current, name));
+                            }}
                           />
                           <span aria-hidden="true" />
                         </label>
@@ -648,6 +718,65 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
               </div>
             </div>
             <p className="workspace-permissions-note">Tool availability also depends on the workspace and connected services.</p>
+          </section>
+
+          {/* Section 5: Skill Discovery */}
+          <section className="workspace-settings-section" aria-labelledby="skill-discovery-heading">
+            <div className="workspace-section-header">
+              <div className="workspace-section-title">
+                <span className="workspace-section-icon" aria-hidden="true"><Sparkles size={15} /></span>
+                <div>
+                  <h3 id="skill-discovery-heading">Skill discovery</h3>
+                  <p>Choose which skill directories are discovered {sessionId ? "in this session" : "in this workspace"}.</p>
+                </div>
+              </div>
+              {inheritance("skill_sources")}
+            </div>
+
+            <div className="workspace-settings-card">
+              <div className="workspace-permission-list">
+                {SKILL_SOURCE_OPTIONS.map(({ id, label, dir }) => {
+                  const checked = skillSources.includes(id);
+                  return (
+                    <div className="workspace-permission-row" key={id}>
+                      <div className="workspace-tool-name">
+                        {id === "agents" ? (
+                          <Bot size={14} className="skill-source-logo" aria-hidden="true" />
+                        ) : id === "claude" ? (
+                          <img className="skill-source-logo" src="/providers/claude.svg" alt="" aria-hidden="true" />
+                        ) : (
+                          <span className="skill-source-logo skill-source-openai" aria-hidden="true" />
+                        )}
+                        <span>{label}</span>
+                        <code>{dir}</code>
+                      </div>
+                      <div className="workspace-tool-controls">
+                        <label className="workspace-ask-control" data-checked={checked || undefined}>
+                          <input
+                            type="checkbox"
+                            aria-label={`${label} (${dir})`}
+                            checked={checked}
+                            disabled={locked("skill_sources")}
+                            onChange={() => {
+                              markOverridden("skill_sources");
+                              setSkillSources(current =>
+                                normalizeSkillSources(
+                                  current.includes(id)
+                                    ? current.filter(source => source !== id)
+                                    : [...current, id],
+                                ),
+                              );
+                            }}
+                          />
+                          <span>{checked ? "Enabled" : "Disabled"}</span>
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="workspace-permissions-note">Precedence: Workspace before User · Agents → Claude → Codex</p>
           </section>
         </div>
 

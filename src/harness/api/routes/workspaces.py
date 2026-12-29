@@ -130,7 +130,7 @@ def list_workspace_sessions(
 ) -> WorkspaceSessionPage:
     """List lightweight session metadata with stable created-time pagination."""
     try:
-        WorkspaceSettingsStore(store.data_root).load_by_id(workspace_id)
+        WorkspaceSettingsStore(store.data_root).require_known_id(workspace_id)
         metadata = store.workspace_session_metadata(workspace_id)
     except WorkspaceSettingsNotFoundError:
         raise HTTPException(404, "Workspace not found.") from None

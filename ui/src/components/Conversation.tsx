@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
   Check,
   ChevronRight,
   CircleAlert,
@@ -30,7 +31,7 @@ interface ToolEntry {
 interface ToolDescription {
   verb: string;
   liveVerb: string;
-  kind: "file" | "command" | "search" | "list" | "git" | "generic";
+  kind: "file" | "command" | "search" | "list" | "git" | "skill" | "generic";
   filePath?: string;
   label: string;
   range?: string;
@@ -288,6 +289,27 @@ function describeToolCall(call: ToolCall): ToolDescription {
     };
   }
 
+  if (call.name === "load_skill") {
+    const skillName = typeof args.name === "string" ? args.name.trim() : "";
+    const resourcePath = typeof args.resource_path === "string" ? args.resource_path.trim() : "";
+    if (resourcePath) {
+      return {
+        verb: "Loaded resource",
+        liveVerb: "Loading resource",
+        kind: "skill",
+        label: resourcePath,
+        title: skillName ? `${skillName}: ${resourcePath}` : resourcePath,
+      };
+    }
+    return {
+      verb: "Loaded skill",
+      liveVerb: "Loading skill",
+      kind: "skill",
+      label: skillName,
+      title: skillName || undefined,
+    };
+  }
+
   const subject = [args.path, args.pattern, args.name, args.query]
     .find((value): value is string => typeof value === "string" && value.length > 0) ?? "";
   const humanized = call.name.replaceAll("_", " ");
@@ -318,6 +340,15 @@ function ToolInlineTarget({ desc, compact = false }: { desc: ToolDescription; co
       <span className="tool-target" title={desc.title}>
         {desc.label && <span className="tool-command">{desc.label}</span>}
         {!compact && <Terminal size={13} className="tool-command-icon" aria-hidden="true" />}
+      </span>
+    );
+  }
+  if (desc.kind === "skill") {
+    if (!desc.label) return null;
+    return (
+      <span className="tool-target" title={desc.title}>
+        <BookOpen size={compact ? 12 : 13} className="tool-command-icon" aria-hidden="true" />
+        <span className="tool-subject">{desc.label}</span>
       </span>
     );
   }

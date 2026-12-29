@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown, ChevronRight, CirclePlus, Folder, MoreHorizontal, Settings2, Trash2,
+  ChevronDown, ChevronRight, CirclePlus, Folder, MoreHorizontal, Plus, Settings2, Trash2,
 } from "lucide-react";
 import { repoName } from "../config";
 import type { RunState, Session } from "../types";
@@ -100,6 +100,19 @@ export function WorkspaceList({
       group.sessions.push(session);
       group.latest = Math.max(group.latest, session.updated_at);
     }
+    // Disambiguate workspaces that share the same folder basename.
+    const counts = new Map<string, number>();
+    for (const group of byKey.values()) {
+      counts.set(group.name, (counts.get(group.name) ?? 0) + 1);
+    }
+    for (const group of byKey.values()) {
+      if ((counts.get(group.name) ?? 0) > 1) {
+        const parts = group.key.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
+        if (parts.length >= 2) {
+          group.name = `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+        }
+      }
+    }
     // Keep the server’s stable creation-time pagination order.
     loose.sort((a, b) => b.updated_at - a.updated_at);
     return {
@@ -166,11 +179,20 @@ export function WorkspaceList({
                 type="button"
                 className="workspace-group-toggle"
                 aria-expanded={open}
-                title={searching ? group.name : `${open ? "Collapse" : "Expand"} ${group.name}`}
+                title={searching ? `${group.name} (${group.key})` : `${open ? "Collapse" : "Expand"} ${group.name} (${group.key})`}
                 onClick={() => toggleGroup(group.key)}
               >
                 {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 <span className="workspace-group-name">{group.name}</span>
+              </button>
+              <button
+                type="button"
+                className="icon-button workspace-group-action"
+                aria-label={`New chat in ${group.name}`}
+                title={`New chat in ${group.name}`}
+                onClick={() => onNewChat(group.key)}
+              >
+                <Plus size={14} />
               </button>
               <RowActions label={`Workspace actions: ${group.name}`} actions={[
                 { label: "New session", icon: CirclePlus, onClick: () => onNewChat(group.key) },

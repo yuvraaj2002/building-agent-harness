@@ -4,7 +4,7 @@ import math
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import Future, wait
 from pathlib import Path
 from typing import Any, Literal, TypeVar
@@ -105,6 +105,7 @@ class AgentRuntime:
         max_steps: int = DEFAULT_MAX_STEPS,
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
         selected_skills: list[tuple[str, str]] | None = None,
+        available_skills: Collection[tuple[str, str, str]] = (),
         context_manager: ContextManager | None = None,
         max_tool_output_chars: int | None = context_config.MAX_TOOL_OUTPUT_CHARS,
         tool_output_dir: Path | str | None = None,
@@ -134,6 +135,7 @@ class AgentRuntime:
         self.preview_compaction = (context_manager.preview
                                    if context_manager is not None and context_manager.summarizer is not None else None)
         self.selected_skills = selected_skills or []
+        self.available_skills = list(available_skills)
         self.adapter = model
         self.model = model
         self.context_manager = context_manager
@@ -168,6 +170,16 @@ class AgentRuntime:
         system_context = [prior_summary.content] if prior_summary is not None else []
         for name, instructions in self.selected_skills:
             system_context.append(f"User-selected skill ({name}) for this turn:\n{instructions}")
+        if self.available_skills:
+            catalog_lines = [
+                "<available_skills>",
+                "The following skills are available. When a skill matches the user's request, "
+                "call load_skill(name=...) to load its instructions before proceeding.",
+            ]
+            for name, description, scope in self.available_skills:
+                catalog_lines.append(f"- {name} ({scope}): {description}")
+            catalog_lines.append("</available_skills>")
+            system_context.append("\n".join(catalog_lines))
         if system_context:
             history.insert(0, Message(role=RoleEnum.SYSTEM, content="\n\n".join(system_context)))
         return start, prior_summary, tail, history
@@ -180,6 +192,7 @@ class AgentRuntime:
             "base_url": getattr(self.adapter, "base_url", None),
             "thinking": getattr(self.adapter, "think", None),
             "system": SYSTEM_PROMPT, "skills": self.selected_skills,
+            "available_skills": self.available_skills,
             "tools": [{"name": spec.name, "description": spec.description, "parameters": spec.parameters}
                       for spec in self.registry.specs()],
         }, ensure_ascii=False, separators=(",", ":"), sort_keys=True)

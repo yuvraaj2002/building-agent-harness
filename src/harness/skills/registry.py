@@ -1,5 +1,6 @@
 """Index skills and look up metadata or instructions by name."""
 
+from collections.abc import Collection
 from pathlib import Path
 import logging
 from typing import cast
@@ -21,20 +22,28 @@ class SkillRegistry:
     def __init__(self) -> None:
         self._skills: dict[str, Skill] = {}
 
-    def discover_skills(self, workspace: str | Path | None) -> dict[str, Skill]:
+    def discover_skills(
+        self,
+        workspace: str | Path | None,
+        *,
+        sources: Collection[SkillSource] | None = None,
+    ) -> dict[str, Skill]:
         """Discover skills in precedence order, keeping the first name found."""
         skills: dict[str, Skill] = {}
+        allowed_sources = set(sources) if sources is not None else None
         scopes: list[tuple[Path, SkillScope]] = []
         if workspace is not None:
             root = Path(workspace).expanduser().resolve()
             if root.is_dir():
                 scopes.append((root, SkillScope.WORKSPACE))
         scopes.append((Path.home().resolve(), SkillScope.USER))
-        sources: tuple[tuple[str, SkillSource], ...] = (
+        canonical_sources: tuple[tuple[str, SkillSource], ...] = (
             (".agents", SkillSource.AGENTS), (".claude", SkillSource.CLAUDE), (".codex", SkillSource.CODEX),
         )
         for root, scope in scopes:
-            for folder, source in sources:
+            for folder, source in canonical_sources:
+                if allowed_sources is not None and source not in allowed_sources:
+                    continue
                 directory = root / folder / "skills"
                 if not directory.exists():
                     continue
@@ -73,12 +82,23 @@ class SkillRegistry:
                 if metadata["name"] != directory.name or not directory.name.isascii():
                     raise ValueError("invalid skill name or directory name mismatch")
                 description = cast(str, metadata["description"]).strip()
+                disable_model_invocation = bool(metadata.get("disable-model-invocation", False))
+                user_invocable = bool(metadata.get("user-invocable", True))
             except (ValueError, OSError, yaml.YAMLError) as exc:
                 if skip_invalid:
                     logger.warning("Skipping invalid skill %s: %s", path, exc)
                     continue
                 raise ValueError(f"{path}: {exc}") from exc
-            skills[directory.name] = Skill(directory.name, description, path, scope, root, source)
+            skills[directory.name] = Skill(
+                directory.name,
+                description,
+                path,
+                scope,
+                root,
+                source,
+                disable_model_invocation=disable_model_invocation,
+                user_invocable=user_invocable,
+            )
         return skills
 
     @staticmethod
@@ -117,3 +137,49 @@ class SkillRegistry:
         if opening != "---" or not delimiter:
             raise ToolError("invalid_arguments", f"invalid skill frontmatter: {name}")
         return instructions.strip()
+
+    def list_skill_resources(self, name: str, *, limit: int = 50) -> list[str]:
+        """Return sorted relative POSIX paths of bundled files in a skill directory."""
+        skill = self._skills.get(name)
+        if skill is None:
+            raise ToolError("not_found", f"unknown skill: {name}")
+        skill_dir = skill.path.parent.resolve(strict=True)
+        if not skill_dir.is_relative_to(skill.root):
+            raise ToolError("path_outside_workspace", f"skill directory escapes the skills root: {name}")
+        resources: list[str] = []
+        for entry in skill_dir.rglob("*"):
+            try:
+                resolved = entry.resolve(strict=True)
+            except OSError:
+                continue
+            if not resolved.is_relative_to(skill_dir) or not resolved.is_file():
+                continue
+            rel = entry.relative_to(skill_dir).as_posix()
+            if rel == "SKILL.md":
+                continue
+            resources.append(rel)
+        return sorted(resources)[:limit]
+
+    def load_skill_resource(self, name: str, resource_path: str) -> str:
+        """Read a bundled resource file from a discovered skill directory."""
+        skill = self._skills.get(name)
+        if skill is None:
+            raise ToolError("not_found", f"unknown skill: {name}")
+        if not resource_path or Path(resource_path).is_absolute():
+            raise ToolError("invalid_arguments", "resource_path must be a non-empty relative path")
+        skill_dir = skill.path.parent.resolve(strict=True)
+        if not skill_dir.is_relative_to(skill.root):
+            raise ToolError("path_outside_workspace", f"skill directory escapes the skills root: {name}")
+        try:
+            target = (skill_dir / resource_path).resolve(strict=True)
+        except FileNotFoundError as exc:
+            raise ToolError("not_found", f"unknown skill resource: {resource_path}") from exc
+        if not target.is_relative_to(skill_dir):
+            raise ToolError("path_outside_workspace", f"resource path escapes skill directory: {resource_path}")
+        if not target.is_file():
+            raise ToolError("wrong_path_type", f"resource path must be a regular file: {resource_path}")
+        with target.open("rb") as file:
+            data = file.read(MAX_SKILL_BYTES + 1)
+        if len(data) > MAX_SKILL_BYTES:
+            raise ToolError("invalid_arguments", f"skill resource exceeds {MAX_SKILL_BYTES} bytes: {resource_path}")
+        return data.decode("utf-8", errors="replace")

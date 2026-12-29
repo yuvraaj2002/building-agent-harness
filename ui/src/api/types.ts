@@ -79,6 +79,8 @@ export interface SseEvent {
 
 export type ToolApprovalDecision = "approve" | "deny";
 
+export type SkillSource = "agents" | "claude" | "codex";
+
 export interface WorkspaceSettings {
   disabled_tools: string[];
   tool_approval: {
@@ -93,6 +95,7 @@ export interface WorkspaceSettings {
   tail_preservation_ratio?: number;
   max_tool_output_chars?: number;
   hot_tail_messages?: number;
+  skill_sources?: SkillSource[];
 }
 
 export interface RegisteredWorkspace {
@@ -129,6 +132,7 @@ export interface SessionSettings {
   tail_preservation_ratio?: number | null;
   max_tool_output_chars?: number | null;
   hot_tail_messages?: number | null;
+  skill_sources?: SkillSource[] | null;
 }
 export interface WorkspaceSummary { id: string; path: string }
 export interface SessionSummary { id: string; title: string; created_at: string; updated_at: string }
