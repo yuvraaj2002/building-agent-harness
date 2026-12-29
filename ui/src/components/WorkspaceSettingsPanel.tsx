@@ -13,6 +13,7 @@ const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8;
 const DEFAULT_TAIL_PRESERVATION_RATIO = 0.2;
 const DEFAULT_MAX_TOOL_OUTPUT_CHARS = 12000;
 const MIN_TOOL_OUTPUT_CHARS = 256;
+const DEFAULT_HOT_TAIL_MESSAGES = 8;
 
 function toggleTool(names: string[], name: string) {
   return names.includes(name) ? names.filter(tool => tool !== name) : [...names, name];
@@ -39,6 +40,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
   const [compactionThreshold, setCompactionThreshold] = useState("");
   const [tailPreservation, setTailPreservation] = useState("");
   const [maxToolOutputChars, setMaxToolOutputChars] = useState("");
+  const [hotTailMessages, setHotTailMessages] = useState("");
   const [mode, setMode] = useState<ApprovalMode>("never");
   const [approvalTools, setApprovalTools] = useState<string[]>([]);
   const [disabledTools, setDisabledTools] = useState<string[]>([]);
@@ -54,6 +56,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
     setCompactionThreshold(String(settings.compaction_threshold_ratio ?? DEFAULT_COMPACTION_THRESHOLD_RATIO));
     setTailPreservation(String(settings.tail_preservation_ratio ?? DEFAULT_TAIL_PRESERVATION_RATIO));
     setMaxToolOutputChars(String(settings.max_tool_output_chars ?? DEFAULT_MAX_TOOL_OUTPUT_CHARS));
+    setHotTailMessages(String(settings.hot_tail_messages ?? DEFAULT_HOT_TAIL_MESSAGES));
     setMode(settings.tool_approval.mode);
     setApprovalTools(settings.tool_approval.tools);
     setDisabledTools(settings.disabled_tools);
@@ -78,7 +81,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
           setOverrides(result.overrides);
           const keys = [
             ...Object.keys(result.overrides.agent ?? {}),
-            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars"] as const)
+            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages"] as const)
               .filter(key => result.overrides[key] != null),
           ];
           setOverrideKeys(keys);
@@ -103,20 +106,25 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
   const compactionValue = compactionThreshold.trim() === "" ? NaN : Number(compactionThreshold);
   const tailValue = tailPreservation.trim() === "" ? NaN : Number(tailPreservation);
   const maxToolOutputValue = maxToolOutputChars.trim() === "" ? NaN : Number(maxToolOutputChars);
+  const trimmedHotTail = hotTailMessages.trim();
+  const hotTailValue = /^\d+$/.test(trimmedHotTail) ? Number(trimmedHotTail) : NaN;
   const compactionValid = Number.isFinite(compactionValue) && compactionValue > 0 && compactionValue <= 1;
   const tailValid = Number.isFinite(tailValue) && tailValue >= 0 && tailValue < 1;
   const maxToolOutputValid = Number.isSafeInteger(maxToolOutputValue) && maxToolOutputValue >= MIN_TOOL_OUTPUT_CHARS;
-  const valid = stepsValid && secondsValid && compactionValid && tailValid && maxToolOutputValid;
+  const hotTailValid = Number.isSafeInteger(hotTailValue) && hotTailValue >= 0;
+  const valid = stepsValid && secondsValid && compactionValid && tailValid && maxToolOutputValid && hotTailValid;
   const selectedTools = mode === "selected" ? approvalTools : [];
   const savedCompaction = saved?.compaction_threshold_ratio ?? DEFAULT_COMPACTION_THRESHOLD_RATIO;
   const savedTail = saved?.tail_preservation_ratio ?? DEFAULT_TAIL_PRESERVATION_RATIO;
   const savedMaxToolOutput = saved?.max_tool_output_chars ?? DEFAULT_MAX_TOOL_OUTPUT_CHARS;
+  const savedHotTail = saved?.hot_tail_messages ?? DEFAULT_HOT_TAIL_MESSAGES;
   const dirty = Boolean(saved && (!sameTools(overrideKeys, savedKeys)
     || stepValue !== saved.agent.max_steps
     || secondValue !== saved.agent.max_run_seconds
     || compactionValue !== savedCompaction
     || tailValue !== savedTail
     || maxToolOutputValue !== savedMaxToolOutput
+    || hotTailValue !== savedHotTail
     || mode !== saved.tool_approval.mode
     || !sameTools(selectedTools, saved.tool_approval.tools)
     || !sameTools(disabledTools, saved.disabled_tools)));
@@ -159,6 +167,9 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
               if (key === "max_tool_output_chars") {
                 setMaxToolOutputChars(String(defaults.max_tool_output_chars ?? DEFAULT_MAX_TOOL_OUTPUT_CHARS));
               }
+              if (key === "hot_tail_messages") {
+                setHotTailMessages(String(defaults.hot_tail_messages ?? DEFAULT_HOT_TAIL_MESSAGES));
+              }
               if (key === "disabled_tools") setDisabledTools(defaults.disabled_tools);
               if (key === "tool_approval") {
                 setMode(defaults.tool_approval.mode);
@@ -188,6 +199,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         compaction_threshold_ratio: compactionValue,
         tail_preservation_ratio: tailValue,
         max_tool_output_chars: maxToolOutputValue,
+        hot_tail_messages: hotTailValue,
       };
       let result = values;
       if (sessionId) {
@@ -198,6 +210,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         delete next.compaction_threshold_ratio;
         delete next.tail_preservation_ratio;
         delete next.max_tool_output_chars;
+        delete next.hot_tail_messages;
         const agent: Partial<WorkspaceSettings["agent"]> = {};
         for (const key of ["max_steps", "max_run_seconds"] as const) {
           if (overrideKeys.includes(key)) agent[key] = values.agent[key];
@@ -208,6 +221,7 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
         if (overrideKeys.includes("compaction_threshold_ratio")) next.compaction_threshold_ratio = compactionValue;
         if (overrideKeys.includes("tail_preservation_ratio")) next.tail_preservation_ratio = tailValue;
         if (overrideKeys.includes("max_tool_output_chars")) next.max_tool_output_chars = maxToolOutputValue;
+        if (overrideKeys.includes("hot_tail_messages")) next.hot_tail_messages = hotTailValue;
         const stored = await saveSessionSettings(sessionId, next);
         setOverrides(stored);
         setSavedKeys([...overrideKeys]);
@@ -234,7 +248,9 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
           ? "Tail preservation ratio must be at least 0 and less than 1."
           : !maxToolOutputValid
             ? `Tool output limit must be a whole number of at least ${MIN_TOOL_OUTPUT_CHARS} characters.`
-            : "Enter positive limits and a whole number of steps.")
+            : !hotTailValid
+              ? "Hot tail messages must be a whole number of 0 or greater."
+              : "Enter positive limits and a whole number of steps.")
       : dirty
         ? "You have unsaved changes."
         : sessionId
@@ -487,6 +503,32 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
                       onChange={event => setMaxToolOutputChars(event.target.value)}
                     />
                     <span className="workspace-input-unit">chars</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="workspace-setting-row">
+                <div className="workspace-setting-meta">
+                  <div className="workspace-setting-label-row">
+                    <label htmlFor="settings-hot-tail-messages">Hot tail messages</label>
+                    {inheritance("hot_tail_messages")}
+                  </div>
+                  <p>Recent messages kept unmasked before older tool outputs are pruned</p>
+                </div>
+                <div className="workspace-setting-control">
+                  <div className="workspace-compact-input" data-invalid={!hotTailValid || undefined} data-disabled={locked("hot_tail_messages") || undefined}>
+                    <input
+                      type="text"
+                      id="settings-hot-tail-messages"
+                      aria-label="Hot tail messages"
+                      inputMode="numeric"
+                      required
+                      aria-invalid={!hotTailValid}
+                      value={hotTailMessages}
+                      disabled={locked("hot_tail_messages")}
+                      onChange={event => setHotTailMessages(event.target.value)}
+                    />
+                    <span className="workspace-input-unit">msgs</span>
                   </div>
                 </div>
               </div>

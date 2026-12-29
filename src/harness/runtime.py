@@ -11,7 +11,12 @@ from typing import Any, Literal, TypeVar
 
 from harness.enums import RoleEnum
 from harness.memory import context_config
-from harness.memory.context_manager import ContextManager, cap_tool_output, estimate_delta_tokens
+from harness.memory.context_manager import (
+    ContextManager,
+    cap_tool_output,
+    estimate_delta_tokens,
+    mask_stale_tool_outputs,
+)
 from harness.memory.context_compaction import ContextCompaction
 from harness.prompts import SYSTEM_PROMPT
 from harness.providers.errors import ContextLengthExceeded
@@ -103,6 +108,7 @@ class AgentRuntime:
         context_manager: ContextManager | None = None,
         max_tool_output_chars: int | None = context_config.MAX_TOOL_OUTPUT_CHARS,
         tool_output_dir: Path | str | None = None,
+        hot_tail_messages: int = context_config.HOT_TAIL_MESSAGES,
     ) -> None:
         model = adapter if adapter is not None else model
         if model is None or registry is None:
@@ -118,9 +124,12 @@ class AgentRuntime:
                      or not isinstance(max_tool_output_chars, int)
                      or max_tool_output_chars < 1)):
             raise ValueError("max_tool_output_chars must be a positive integer or None")
+        if isinstance(hot_tail_messages, bool) or not isinstance(hot_tail_messages, int) or hot_tail_messages < 0:
+            raise ValueError("hot_tail_messages must be a non-negative integer")
         self.max_steps = max_steps
         self.max_run_seconds = max_run_seconds
         self.max_tool_output_chars = max_tool_output_chars
+        self.hot_tail_messages = hot_tail_messages
         self.tool_output_dir = Path(tool_output_dir) if tool_output_dir is not None else None
         self.preview_compaction = (context_manager.preview
                                    if context_manager is not None and context_manager.summarizer is not None else None)
@@ -155,6 +164,7 @@ class AgentRuntime:
         start, prior_summary = _compaction_context(messages)
         tail = _model_history(messages[start:])
         history = [message for message in tail if message.stop_reason != "compaction_required"]
+        history = mask_stale_tool_outputs(history, hot_tail_messages=self.hot_tail_messages)
         system_context = [prior_summary.content] if prior_summary is not None else []
         for name, instructions in self.selected_skills:
             system_context.append(f"User-selected skill ({name}) for this turn:\n{instructions}")

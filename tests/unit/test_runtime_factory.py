@@ -198,3 +198,47 @@ def test_runtime_factory_passes_effective_max_tool_output_chars_to_context_and_r
         assert built_override.max_tool_output_chars == 512
     finally:
         res_override.close()
+
+
+def test_runtime_factory_passes_effective_hot_tail_messages_to_runtime(monkeypatch):
+    from harness.memory import context_config
+    from harness.settings.session import SessionSettings
+    from harness.settings.workspace import WorkspaceSettings
+
+    monkeypatch.setattr(runtime_factory, '_build_tool_registry', lambda *args, **kwargs: ToolRegistry())
+    monkeypatch.setattr(
+        runtime_factory.provider_registry,
+        'create_model',
+        lambda *args, **kwargs: SimpleNamespace(metadata=ModelMetadata(), close=lambda: None),
+    )
+    session = Session(id='hot-tail', provider='deepseek', model='test')
+
+    # 1. Default from context_config when no settings are provided.
+    built_default, res_default, _ = runtime_factory.build_runtime_for_session(session)
+    try:
+        assert built_default.hot_tail_messages == context_config.HOT_TAIL_MESSAGES
+    finally:
+        res_default.close()
+
+    # 2. WorkspaceSettings value used when SessionSettings does not override it.
+    ws_settings = WorkspaceSettings(hot_tail_messages=12)
+    built_ws, res_ws, _ = runtime_factory.build_runtime_for_session(
+        session,
+        session_settings=SessionSettings(),
+        workspace_settings=ws_settings,
+    )
+    try:
+        assert built_ws.hot_tail_messages == 12
+    finally:
+        res_ws.close()
+
+    # 3. SessionSettings override (including 0 boundary) takes precedence over WorkspaceSettings.
+    built_override, res_override, _ = runtime_factory.build_runtime_for_session(
+        session,
+        session_settings=SessionSettings(hot_tail_messages=0),
+        workspace_settings=ws_settings,
+    )
+    try:
+        assert built_override.hot_tail_messages == 0
+    finally:
+        res_override.close()

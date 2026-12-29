@@ -99,6 +99,11 @@ def build_runtime_for_session(
             if effective_settings is not None
             else context_config.MAX_TOOL_OUTPUT_CHARS
         )
+        hot_tail_messages = (
+            effective_settings.hot_tail_messages
+            if effective_settings is not None
+            else context_config.HOT_TAIL_MESSAGES
+        )
         context = (ContextManager(
             metadata, summarizer=model, model=session.model or DEFAULT_MODEL, ratio=compaction_threshold_ratio,
             near_threshold=(context_config.EXACT_COUNT_NEAR_THRESHOLD_MIN, context_config.EXACT_COUNT_NEAR_THRESHOLD_MAX),
@@ -117,6 +122,7 @@ def build_runtime_for_session(
             selected_skills=selected_skills,
             max_tool_output_chars=max_tool_output_chars,
             tool_output_dir=tool_output_dir,
+            hot_tail_messages=hot_tail_messages,
         )
         return runtime, resources.pop_all(), registry
 

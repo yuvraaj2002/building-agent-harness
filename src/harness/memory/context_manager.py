@@ -3,6 +3,7 @@
 import hashlib
 import json
 import math
+import re
 from collections.abc import Callable
 from math import ceil
 from pathlib import Path
@@ -63,6 +64,54 @@ def cap_tool_output(
     head = content[:half]
     tail = content[-half:] if half > 0 else ""
     return f"{head}\n{placeholder}\n{tail}"
+
+
+_OFFLOADED_PATH_RE = re.compile(r"full output saved to:\s*([^\]]+)")
+
+
+def mask_stale_tool_outputs(
+    messages: list[Message],
+    *,
+    hot_tail_messages: int = context_config.HOT_TAIL_MESSAGES,
+    min_chars: int = context_config.MIN_MASKABLE_TOOL_OUTPUT_CHARS,
+) -> list[Message]:
+    """Return a copy of messages with stale consumed tool outputs replaced by placeholders."""
+    last_assistant_idx = next(
+        (idx for idx in range(len(messages) - 1, -1, -1) if messages[idx].role == RoleEnum.ASSISTANT),
+        None,
+    )
+    if last_assistant_idx is None:
+        return list(messages)
+
+    protected_start = max(0, len(messages) - hot_tail_messages) if hot_tail_messages > 0 else len(messages)
+    result: list[Message] = []
+    for i, message in enumerate(messages):
+        if (
+            i < protected_start
+            and i < last_assistant_idx
+            and message.role == RoleEnum.TOOL
+            and len(message.content) >= min_chars
+        ):
+            total_lines = len(message.content.splitlines())
+            char_count = len(message.content)
+            tool_name = message.name or "tool"
+            match = _OFFLOADED_PATH_RE.search(message.content)
+            if match is not None:
+                offloaded_path = match.group(1).rstrip()
+                placeholder = (
+                    f"[Stale tool output omitted: {tool_name} "
+                    f"({total_lines} lines, {char_count:,} chars); "
+                    f"full output saved to: {offloaded_path}]"
+                )
+            else:
+                placeholder = (
+                    f"[Stale tool output omitted: {tool_name} "
+                    f"({total_lines} lines, {char_count:,} chars)]"
+                )
+            result.append(message.model_copy(update={"content": placeholder}))
+        else:
+            result.append(message)
+    return result
 
 
 def _fingerprint(messages: list[Message], request_signature: str) -> str:

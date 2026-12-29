@@ -36,7 +36,7 @@ import { Composer } from "./components/Composer";
 import { Conversation } from "./components/Conversation";
 import { useHarness } from "./hooks/useHarness";
 import { useTheme } from "./hooks/useTheme";
-import { readPreferences, repoName, type ModelCatalog, type Preferences } from "./config";
+import { readPreferences, repoName, type ModelCatalog, type Preferences, type ProviderId } from "./config";
 import { useModelCatalog } from "./hooks/useModelCatalog";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
 import type { KeyProvider } from "./api/client";
@@ -63,17 +63,65 @@ const suggestions = [
   },
 ];
 
-function WorkspaceDialog({
-  newChat,
+function isProviderId(value: string | null | undefined): value is ProviderId {
+  return value === "deepseek" || value === "openrouter" || value === "groq" || value === "ollama";
+}
+
+export function resolveInheritedModel({
+  targetWorkspace,
+  activeSession,
+  sessions,
   preferences,
   catalog,
+}: {
+  targetWorkspace?: string;
+  activeSession?: Session;
+  sessions: Session[];
+  preferences: Preferences;
+  catalog: ModelCatalog;
+}): { provider: ProviderId; model: string } {
+  if (
+    activeSession?.model &&
+    isProviderId(activeSession.provider) &&
+    (!targetWorkspace || activeSession.workspace === targetWorkspace)
+  ) {
+    return { provider: activeSession.provider, model: activeSession.model };
+  }
+  if (targetWorkspace) {
+    const recentInWorkspace = sessions.find(
+      (item) => item.workspace === targetWorkspace && Boolean(item.model) && isProviderId(item.provider),
+    );
+    if (recentInWorkspace?.model && isProviderId(recentInWorkspace.provider)) {
+      return { provider: recentInWorkspace.provider, model: recentInWorkspace.model };
+    }
+  }
+  if (activeSession?.model && isProviderId(activeSession.provider)) {
+    return { provider: activeSession.provider, model: activeSession.model };
+  }
+  const recentAny = sessions.find((item) => Boolean(item.model) && isProviderId(item.provider));
+  if (recentAny?.model && isProviderId(recentAny.provider)) {
+    return { provider: recentAny.provider, model: recentAny.model };
+  }
+  const allModels = catalog.providers.flatMap((provider) => provider.models);
+  const preferredInCatalog = allModels.find(
+    (item) => item.provider === preferences.provider && item.modelId === preferences.model,
+  );
+  if (!preferredInCatalog?.available) {
+    const firstAvailable = allModels.find((item) => item.available);
+    if (firstAvailable) {
+      return { provider: firstAvailable.provider, model: firstAvailable.modelId };
+    }
+  }
+  return { provider: preferences.provider, model: preferences.model };
+}
+
+function WorkspaceDialog({
+  preferences,
   initialError = "",
   onSave,
   onClose,
 }: {
-  newChat: boolean;
   preferences: Preferences;
-  catalog: ModelCatalog;
   initialError?: string;
   onSave: (prefs: Preferences) => Promise<void>;
   onClose: () => void;
@@ -94,7 +142,7 @@ function WorkspaceDialog({
   return (
     <dialog
       className="settings-dialog"
-      aria-label={newChat ? "New chat" : "Set up a workspace"}
+      aria-label="Set up a workspace"
       ref={dialog}
       onCancel={(event) => { event.preventDefault(); if (!locked) onClose(); }}
       onClick={(e) => {
@@ -103,7 +151,7 @@ function WorkspaceDialog({
     >
       <div className="dialog-heading">
         <div>
-          <h2>{newChat ? "New chat" : "Set up a workspace"}</h2>
+          <h2>Set up a workspace</h2>
         </div>
         <button
           className="icon-button"
@@ -120,14 +168,14 @@ function WorkspaceDialog({
           if (locked || !values.repo.trim()) return;
           setSaving(true);
           setError("");
-          void onSave({ ...values, repo: newChat ? values.repo : values.repo.trim() })
+          void onSave({ ...values, repo: values.repo.trim() })
             .catch((err: unknown) =>
               setError(err instanceof Error ? err.message : String(err)),
             )
             .finally(() => setSaving(false));
         }}
       >
-        {!newChat && <div className="settings-field">
+        <div className="settings-field">
           <label htmlFor="workspace-path">Workspace path</label>
           <div className="workspace-path-row">
             <input
@@ -175,19 +223,6 @@ function WorkspaceDialog({
               ? "Choose a folder on this Mac, or paste a path. The harness server must be running locally."
               : "A local directory accessible to the harness server."}
           </small>
-        </div>}
-        <div className="settings-field">
-          <label htmlFor="workspace-model">Model</label>
-          <select id="workspace-model" value={values.model} disabled={locked}
-            onChange={event => {
-              const model = catalog.providers.flatMap(item => item.models).find(option => option.modelId === event.target.value);
-              if (model) setValues(current => ({ ...current, model: model.modelId, provider: model.provider }));
-            }}>
-            {catalog.providers.map(provider => <optgroup key={provider.provider} label={`${provider.displayName}${provider.status === "not_configured" ? " · configuration required" : provider.status === "offline" ? " · unavailable" : ""}`}>
-              {provider.models.map(model => <option key={`${model.provider}:${model.modelId}`} value={model.modelId} disabled={!model.available && model.provider !== "ollama"}>{model.displayName} ({model.modelId})</option>)}
-            </optgroup>)}
-          </select>
-          <small>Provider: {values.provider}. Configure unavailable providers in Settings → Providers.</small>
         </div>
         {error && (
           <p className="field-error" role="alert">
@@ -236,10 +271,10 @@ export default function App() {
   const [settingsSession, setSettingsSession] = useState<Session | null>(null);
   const [workspaceSettingsPath, setWorkspaceSettingsPath] = useState<string | null>(null);
   const [workspaceDialog, setWorkspaceDialog] = useState<{
-    kind: "setup" | "chat";
     path?: string;
     error?: string;
   } | null>(null);
+  const [creatingChat, setCreatingChat] = useState(false);
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(readCollapsedWorkspaces);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] = useState<string | null>(null);
@@ -313,12 +348,78 @@ export default function App() {
   useEffect(() => {
     if (searchOpen) searchInput.current?.focus();
   }, [searchOpen]);
+  const createWorkspace = useCallback(async (values: Preferences) => {
+    const path = await newSession({
+      workspace_path: values.repo,
+      provider: values.provider,
+      model: values.model,
+    });
+    const updated = { ...values, repo: path };
+    expandWorkspace(path);
+    setDrafts((current) => ({ ...current, new: "" }));
+    setPreferences(updated);
+    try {
+      localStorage.setItem("harness.preferences", JSON.stringify(updated));
+    } catch {
+      /* optional */
+    }
+    setWorkspaceDialog(null);
+  }, [newSession, expandWorkspace]);
+
+  const chooseWorkspace = useCallback(async () => {
+    if (booting || pickingWorkspace) return;
+    const inherited = resolveInheritedModel({
+      activeSession: session,
+      sessions,
+      preferences,
+      catalog: modelCatalog,
+    });
+    if (!isTauri()) {
+      setWorkspaceDialog({});
+      return;
+    }
+    setPickingWorkspace(true);
+    let folder: string | null = null;
+    try {
+      folder = await pickWorkspaceDirectory();
+      if (!folder) return;
+      await createWorkspace({ ...preferences, ...inherited, repo: folder });
+    } catch (cause) {
+      setWorkspaceDialog({
+        path: folder ?? undefined,
+        error: cause instanceof Error ? cause.message : String(cause),
+      });
+    } finally {
+      setPickingWorkspace(false);
+    }
+  }, [booting, pickingWorkspace, session, sessions, preferences, modelCatalog, createWorkspace]);
+
   const openNewChat = useCallback((workspace?: string) => {
+    if (booting || pickingWorkspace || creatingChat) return;
     const target = workspace ?? currentRepo;
-    setWorkspaceDialog(target ? { kind: "chat", path: target } : { kind: "setup" });
     setNavOpen(false);
+    if (!target) {
+      void chooseWorkspace();
+      return;
+    }
     expandWorkspace(target);
-  }, [currentRepo, expandWorkspace]);
+    const inherited = resolveInheritedModel({
+      targetWorkspace: target,
+      activeSession: session,
+      sessions,
+      preferences,
+      catalog: modelCatalog,
+    });
+    setCreatingChat(true);
+    void createWorkspace({ ...preferences, ...inherited, repo: target })
+      .then(() => {
+        window.requestAnimationFrame(() => input.current?.focus());
+      })
+      .catch(() => {
+        /* Error state is surfaced via useHarness banner */
+      })
+      .finally(() => setCreatingChat(false));
+  }, [booting, pickingWorkspace, creatingChat, currentRepo, chooseWorkspace, expandWorkspace, session, sessions, preferences, modelCatalog, createWorkspace]);
   const startNew = () => openNewChat();
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
@@ -380,45 +481,6 @@ export default function App() {
     void send(submitted, skillNames, () => setDrafts(current =>
       current[key] === submitted ? {...current, [key]: ""} : current));
   };
-  const createWorkspace = async (values: Preferences) => {
-    const path = await newSession({
-      workspace_path: values.repo,
-      provider: values.provider,
-      model: values.model,
-    });
-    const updated = { ...values, repo: path };
-    expandWorkspace(path);
-    setDraft("");
-    setPreferences(updated);
-    try {
-      localStorage.setItem("harness.preferences", JSON.stringify(updated));
-    } catch {
-      /* optional */
-    }
-    setWorkspaceDialog(null);
-  };
-  const chooseWorkspace = async () => {
-    if (booting || pickingWorkspace) return;
-    if (!isTauri()) {
-      setWorkspaceDialog({ kind: "setup" });
-      return;
-    }
-    setPickingWorkspace(true);
-    let folder: string | null = null;
-    try {
-      folder = await pickWorkspaceDirectory();
-      if (!folder) return;
-      await createWorkspace({ ...preferences, repo: folder });
-    } catch (cause) {
-      setWorkspaceDialog({
-        kind: "setup",
-        path: folder ?? undefined,
-        error: cause instanceof Error ? cause.message : String(cause),
-      });
-    } finally {
-      setPickingWorkspace(false);
-    }
-  };
 
   return (
     <div
@@ -445,7 +507,7 @@ export default function App() {
               aria-label="New chat"
               title="New chat (⇧⌘O)"
               onClick={() => void startNew()}
-              disabled={booting || pickingWorkspace}
+              disabled={booting || pickingWorkspace || creatingChat}
             >
               <Plus size={16} />
             </button>
@@ -730,7 +792,16 @@ export default function App() {
                 modelPickerOpen={modelDialogOpen}
                 modelProvider={session?.provider}
                 modelCatalog={modelCatalog}
-                onModelSelect={(model, provider) => session ? changeSessionModel(session.id, model, provider as KeyProvider) : Promise.resolve(false)}
+                onModelSelect={async (model, provider) => {
+                  if (!session) return false;
+                  const ok = await changeSessionModel(session.id, model, provider as KeyProvider);
+                  if (ok && isProviderId(provider)) {
+                    const updated = { ...preferences, model, provider };
+                    setPreferences(updated);
+                    try { localStorage.setItem("harness.preferences", JSON.stringify(updated)); } catch { /* optional */ }
+                  }
+                  return ok;
+                }}
                 onModelClose={() => setModelDialogOpen(false)}
                 inputRef={input}
               />
@@ -841,9 +912,17 @@ export default function App() {
       )}
       {workspaceDialog && (
         <WorkspaceDialog
-          newChat={workspaceDialog.kind === "chat"}
-          preferences={{ ...preferences, repo: workspaceDialog.path ?? currentRepo }}
-          catalog={modelCatalog}
+          preferences={{
+            ...preferences,
+            ...resolveInheritedModel({
+              targetWorkspace: workspaceDialog.path ?? currentRepo,
+              activeSession: session,
+              sessions,
+              preferences,
+              catalog: modelCatalog,
+            }),
+            repo: workspaceDialog.path ?? currentRepo,
+          }}
           initialError={workspaceDialog.error}
           onSave={createWorkspace}
           onClose={() => setWorkspaceDialog(null)}

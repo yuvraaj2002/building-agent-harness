@@ -1,16 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronRight,
   CircleAlert,
   Copy,
-  FileSearch,
-  FileText,
-  FilePenLine,
-  FolderOpen,
-  GitBranch,
   LoaderCircle,
-  SquareTerminal,
+  Terminal,
   Timer,
   Zap,
 } from "lucide-react";
@@ -24,105 +19,370 @@ import { formatDuration, groupTurns } from "../lib/transcript";
 import { Markdown } from "./Markdown";
 import { MessageNavigator } from "./MessageNavigator";
 import { MascotAvatar } from "./HarnessMascot";
+import { WorkspacePathIcon } from "./WorkspacePathIcon";
+
 interface ToolEntry {
   call: ToolCall;
   result?: Message;
   skipped: boolean;
 }
 
-function toolSubject(call: ToolCall) {
-  const { path, pattern, name, files } = call.arguments;
-  if (call.name === "read_files" && Array.isArray(files)) {
-    const first = files[0]?.path;
-    if (typeof first === "string") {
-      return files.length === 1 ? first : `${first} +${files.length - 1} more`;
+interface ToolDescription {
+  verb: string;
+  liveVerb: string;
+  kind: "file" | "command" | "search" | "list" | "git" | "generic";
+  filePath?: string;
+  label: string;
+  range?: string;
+  extraCount?: number;
+  title?: string;
+}
+
+const COMMAND_TOOLS = new Set(["run_command", "bash", "shell", "execute_command", "sh"]);
+
+function isToolError(result?: Message): boolean {
+  return Boolean(result?.tool_result?.error);
+}
+
+function fileBasename(filePath: string): string {
+  const normalized = filePath.replaceAll("\\", "/").replace(/\/+$/, "");
+  if (!normalized) return filePath;
+  const idx = normalized.lastIndexOf("/");
+  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
+}
+
+function asNonNegativeInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.trunc(value)
+    : undefined;
+}
+
+function formatLineRange(args: Record<string, unknown>): string {
+  const startLine = asNonNegativeInt(args.start_line);
+  const endLine = asNonNegativeInt(args.end_line);
+  if (startLine != null && endLine != null) {
+    return startLine === endLine ? `#L${startLine}` : `#L${startLine}-${endLine}`;
+  }
+  if (startLine != null) return `#L${startLine}`;
+  if (endLine != null) return `#L1-${endLine}`;
+
+  const offset = asNonNegativeInt(args.offset);
+  const limit = asNonNegativeInt(args.limit);
+  if (offset != null && limit != null && limit > 0) {
+    const start = offset === 0 ? 1 : offset;
+    const end = start + limit - 1;
+    return start === end ? `#L${start}` : `#L${start}-${end}`;
+  }
+  if (offset != null && offset > 0) return `#L${offset}`;
+  return "";
+}
+
+function normalizePatchPath(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("a/") || trimmed.startsWith("b/")) return trimmed.slice(2);
+  return trimmed;
+}
+
+function parsePatchInfo(patch: string): {
+  paths: string[];
+  action: "Edited" | "Created" | "Deleted";
+  liveAction: "Editing" | "Creating" | "Deleting";
+} {
+  const paths: string[] = [];
+  const addPath = (raw: string) => {
+    const clean = normalizePatchPath(raw);
+    if (clean && clean !== "/dev/null" && !paths.includes(clean)) {
+      paths.push(clean);
+    }
+  };
+  let sawAdd = false;
+  let sawDelete = false;
+  let sawUpdate = false;
+  let lastOldPath: string | null = null;
+
+  for (const line of patch.split(/\r?\n/)) {
+    if (line.startsWith("*** Add File:")) {
+      sawAdd = true;
+      addPath(line.slice("*** Add File:".length));
+      lastOldPath = null;
+    } else if (line.startsWith("*** Update File:")) {
+      sawUpdate = true;
+      addPath(line.slice("*** Update File:".length));
+      lastOldPath = null;
+    } else if (line.startsWith("*** Delete File:")) {
+      sawDelete = true;
+      addPath(line.slice("*** Delete File:".length));
+      lastOldPath = null;
+    } else if (line.startsWith("--- ")) {
+      lastOldPath = line.slice(4).trim();
+      if (lastOldPath !== "/dev/null") addPath(lastOldPath);
+    } else if (line.startsWith("+++ ")) {
+      const newPath = line.slice(4).trim();
+      if (lastOldPath === "/dev/null" && newPath !== "/dev/null") {
+        sawAdd = true;
+      } else if (newPath === "/dev/null" && lastOldPath && lastOldPath !== "/dev/null") {
+        sawDelete = true;
+      } else if (newPath !== "/dev/null") {
+        sawUpdate = true;
+      }
+      if (newPath !== "/dev/null") addPath(newPath);
+      lastOldPath = null;
     }
   }
-  return [path, pattern, name].find((value): value is string => typeof value === "string") ?? "";
-}
 
-function toolPresentation(name: string) {
-  switch (name) {
-    case "read_file": return { label: "Reading file", Icon: FileText };
-    case "read_files": return { label: "Reading files", Icon: FileText };
-    case "list_files": return { label: "Browsing files", Icon: FolderOpen };
-    case "search_files": return { label: "Searching files", Icon: FileSearch };
-    case "apply_patch": return { label: "Patching files", Icon: FilePenLine };
-    case "git_diff": return { label: "Reviewing changes", Icon: GitBranch };
-    case "git_status": return { label: "Checking Git status", Icon: GitBranch };
-    case "git_show": return { label: "Inspecting commit", Icon: GitBranch };
-    default: return { label: name.replaceAll("_", " "), Icon: SquareTerminal };
+  if (sawAdd && !sawUpdate && !sawDelete) {
+    return { paths, action: "Created", liveAction: "Creating" };
   }
+  if (sawDelete && !sawUpdate && !sawAdd) {
+    return { paths, action: "Deleted", liveAction: "Deleting" };
+  }
+  return { paths, action: "Edited", liveAction: "Editing" };
 }
 
-function ToolActivity({ entries, live }: { entries: ToolEntry[]; live: boolean }) {
-  const [open, setOpen] = useState(false);
-  const latest = entries[entries.length - 1];
-  const { call } = latest;
-  const running = live && !latest.result && !latest.skipped;
-  const errors = entries.filter((entry) => entry.result?.tool_result?.error != null).length;
-  const subject = toolSubject(call);
-  const { label, Icon } = toolPresentation(call.name);
+function describeToolCall(call: ToolCall): ToolDescription {
+  const args = call.arguments;
+
+  if (call.name === "read_files" && Array.isArray(args.files)) {
+    const validFiles = args.files.filter(
+      (item): item is Record<string, unknown> =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as Record<string, unknown>).path === "string" &&
+        ((item as Record<string, unknown>).path as string).length > 0,
+    );
+    if (validFiles.length > 0) {
+      const first = validFiles[0];
+      const fullPath = first.path as string;
+      const range = formatLineRange(first);
+      const extraCount = validFiles.length > 1 ? validFiles.length - 1 : 0;
+      return {
+        verb: "Analyzed",
+        liveVerb: "Analyzing",
+        kind: "file",
+        filePath: fullPath,
+        label: fileBasename(fullPath),
+        range: range || undefined,
+        extraCount: extraCount || undefined,
+        title: validFiles.map((file) => String(file.path)).join(", "),
+      };
+    }
+  }
+
+  if (call.name === "read_file" || call.name === "read_files") {
+    const fullPath = typeof args.path === "string" ? args.path : "";
+    const range = fullPath ? formatLineRange(args) : "";
+    return {
+      verb: "Analyzed",
+      liveVerb: "Analyzing",
+      kind: "file",
+      filePath: fullPath || undefined,
+      label: fullPath ? fileBasename(fullPath) : "",
+      range: range || undefined,
+      title: fullPath || undefined,
+    };
+  }
+
+  if (call.name === "write_file" || call.name === "edit_file" || call.name === "apply_patch") {
+    const isWrite = call.name === "write_file";
+    const argPath = typeof args.path === "string" ? args.path : "";
+    const patchText = typeof args.patch === "string" ? args.patch : "";
+    const patchInfo = patchText ? parsePatchInfo(patchText) : undefined;
+    const allPaths = argPath
+      ? [argPath, ...(patchInfo?.paths.filter((p) => p !== argPath) ?? [])]
+      : (patchInfo?.paths ?? []);
+    const fullPath = allPaths[0] ?? "";
+    const extraCount = allPaths.length > 1 ? allPaths.length - 1 : 0;
+    const verb = isWrite ? "Created" : (patchInfo?.action ?? "Edited");
+    const liveVerb = isWrite ? "Creating" : (patchInfo?.liveAction ?? "Editing");
+    return {
+      verb,
+      liveVerb,
+      kind: "file",
+      filePath: fullPath || undefined,
+      label: fullPath ? fileBasename(fullPath) : "",
+      extraCount: extraCount || undefined,
+      title: allPaths.length > 1 ? allPaths.join(", ") : fullPath || undefined,
+    };
+  }
+
+  if (call.name === "search_files" || call.name === "glob_files") {
+    const pattern = [args.pattern, args.query]
+      .find((value): value is string => typeof value === "string" && value.length > 0) ?? "";
+    const searchPath = typeof args.path === "string" ? args.path : "";
+    const title = [pattern, searchPath && `in ${searchPath}`].filter(Boolean).join(" ");
+    return {
+      verb: "Searched",
+      liveVerb: "Searching",
+      kind: "search",
+      label: pattern || searchPath,
+      title: title || undefined,
+    };
+  }
+
+  if (call.name === "list_files") {
+    const dirPath = typeof args.path === "string" && args.path.length > 0 ? args.path : ".";
+    return {
+      verb: "Listed",
+      liveVerb: "Listing",
+      kind: "list",
+      label: dirPath,
+      title: dirPath,
+    };
+  }
+
+  if (COMMAND_TOOLS.has(call.name)) {
+    const command = [args.command, args.cmd, args.CommandLine, args.toolSummary, args.summary]
+      .find((value): value is string => typeof value === "string" && value.trim().length > 0)
+      ?.trim() ?? "";
+    const summary = typeof args.toolSummary === "string" && args.toolSummary.trim()
+      ? args.toolSummary.trim()
+      : undefined;
+    return {
+      verb: "Ran",
+      liveVerb: "Running",
+      kind: "command",
+      label: command,
+      title: summary && summary !== command ? `${summary}: ${command}` : command || undefined,
+    };
+  }
+
+  if (call.name === "git_diff") {
+    const path = typeof args.path === "string" ? args.path : "";
+    return {
+      verb: "Reviewed diff",
+      liveVerb: "Reviewing diff",
+      kind: "git",
+      label: path,
+      title: path || undefined,
+    };
+  }
+  if (call.name === "git_status") {
+    const path = typeof args.path === "string" ? args.path : "";
+    return {
+      verb: "Checked Git status",
+      liveVerb: "Checking Git status",
+      kind: "git",
+      label: path,
+      title: path || undefined,
+    };
+  }
+  if (call.name === "git_show") {
+    const rev = [args.revision, args.path]
+      .find((value): value is string => typeof value === "string" && value.length > 0) ?? "";
+    return {
+      verb: "Inspected commit",
+      liveVerb: "Inspecting commit",
+      kind: "git",
+      label: rev,
+      title: rev || undefined,
+    };
+  }
+  if (call.name === "git_log") {
+    const path = typeof args.path === "string" ? args.path : "";
+    return {
+      verb: "Checked Git log",
+      liveVerb: "Checking Git log",
+      kind: "git",
+      label: path,
+      title: path || undefined,
+    };
+  }
+
+  const subject = [args.path, args.pattern, args.name, args.query]
+    .find((value): value is string => typeof value === "string" && value.length > 0) ?? "";
+  const humanized = call.name.replaceAll("_", " ");
+  const verb = humanized ? humanized[0].toUpperCase() + humanized.slice(1) : call.name;
+  return {
+    verb,
+    liveVerb: verb,
+    kind: "generic",
+    label: subject,
+    title: subject || undefined,
+  };
+}
+
+function ToolInlineTarget({ desc, compact = false }: { desc: ToolDescription; compact?: boolean }) {
+  if (desc.kind === "file") {
+    if (!desc.filePath && !desc.label) return null;
+    return (
+      <span className="tool-target" title={desc.title}>
+        {desc.filePath && <WorkspacePathIcon path={desc.filePath} size={compact ? 13 : 14} />}
+        {desc.label && <span className="tool-file-name">{desc.label}</span>}
+        {desc.range && <span className="tool-line-range">{desc.range}</span>}
+        {desc.extraCount ? <span className="tool-extra-count">+{desc.extraCount} more</span> : null}
+      </span>
+    );
+  }
+  if (desc.kind === "command") {
+    return (
+      <span className="tool-target" title={desc.title}>
+        {desc.label && <span className="tool-command">{desc.label}</span>}
+        {!compact && <Terminal size={13} className="tool-command-icon" aria-hidden="true" />}
+      </span>
+    );
+  }
+  if (!desc.label) return null;
   return (
-    <div className="tool-activity">
-      <button type="button" className="tool-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon size={14} />
-        <span className="tool-current" key={entries.length} aria-live="polite">
-          <span className="tool-name">{label}</span>
-          {subject && <span className="tool-subject" title={subject}>{subject}</span>}
-        </span>
-        {running && <LoaderCircle size={12} className="spin" />}
-        {latest.skipped ? "Skipped" : !live && !latest.result ? "Interrupted" : null}
-        {errors > 0 && <span className="warn-text">{errors} failed</span>}
-        <span className="tool-count">{entries.length} {entries.length === 1 ? "call" : "calls"}</span>
-        <ChevronRight size={13} className="detail-chevron" />
-      </button>
-      {open && (
-        <div className="tool-history">
-          {entries.map((entry, index) => (
-            <ToolTrace key={index} {...entry} live={live} />
-          ))}
-        </div>
-      )}
-    </div>
+    <span className="tool-target" title={desc.title}>
+      <span className="tool-subject">{desc.label}</span>
+    </span>
   );
 }
 
-function ToolTrace({ call, result, live, skipped }: ToolEntry & { live: boolean }) {
-  const failed = result?.tool_result?.error != null;
-  const { label, Icon } = toolPresentation(call.name);
-  const subject = toolSubject(call);
+function ToolRow({ call, result, live, skipped }: ToolEntry & { live: boolean }) {
+  const failed = isToolError(result);
+  const running = live && !result && !skipped;
+  const interrupted = !live && !result && !skipped;
+  const desc = describeToolCall(call);
+  const rowClass = [
+    "tool-trace",
+    failed ? "failed" : "",
+    skipped ? "skipped" : "",
+    running ? "running" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <details className={`tool-trace ${failed ? "failed" : ""}`}>
+    <details className={rowClass}>
       <summary>
-        <Icon size={14} />
-        <span className="tool-name">{label}</span>
-        <span className="tool-subject">{subject}</span>
-        <span className="tool-outcome">
-          {skipped ? "Skipped" : failed ? (
-            <CircleAlert size={13} />
-          ) : result ? (
-            <Check size={13} />
-          ) : live ? (
-            <LoaderCircle size={13} className="spin" />
-          ) : (
-            <span>Interrupted</span>
-          )}
+        <span className="tool-verb">{running ? desc.liveVerb : desc.verb}</span>
+        <ToolInlineTarget desc={desc} />
+        <span className="tool-trailing">
+          {skipped ? (
+            <span className="tool-outcome">Skipped</span>
+          ) : failed ? (
+            <span className="tool-outcome" aria-label="Failed">
+              <CircleAlert size={13} aria-hidden="true" />
+            </span>
+          ) : running ? (
+            <span className="tool-outcome" aria-label="Running">
+              <LoaderCircle size={12} className="spin" aria-hidden="true" />
+            </span>
+          ) : interrupted ? (
+            <span className="tool-outcome">Interrupted</span>
+          ) : null}
+          <ChevronRight size={12} className="detail-chevron tool-row-chevron" aria-hidden="true" />
         </span>
-        <ChevronRight size={12} className="detail-chevron" />
       </summary>
       <div className="tool-detail">
         <span className="eyebrow">Arguments</span>
         <pre>{JSON.stringify(call.arguments, null, 2)}</pre>
         <span className="eyebrow">{failed ? "Error" : "Result"}</span>
         <pre>
-          {result?.content ??
-            (skipped ? "Tool was not run." : live ? "Waiting for result…" : "No result received.")}
+          {result
+            ? (result.content || result.tool_result?.error || "")
+            : skipped
+              ? "Tool was not run."
+              : live
+                ? "Waiting for result…"
+                : "No result received."}
         </pre>
       </div>
     </details>
   );
 }
+
 function RunTimer({ startedAt }: { startedAt: number }) {
   const [seconds, setSeconds] = useState(() =>
     Math.floor((performance.now() - startedAt) / 1000) + 1,
@@ -154,45 +414,55 @@ function AssistantTurn({
   run?: RunState;
 }) {
   const results = messages.filter((m) => m.role === "tool");
-  const [activityOpen, setActivityOpen] = useState(false);
+  const resultByCallId = new Map<string, Message>();
+  for (const result of results) {
+    const id = result.tool_result?.tool_call_id;
+    if (id && !resultByCallId.has(id)) resultByCallId.set(id, result);
+  }
+  const [activityOpen, setActivityOpen] = useState<boolean | null>(null);
+  const isOpen = activityOpen ?? Boolean(run);
   const activityId = useId();
   const last = messages.at(-1);
   const answer = last?.role === "assistant" && last.content && !last.stop_reason
     && !last.tool_calls?.length && !last.skipped_tool_calls?.length ? last : undefined;
-  const hasActivity = messages.some(m => m.role === "tool" ||
-    m.role === "assistant" && (m !== answer || Boolean(m.thinking)));
+  const hasActivity = messages.some((m) => m.role === "tool" ||
+    (m.role === "assistant" && (m !== answer || Boolean(m.thinking))));
   const timedOut = messages.some((m) => m.stop_reason === "run_timeout");
   const compaction = messages.some((m) => m.stop_reason === "compaction_required" && m.compaction_preview_status !== "completed");
   const budget = messages.some((m) => m.stop_reason === "budget_exhausted");
-  const failed = results.some((m) => m.tool_result?.error);
   const [copied, setCopied] = useState(false);
   const text = messages
     .filter((m) => m.role === "assistant" && m.content && m.stop_reason !== "compaction_required")
     .map((m) => m.content)
     .join("\n\n");
+
   const entries: ToolEntry[] = [];
-  let firstToolMessage: Message | undefined;
   for (const message of messages) {
     if (message.role === "assistant") {
       for (const call of message.tool_calls ?? []) {
-        entries.push({ call, skipped: false });
+        entries.push({ call, result: resultByCallId.get(call.id), skipped: false });
       }
       for (const call of message.skipped_tool_calls ?? []) {
-        entries.push({ call, skipped: true });
+        entries.push({ call, result: resultByCallId.get(call.id), skipped: true });
       }
-      if (entries.length) firstToolMessage ??= message;
     }
   }
-  for (const entry of entries) {
-    entry.result = results.find(result => result.tool_result?.tool_call_id === entry.call.id);
-  }
+  const errorCount = entries.filter((entry) => isToolError(entry.result)).length;
+  const failed = errorCount > 0 || results.some((m) => isToolError(m));
   // Only advertise a tool as running while it really has no result.
   const activeEntry = run?.phase === "tool"
-    ? entries.find(entry => !entry.result && !entry.skipped) : undefined;
-  const action = activeEntry ? toolPresentation(activeEntry.call.name) : undefined;
-  const ActionIcon = action?.Icon ?? (run ? LoaderCircle : Check);
-  const actionSubject = activeEntry ? toolSubject(activeEntry.call) : "";
+    ? entries.find((entry) => !entry.result && !entry.skipped)
+    : undefined;
+  const activeDesc = activeEntry ? describeToolCall(activeEntry.call) : undefined;
+  const liveLabel = run
+    ? run.phase === "streaming"
+      ? "Writing response"
+      : run.phase === "compacting"
+        ? "Compacting context"
+        : "Thinking"
+    : undefined;
   const source = messages.findLast((message) => message.role === "assistant" && message.provider && message.model);
+
   return (
     <section className="assistant-turn">
       <div className="assistant-label" data-working={Boolean(run)}>
@@ -201,75 +471,147 @@ function AssistantTurn({
         {run && <RunTimer startedAt={run.startedAt} />}
       </div>
       <div className="assistant-body">
-        {(hasActivity || run) && <div className="turn-activity">
-          <button className="activity-summary" type="button" aria-expanded={activityOpen}
-            aria-controls={activityId} onClick={() => setActivityOpen(!activityOpen)}>
-            <ActionIcon size={14} className={run && !action ? "spin" : undefined}/>
-            <span aria-live="polite">{action?.label ?? (run ? run.phase === "streaming" ? "Writing response" : run.phase === "compacting" ? "Compacting context" : "Preparing next step" : "Activity")}</span>
-            {actionSubject && <span className="tool-subject" title={actionSubject}>{actionSubject}</span>}
-            <span className="activity-meta">{entries.length ? entries.length + " tool calls" : "Thought process"}{failed ? " · tool errors" : ""}</span>
-            <ChevronRight size={13} className="detail-chevron"/>
-          </button>
-          <div id={activityId} className="activity-timeline" hidden={!activityOpen}>
-        {messages
-          .filter((m) => m.role === "assistant" && m !== answer)
-          .flatMap((message) => [
-            (message.content || message.thinking || message.compaction_preview) && <div key={message.id}>
-              {message.thinking && (
-                <ThinkingTrace text={message.thinking} />
+        {(hasActivity || run) && (
+          <div className="turn-activity">
+            <button
+              className="activity-summary"
+              type="button"
+              data-live={Boolean(run) || undefined}
+              aria-expanded={isOpen}
+              aria-controls={activityId}
+              onClick={() => setActivityOpen(!isOpen)}
+            >
+              {run && <span className="activity-orb" aria-hidden="true" />}
+              <span className="activity-summary-label" aria-live="polite">
+                {activeDesc ? (
+                  <>
+                    <span className="activity-summary-verb">{activeDesc.liveVerb}</span>
+                    <ToolInlineTarget desc={activeDesc} compact />
+                  </>
+                ) : (
+                  <span className="activity-summary-verb">
+                    {liveLabel ?? (entries.length ? "Activity" : "Thought")}
+                  </span>
+                )}
+              </span>
+              {(entries.length > 0 || errorCount > 0) && (
+                <span className="activity-meta">
+                  {entries.length > 0 && `${entries.length} ${entries.length === 1 ? "step" : "steps"}`}
+                  {errorCount > 0 && (
+                    <>
+                      {entries.length > 0 ? " · " : ""}
+                      <span className="activity-meta-error">{errorCount} failed</span>
+                    </>
+                  )}
+                </span>
               )}
-              {message.content && (message.stop_reason !== "compaction_required" || !message.compaction_preview) && (
-                <div
-                  className={
-                    message.stop_reason ? "run-notice" : "response-text"
+              <ChevronRight size={13} className="detail-chevron" aria-hidden="true" />
+            </button>
+            <div id={activityId} className="activity-timeline" hidden={!isOpen}>
+              {messages
+                .filter((m) => m.role === "assistant" && m !== answer)
+                .flatMap((message) => {
+                  const nodes: ReactNode[] = [];
+                  if (message.thinking) {
+                    nodes.push(
+                      <ThinkingTrace key={`${message.id}-thinking`} text={message.thinking} />,
+                    );
                   }
-                >
-                  {message.stop_reason && <Timer size={15} />}
-                  <Markdown source={message.content} />
-                </div>
-              )}
-              {message.compaction_preview && (
-                <details className="tool-trace">
-                  <summary>
-                    <Timer size={14} />
-                    <span className="tool-name">
-                      {message.compaction_preview_status === "completed" ? "Compacted" : "Compaction preview"}
+                  if (
+                    message.content &&
+                    (message.stop_reason !== "compaction_required" || !message.compaction_preview)
+                  ) {
+                    nodes.push(
+                      <div
+                        key={`${message.id}-content`}
+                        className={message.stop_reason ? "run-notice" : "response-text activity-note"}
+                      >
+                        {message.stop_reason && <Timer size={15} />}
+                        <Markdown source={message.content} />
+                      </div>,
+                    );
+                  }
+                  if (message.compaction_preview) {
+                    nodes.push(
+                      <details key={`${message.id}-compaction`} className="tool-trace tool-trace-compaction">
+                        <summary>
+                          <Timer size={13} className="tool-command-icon" aria-hidden="true" />
+                          <span className="tool-verb">
+                            {message.compaction_preview_status === "completed"
+                              ? "Compacted context"
+                              : "Compaction preview"}
+                          </span>
+                          <span className="tool-trailing">
+                            <span className="tool-outcome">
+                              {message.compaction_preview_status === "completed" ? (
+                                <Check size={13} aria-label="Completed" />
+                              ) : (
+                                <CircleAlert size={13} aria-label="Preview" />
+                              )}
+                            </span>
+                            <ChevronRight size={12} className="detail-chevron tool-row-chevron" aria-hidden="true" />
+                          </span>
+                        </summary>
+                        <div className="tool-detail">
+                          {message.compaction_preview_status === "completed" && (
+                            <p className="tool-detail-note">
+                              The harness uses this summary for subsequent model calls.
+                            </p>
+                          )}
+                          <pre>{message.compaction_preview}</pre>
+                        </div>
+                      </details>,
+                    );
+                  }
+                  for (const [index, call] of (message.tool_calls ?? []).entries()) {
+                    nodes.push(
+                      <ToolRow
+                        key={`${message.id}-call-${call.id}-${index}`}
+                        call={call}
+                        result={resultByCallId.get(call.id)}
+                        skipped={false}
+                        live={Boolean(run)}
+                      />,
+                    );
+                  }
+                  for (const [index, call] of (message.skipped_tool_calls ?? []).entries()) {
+                    nodes.push(
+                      <ToolRow
+                        key={`${message.id}-skipped-${call.id}-${index}`}
+                        call={call}
+                        result={resultByCallId.get(call.id)}
+                        skipped
+                        live={Boolean(run)}
+                      />,
+                    );
+                  }
+                  return nodes;
+                })}
+              {run?.thinking ? (
+                <ThinkingTrace text={run.thinking} live />
+              ) : (
+                run &&
+                (run.phase !== "tool" || !entries.length) && (
+                  <div className="live-activity" role="status">
+                    <span className="activity-orb" aria-hidden="true" />
+                    <span>
+                      {run.phase === "compacting"
+                        ? "Compacting context"
+                        : run.phase === "tool"
+                          ? "Exploring workspace"
+                          : run.phase === "streaming"
+                            ? "Writing response"
+                            : "Waiting for model"}
                     </span>
-                    <span className="tool-outcome">
-                      {message.compaction_preview_status === "completed" ? <Check size={13} /> : <CircleAlert size={13} />}
-                    </span>
-                    <ChevronRight size={12} className="detail-chevron" />
-                  </summary>
-                  <div className="tool-detail">
-                    {message.compaction_preview_status === "completed" && (
-                      <p>The harness uses this summary for subsequent model calls.</p>
-                    )}
-                    <pre>{message.compaction_preview}</pre>
+                    <span className="animated-dots">…</span>
                   </div>
-                </details>
+                )
               )}
-            </div>,
-            message === firstToolMessage && (
-              <ToolActivity key="activity" entries={entries} live={Boolean(run)} />
-            ),
-          ])}
-        {run?.thinking ? <ThinkingTrace text={run.thinking} live /> : run && (run.phase !== "tool" || !entries.length) && (
-          <div className="live-activity" role="status">
-            <span className="activity-orb" />
-            {run.phase === "compacting"
-              ? "Compacting"
-              : run.phase === "tool"
-              ? "Exploring your workspace"
-              : run.phase === "streaming"
-                ? "Writing a response"
-                : "Waiting for model"}
-            <span className="animated-dots">…</span>
+              {answer?.thinking && <ThinkingTrace text={answer.thinking} />}
+            </div>
           </div>
         )}
-            {answer?.thinking && <ThinkingTrace text={answer.thinking}/>}
-          </div>
-        </div>}
-        {answer && <div className="response-text final-response"><Markdown source={answer.content}/></div>}
+        {answer && <div className="response-text final-response"><Markdown source={answer.content} /></div>}
         {!run && !compaction && (
           <div className="turn-footer">
             {(timedOut || budget || failed) && (
@@ -312,15 +654,16 @@ function AssistantTurn({
     </section>
   );
 }
+
 function ThinkingTrace({ text, live = false }: { text: string; live?: boolean }) {
   return (
     <details className="thinking-trace" open={live}>
       <summary>
-        <ChevronRight size={13} className="thinking-chevron" aria-hidden="true" />
         {live && <span className="activity-orb" aria-hidden="true" />}
-        <span>{live ? "Thinking…" : "Reasoning"}</span>
+        <span>{live ? "Thinking" : "Thought"}</span>
+        <ChevronRight size={12} className="thinking-chevron" aria-hidden="true" />
       </summary>
-      <p>{text}</p>
+      <p className="thinking-body">{text}</p>
     </details>
   );
 }

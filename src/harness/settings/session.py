@@ -60,11 +60,12 @@ class SessionSettings(BaseModel):
     compaction_threshold_ratio: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
     tail_preservation_ratio: float | None = Field(default=None, ge=0, lt=1, allow_inf_nan=False)
     max_tool_output_chars: int | None = Field(default=None, ge=256)
+    hot_tail_messages: int | None = Field(default=None, ge=0)
 
     @field_validator(
         "agent", "disabled_tools", "tool_approval", "provider", "model",
         "context_window", "max_output_tokens", "compaction_threshold_ratio", "tail_preservation_ratio",
-        "max_tool_output_chars",
+        "max_tool_output_chars", "hot_tail_messages",
         mode="before",
     )
     @classmethod
@@ -99,6 +100,7 @@ class SessionSettings(BaseModel):
             "compaction_threshold_ratio",
             "tail_preservation_ratio",
             "max_tool_output_chars",
+            "hot_tail_messages",
         ):
             if key in override:
                 data[key] = override[key]

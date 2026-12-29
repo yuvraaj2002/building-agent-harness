@@ -37,6 +37,7 @@ def test_missing_settings_are_defaults_without_creating_data(storage):
     assert settings.tool_approval.mode == "never"
     assert settings.agent == AgentSettings()
     assert settings.max_tool_output_chars == 12_000
+    assert settings.hot_tail_messages == 8
     assert not transcripts.data_root.exists()
 
 
@@ -308,6 +309,9 @@ def test_settings_api_validation_and_persistence(tmp_path, sample_workspace):
             {"max_tool_output_chars": -1}, {"max_tool_output_chars": True},
             {"max_tool_output_chars": 256.0}, {"max_tool_output_chars": "256"},
             {"max_tool_output_chars": None},
+            {"hot_tail_messages": -1}, {"hot_tail_messages": True},
+            {"hot_tail_messages": 2.0}, {"hot_tail_messages": "8"},
+            {"hot_tail_messages": None},
         ):
             assert client.put(url, json=payload).status_code == 422
         policy = {"disabled_tools": ["git_log", "apply_patch", "git_log"],
@@ -315,7 +319,8 @@ def test_settings_api_validation_and_persistence(tmp_path, sample_workspace):
                   "agent": {"max_steps": 17, "max_run_seconds": 45.5},
                   "compaction_threshold_ratio": 0.72,
                   "tail_preservation_ratio": 0.15,
-                  "max_tool_output_chars": 4096}
+                  "max_tool_output_chars": 4096,
+                  "hot_tail_messages": 4}
         stored = {**policy, "disabled_tools": ["apply_patch", "git_log"],
                   "tool_approval": {"mode": "selected", "tools": ["git_diff"]}}
         assert client.put(url, json=policy, headers={"origin": "https://example.com"}).status_code == 403

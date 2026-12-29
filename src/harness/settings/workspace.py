@@ -65,6 +65,9 @@ class WorkspaceSettings(BaseModel):
     max_tool_output_chars: int = Field(
         default=context_config.MAX_TOOL_OUTPUT_CHARS, ge=256,
     )
+    hot_tail_messages: int = Field(
+        default=context_config.HOT_TAIL_MESSAGES, ge=0,
+    )
 
     @field_validator("disabled_tools")
     @classmethod

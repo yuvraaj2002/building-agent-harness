@@ -71,27 +71,37 @@ We separate **two distinct budgets**:
 - **Problem:** A single giant tool output (e.g., 100k chars from `run_command` or `read_file`) used to enter `session.messages` raw, risking an immediate `context_length_exceeded` error on the very next model call before compaction could even run.
 - **Solution:**
   - Shared `MAX_TOOL_OUTPUT_CHARS = 12_000` constant and `cap_tool_output(...)` helper used by both `AgentRuntime` (live execution) and `ContextManager` (compaction prompts).
-  - In `AgentRuntime.advance()` -> `append_tool_result()`, if `len(content) > max_tool_output_chars`, the full raw output is offloaded to `<session_dir>/tool_outputs/<safe_tool_call_id>.txt` (outside the workspace repo) and the message stored in `session.messages` keeps the **head + tail** preview (`6,000 + 6,000` chars) with a placeholder showing omitted char count, total line count, and the offloaded file path.
-- **Code:** `src/harness/memory/context_config.py`, `src/harness/memory/context_manager.py`, `src/harness/runtime.py`, `src/harness/api/runtime_factory.py`, `src/harness/api/services/session_execution.py`
+  - In `AgentRuntime.advance()` -> `append_tool_result()`, if `len(content) > max_tool_output_chars`, the full raw output is offloaded to `<session_dir>/tool_outputs/<safe_tool_call_id>.txt` (outside the workspace repo) and the message stored in `session.messages` keeps the **head + tail** preview (`6,000 + 6,000` chars by default) with a placeholder showing omitted char count, total line count, and the offloaded file path.
+  - Exposed `max_tool_output_chars` (`>= 256`, default `12_000`) in `WorkspaceSettings`, `SessionSettings` (with workspace inheritance & override), `GET`/`PUT` APIs, `build_runtime_for_session`, and the Settings UI (`WorkspaceSettingsPanel.tsx`).
+- **Code:** `src/harness/memory/context_config.py`, `src/harness/memory/context_manager.py`, `src/harness/runtime.py`, `src/harness/settings/workspace.py`, `src/harness/settings/session.py`, `src/harness/api/runtime_factory.py`, `src/harness/api/services/session_execution.py`, `ui/src/components/WorkspaceSettingsPanel.tsx`
 - **Post takeaway:** *Why capping tool outputs at execution time (head + tail inline, full log offloaded to disk) protects both live turns and compaction calls with zero data loss.*
+
+### 7. Stale Observation Masking (Pre-Compaction Pruning)
+- **Problem:** Even after capping individual tool outputs at `12,000` chars, accumulated tool results still dominate prompt tokens and trigger expensive LLM compaction calls earlier than necessary.
+- **Solution:**
+  - Added `HOT_TAIL_MESSAGES = 8` and `MIN_MASKABLE_TOOL_OUTPUT_CHARS = 200` in `context_config.py`.
+  - Implemented non-destructive `mask_stale_tool_outputs(messages, hot_tail_messages=..., min_chars=...)` in `context_manager.py`:
+    - Keeps `session.messages` on disk and compaction's `tail` untouched so UI transcripts and compaction summaries preserve full history.
+    - Masks only `RoleEnum.TOOL` messages in the model-facing `history` when they fall **outside the moving hot tail** (`i < len(messages) - hot_tail_messages`), **have already been consumed by an assistant message** (`i < last_assistant_idx`), and meet `len(content) >= min_chars`.
+    - Replaces them with a compact one-line placeholder (`[Stale tool output omitted: <tool> (<lines> lines, <chars> chars)]`) while preserving any `full output saved to: <path>` reference from offloaded outputs.
+  - Wired `hot_tail_messages` into `AgentRuntime._model_input()` (applied before inserting `system_context`, so `_measure_context()` counts the lean masked prompt and delays compaction).
+  - Exposed `hot_tail_messages` (`int >= 0`, default `8`) in `WorkspaceSettings`, `SessionSettings` (with workspace inheritance & override), `GET`/`PUT` APIs, `runtime_factory.py`, and the Settings UI (`WorkspaceSettingsPanel.tsx`).
+- **Code:** `src/harness/memory/context_config.py`, `src/harness/memory/context_manager.py`, `src/harness/runtime.py`, `src/harness/settings/workspace.py`, `src/harness/settings/session.py`, `src/harness/api/runtime_factory.py`, `ui/src/api/types.ts`, `ui/src/components/WorkspaceSettingsPanel.tsx`
+- **Post takeaway:** *Offload huge outputs at execution time, mask old consumed outputs outside a moving hot tail at prompt-build time, and keep the raw transcript immutable — compaction becomes the last resort instead of the first.*
 
 ---
 
 ## Yet To Implement (Roadmap)
 
-### Priority 1 (Current Focus): Stale Observation Masking (Pre-Compaction Pruning)
-- **Why:** Tool outputs make up 70–90% of prompt tokens, yet most are only needed for 1–2 turns.
-- **Planned Design:** Replace older tool results (outside the recent raw tail) with compact placeholders like `[omitted: read_file(src/app.py), 420 lines]` when assembling the prompt, delaying expensive LLM compaction calls.
-
-### Priority 3: Chunked / Rolling Compaction Fallback
+### Priority 1 (Current Focus): Chunked / Rolling Compaction Fallback
 - **Why:** If only 1 safe breakpoint exists after a long tool-call chain and the prefix `[0..cut]` still exceeds `context_window - max_output_tokens - compaction_prompt`, a single compaction call would fail.
 - **Planned Design:** Split oversized prefixes into budget-fitting chunks and update the summary sequentially (rolling summarization).
 
-### Priority 4: Stale File-Read Deduplication
+### Priority 2: Stale File-Read Deduplication
 - **Why:** Agents often `read_file` the same file multiple times across a session.
 - **Planned Design:** If the same file/range is read again later without modification (or superseded by a newer read), mask/collapse the older read in working context.
 
-### Priority 5: Structured Markdown Compaction Quality & Verification
+### Priority 3: Structured Markdown Compaction Quality & Verification
 - **Why:** Compaction summaries must reliably preserve active goals, modified files, key decisions, constraints, and exact errors without drifting.
 - **Planned Design:** Audit and refine `src/harness/prompts/context_compaction_prompt.py` and add evaluation/verification tests for multi-compaction continuity.
 

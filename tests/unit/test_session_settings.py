@@ -81,6 +81,9 @@ def test_session_settings_do_not_change_workspace_or_other_session(client, tmp_p
     {"max_tool_output_chars": None}, {"max_tool_output_chars": 255},
     {"max_tool_output_chars": 0}, {"max_tool_output_chars": True},
     {"max_tool_output_chars": 256.0}, {"max_tool_output_chars": "256"},
+    {"hot_tail_messages": None}, {"hot_tail_messages": -1},
+    {"hot_tail_messages": True}, {"hot_tail_messages": 2.0},
+    {"hot_tail_messages": "4"},
 ])
 def test_invalid_settings_rejected(client, tmp_path, value):
     _, sid = setup_session(client, tmp_path)
@@ -378,3 +381,29 @@ def test_session_max_tool_output_chars_inherit_and_override(client, tmp_path):
     reset = client.get(session_url).json()
     assert reset["overrides"] == {}
     assert reset["effective"]["max_tool_output_chars"] == 4000
+
+
+def test_session_hot_tail_messages_inherit_and_override(client, tmp_path):
+    workspace_id, sid = setup_session(client, tmp_path)
+    workspace_url = f"/workspaces/{workspace_id}/settings"
+    session_url = f"/sessions/{sid}/settings"
+
+    assert client.put(workspace_url, json={"hot_tail_messages": 6}).status_code == 200
+
+    initial = client.get(session_url).json()
+    assert initial["overrides"] == {}
+    assert initial["effective"]["hot_tail_messages"] == 6
+
+    # Override with exact minimum boundary (0).
+    put_override = client.put(session_url, json={"hot_tail_messages": 0})
+    assert put_override.status_code == 200
+    assert put_override.json() == {"hot_tail_messages": 0}
+    after_override = client.get(session_url).json()
+    assert after_override["overrides"] == {"hot_tail_messages": 0}
+    assert after_override["effective"]["hot_tail_messages"] == 0
+
+    # Clearing overrides restores workspace inheritance.
+    assert client.put(session_url, json={}).json() == {}
+    reset = client.get(session_url).json()
+    assert reset["overrides"] == {}
+    assert reset["effective"]["hot_tail_messages"] == 6

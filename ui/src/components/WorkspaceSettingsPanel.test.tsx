@@ -86,6 +86,7 @@ it("displays, validates, resets, and saves compaction ratios in workspace settin
     compaction_threshold_ratio: 0.75,
     tail_preservation_ratio: 0.15,
     max_tool_output_chars: 12000,
+    hot_tail_messages: 8,
   }));
 });
 
@@ -137,6 +138,7 @@ it("displays, validates, resets, and saves max_tool_output_chars in workspace se
     compaction_threshold_ratio: 0.8,
     tail_preservation_ratio: 0.2,
     max_tool_output_chars: 24000,
+    hot_tail_messages: 8,
   }));
 });
 
@@ -156,5 +158,88 @@ it("allows overriding max_tool_output_chars in session settings", async () => {
     model: "example",
     agent: { max_steps: 5 },
     max_tool_output_chars: 4096,
+  }));
+});
+
+it("displays, validates, resets, and saves hot_tail_messages in workspace settings", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" onRegister={onRegister} />);
+  const hotTail = await screen.findByRole("textbox", { name: "Hot tail messages" }) as HTMLInputElement;
+  expect(hotTail.value).toBe("8");
+  expect(screen.getByText("msgs")).toBeTruthy();
+  expect(screen.getByText("Recent messages kept unmasked before older tool outputs are pruned")).toBeTruthy();
+
+  const saveButton = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+  const resetButton = screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
+
+  for (const invalidValue of ["-1", "2.5", "4.0", "abc", ""]) {
+    fireEvent.change(hotTail, { target: { value: invalidValue } });
+    expect(hotTail.getAttribute("aria-invalid")).toBe("true");
+    expect(saveButton.disabled).toBe(true);
+    expect(resetButton.disabled).toBe(false);
+  }
+
+  fireEvent.click(resetButton);
+  expect(hotTail.value).toBe("8");
+  expect(hotTail.getAttribute("aria-invalid")).toBe("false");
+  expect(saveButton.disabled).toBe(true);
+
+  fireEvent.change(hotTail, { target: { value: "0" } });
+  expect(hotTail.getAttribute("aria-invalid")).toBe("false");
+  expect(saveButton.disabled).toBe(false);
+
+  fireEvent.change(hotTail, { target: { value: "12" } });
+  expect(saveButton.disabled).toBe(false);
+  fireEvent.click(saveButton);
+
+  await waitFor(() => expect(saveWorkspaceSettings).toHaveBeenCalledWith("w", {
+    agent: { max_steps: 20, max_run_seconds: 120 },
+    disabled_tools: [],
+    tool_approval: { mode: "never", tools: [] },
+    compaction_threshold_ratio: 0.8,
+    tail_preservation_ratio: 0.2,
+    max_tool_output_chars: 12000,
+    hot_tail_messages: 12,
+  }));
+});
+
+it("allows overriding and inheriting hot_tail_messages in session settings", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" onRegister={onRegister} />);
+  const overrideHotTail = await screen.findByRole("checkbox", { name: "Override hot_tail_messages" });
+  const hotTail = screen.getByRole("textbox", { name: "Hot tail messages" }) as HTMLInputElement;
+  expect(hotTail.disabled).toBe(true);
+
+  fireEvent.click(overrideHotTail);
+  expect(hotTail.disabled).toBe(false);
+  fireEvent.change(hotTail, { target: { value: "4" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+  await waitFor(() => expect(saveSessionSettings).toHaveBeenCalledWith("s", {
+    provider: "ollama",
+    model: "example",
+    agent: { max_steps: 5 },
+    hot_tail_messages: 4,
+  }));
+
+  cleanup();
+  vi.mocked(getSessionSettings).mockResolvedValue({
+    overrides: { provider: "ollama", model: "example", agent: { max_steps: 5 }, hot_tail_messages: 4 },
+    effective: { ...defaults, agent: { ...defaults.agent, max_steps: 5 }, hot_tail_messages: 4 },
+  });
+
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" onRegister={onRegister} />);
+  const restoreHotTail = await screen.findByRole("checkbox", { name: "Override hot_tail_messages" });
+  const overriddenInput = screen.getByRole("textbox", { name: "Hot tail messages" }) as HTMLInputElement;
+  expect(overriddenInput.value).toBe("4");
+
+  fireEvent.click(restoreHotTail);
+  expect(overriddenInput.value).toBe("8");
+  expect(overriddenInput.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+  await waitFor(() => expect(saveSessionSettings).toHaveBeenLastCalledWith("s", {
+    provider: "ollama",
+    model: "example",
+    agent: { max_steps: 5 },
   }));
 });

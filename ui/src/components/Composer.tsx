@@ -651,16 +651,7 @@ export function Composer({
           }}
         />
         <div className="composer-toolbar">
-          <div className="composer-actions">
-            {onContextClick && (
-              <button type="button" className="composer-context-meter" onClick={onContextClick}
-                title={contextTitle} aria-label={contextTitle}>
-                <span className="context-ring" data-level={!context ? "unknown" : context.occupancy_percent >= 90 ? "critical" : context.occupancy_percent >= 75 ? "warning" : "ok"}
-                  style={{ "--context-progress": `${context ? Math.max(0, Math.min(100, context.occupancy_percent)) : 0}%` } as React.CSSProperties}
-                  aria-hidden="true" />
-                <span>{context ? `${Math.round(context.occupancy_percent)}%` : "Context"}</span>
-              </button>
-            )}
+          <div className="composer-toolbar-left">
             {onModelClick ? (
               <span className="composer-model-picker">
                 <button type="button" className="composer-model" onClick={onModelClick} title="Change model" aria-expanded={modelPickerOpen}>
@@ -674,6 +665,17 @@ export function Composer({
               </span>
             ) : (
               <span className="model-current" title={model}>{modelLabel}</span>
+            )}
+          </div>
+          <div className="composer-actions">
+            {onContextClick && (
+              <button type="button" className="composer-context-meter" onClick={onContextClick}
+                title={contextTitle} aria-label={contextTitle}>
+                <span className="context-ring" data-level={!context ? "unknown" : context.occupancy_percent >= 90 ? "critical" : context.occupancy_percent >= 75 ? "warning" : "ok"}
+                  style={{ "--context-progress": `${context ? Math.max(0, Math.min(100, context.occupancy_percent)) : 0}%` } as React.CSSProperties}
+                  aria-hidden="true" />
+                <span>{context ? `${Math.round(context.occupancy_percent)}%` : "Context"}</span>
+              </button>
             )}
             {busy && onDisconnect && (
               <button
