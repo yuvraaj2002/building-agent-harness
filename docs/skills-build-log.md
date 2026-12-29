@@ -100,13 +100,20 @@ Production harnesses solve this with **3-Level Progressive Disclosure**:
   - **UI:** `Conversation.tsx` renders `load_skill` calls inline as `Loaded skill <name>` or `Loaded resource <resource_path>`.
 - **Code:** `src/harness/tools/load_skill.py`, `src/harness/skills/skills_config.py`, `src/harness/skills/registry.py`, `src/harness/runtime.py`, `src/harness/api/runtime_factory.py`, `ui/src/components/Conversation.tsx`
 
+### 7. Skill Registry Caching & `mtime_ns` Invalidation (`SkillRegistry.discover_skills`)
+- **Problem:** `SkillRegistry().discover_skills(...)` walked 6 directory trees and ran `yaml.safe_load` / `validate_metadata` on every `GET /skills` call and every turn start.
+- **Solution:**
+  - Added a thread-safe (`threading.Lock`) module-level cache shared across fresh `SkillRegistry()` instances, keyed by `(canonical_root, scope, source)` so changing `skill_sources` reuses cached per-source entries without duplicate cache keys or re-parses.
+  - Builds a lightweight deterministic fingerprint per source directory (`exists`, `st_mtime_ns`, and sorted `(child_name, st_mtime_ns, st_size)` for direct child `SKILL.md` files), preserving the `is_relative_to(root)` symlink escape check before trusting or caching any directory.
+  - Returns a fresh `dict` on every call so caller mutations cannot corrupt cached entries; exposes `SkillRegistry.clear_cache()` for tests.
+- **Code:** `src/harness/skills/registry.py`, `tests/unit/test_skill_discovery.py`
+
 ---
 
 ## Yet To Implement (Production-Grade Roadmap)
 
-### Priority 1 (Current Focus): Skill Registry Caching & Mtime Invalidation
-- **Why:** Currently `SkillRegistry().discover_skills(...)` walks 6 directory trees and runs `yaml.safe_load` on every `GET /skills` call and every turn start.
-- **Planned Design:** Add a lightweight in-memory cache keyed by `(canonical_workspace_or_none, canonical_home)` tracking directory/file `mtime_ns` so unchanged skill trees resolve in sub-millisecond time while edits, additions, or deletions reflect immediately.
+### Priority 1 (Implemented): Skill Registry Caching & Mtime Invalidation
+- Moved to **Implemented So Far (#7)** above.
 
 ### Priority 2: Per-Workspace / Session `disabled_skills` Policy
 - **Why:** Teams may want to disable specific individual skills in a workspace or session (mirroring `disabled_tools`) without disabling an entire ecosystem source.

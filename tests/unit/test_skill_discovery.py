@@ -307,3 +307,136 @@ def test_multiple_selected_skills_are_loaded_in_order(tmp_path: Path, monkeypatc
     assert "Instructions for third" not in messages[0].content
     with pytest.raises(ToolError, match="at most three"):
         build_runtime_for_session(session, skill_names=["first", "second", "third", "fourth"])
+
+
+def test_discover_skills_reuses_cache_across_instances(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    skill_dir = workspace / ".agents" / "skills" / "alpha"
+    home.mkdir()
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: alpha\ndescription: Alpha skill.\n---\nInstructions.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(Path, "home", lambda: home)
+    SkillRegistry.clear_cache()
+
+    scan_calls = 0
+    original_scan = SkillRegistry._scan_directory
+
+    def counting_scan(self: SkillRegistry, root: Path, **kwargs: object) -> dict[str, Skill]:
+        nonlocal scan_calls
+        scan_calls += 1
+        return original_scan(self, root, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(SkillRegistry, "_scan_directory", counting_scan)
+
+    first = SkillRegistry().discover_skills(workspace)
+    assert set(first) == {"alpha"}
+    assert scan_calls == 1
+
+    # Fresh SkillRegistry instance should hit the shared cache without re-scanning.
+    second = SkillRegistry().discover_skills(workspace)
+    assert second == first
+    assert scan_calls == 1
+
+
+def test_discover_skills_cache_invalidates_on_modify_add_delete_and_new_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import shutil
+
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    SkillRegistry.clear_cache()
+
+    # Initially no skills/ directory exists.
+    assert SkillRegistry().discover_skills(workspace) == {}
+
+    # Creating a previously missing skills/ directory invalidates the cached empty entry.
+    alpha_dir = workspace / ".agents" / "skills" / "alpha"
+    alpha_dir.mkdir(parents=True)
+    alpha_file = alpha_dir / "SKILL.md"
+    alpha_file.write_text(
+        "---\nname: alpha\ndescription: Version 1.\n---\nBody 1.\n",
+        encoding="utf-8",
+    )
+    skills = SkillRegistry().discover_skills(workspace)
+    assert skills["alpha"].description == "Version 1."
+
+    # Modifying SKILL.md invalidates the cache immediately.
+    alpha_file.write_text(
+        "---\nname: alpha\ndescription: Version 2.\n---\nBody 2.\n",
+        encoding="utf-8",
+    )
+    st = alpha_file.stat()
+    os.utime(alpha_file, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    skills = SkillRegistry().discover_skills(workspace)
+    assert skills["alpha"].description == "Version 2."
+
+    # Adding a new skill folder invalidates the cache immediately.
+    beta_dir = workspace / ".agents" / "skills" / "beta"
+    beta_dir.mkdir(parents=True)
+    (beta_dir / "SKILL.md").write_text(
+        "---\nname: beta\ndescription: Beta.\n---\nBeta body.\n",
+        encoding="utf-8",
+    )
+    assert set(SkillRegistry().discover_skills(workspace)) == {"alpha", "beta"}
+
+    # Deleting a skill folder invalidates the cache immediately.
+    shutil.rmtree(beta_dir)
+    assert set(SkillRegistry().discover_skills(workspace)) == {"alpha"}
+
+
+def test_discover_skills_source_filtering_reuses_per_source_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from harness.enums import SkillSource
+
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    SkillRegistry.clear_cache()
+
+    for folder, desc in ((".agents", "from-agents"), (".claude", "from-claude")):
+        d = workspace / folder / "skills" / "shared"
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(
+            f"---\nname: shared\ndescription: {desc}\n---\nBody.\n",
+            encoding="utf-8",
+        )
+
+    scan_calls = 0
+    original_scan = SkillRegistry._scan_directory
+
+    def counting_scan(self: SkillRegistry, root: Path, **kwargs: object) -> dict[str, Skill]:
+        nonlocal scan_calls
+        scan_calls += 1
+        return original_scan(self, root, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(SkillRegistry, "_scan_directory", counting_scan)
+
+    # Warm all sources once.
+    all_skills = SkillRegistry().discover_skills(workspace)
+    assert all_skills["shared"].description == "from-agents"
+    assert scan_calls == 2
+
+    # Filtering to CLAUDE only reuses the cached .claude entry with zero new scans.
+    claude_only = SkillRegistry().discover_skills(workspace, sources=[SkillSource.CLAUDE])
+    assert claude_only["shared"].description == "from-claude"
+    assert scan_calls == 2
+
+    # Mutating the returned dict must not corrupt the cache.
+    claude_only.clear()
+    after_mutation = SkillRegistry().discover_skills(workspace, sources=[SkillSource.CLAUDE])
+    assert after_mutation["shared"].description == "from-claude"
+    assert scan_calls == 2

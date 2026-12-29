@@ -3,6 +3,7 @@
 from collections.abc import Collection
 from pathlib import Path
 import logging
+import threading
 from typing import cast
 
 import yaml
@@ -17,10 +18,43 @@ CLAUDE_FRONTMATTER_FIELDS = frozenset({
 })
 logger = logging.getLogger(__name__)
 
+_CacheKey = tuple[Path, SkillScope, SkillSource]
+_DirFingerprint = tuple[bool, int | None, tuple[tuple[str, int | None, int | None], ...]]
+
+_SKILL_CACHE_LOCK = threading.Lock()
+_SKILL_CACHE: dict[_CacheKey, tuple[_DirFingerprint, dict[str, Skill]]] = {}
+
+
+def _source_fingerprint(directory: Path | None) -> _DirFingerprint:
+    """Build a cheap deterministic fingerprint for one skills source directory."""
+    if directory is None:
+        return (False, None, ())
+    try:
+        dir_stat = directory.stat()
+        entries: list[tuple[str, int | None, int | None]] = []
+        for child in directory.iterdir():
+            skill_file = child / "SKILL.md"
+            try:
+                st = skill_file.stat()
+            except OSError:
+                entries.append((child.name, None, None))
+            else:
+                entries.append((child.name, st.st_mtime_ns, st.st_size))
+    except OSError:
+        return (False, None, ())
+    entries.sort()
+    return (True, dir_stat.st_mtime_ns, tuple(entries))
+
 
 class SkillRegistry:
     def __init__(self) -> None:
         self._skills: dict[str, Skill] = {}
+
+    @classmethod
+    def clear_cache(cls) -> None:
+        """Clear the shared module-level skill discovery cache."""
+        with _SKILL_CACHE_LOCK:
+            _SKILL_CACHE.clear()
 
     def discover_skills(
         self,
@@ -45,14 +79,29 @@ class SkillRegistry:
                 if allowed_sources is not None and source not in allowed_sources:
                     continue
                 directory = root / folder / "skills"
-                if not directory.exists():
-                    continue
-                if not directory.resolve(strict=True).is_relative_to(root):
-                    label = "project root" if scope == "workspace" else "user home"
-                    raise ValueError(f"skills directory escapes the {label}")
-                for name, skill in self._scan_directory(
-                    directory, scope=scope, source=source, skip_invalid=True,
-                ).items():
+                resolved_dir: Path | None = None
+                if directory.exists():
+                    resolved_dir = directory.resolve(strict=True)
+                    if not resolved_dir.is_relative_to(root):
+                        label = "project root" if scope == "workspace" else "user home"
+                        raise ValueError(f"skills directory escapes the {label}")
+                fingerprint = _source_fingerprint(resolved_dir)
+                cache_key: _CacheKey = (root, scope, source)
+                with _SKILL_CACHE_LOCK:
+                    cached = _SKILL_CACHE.get(cache_key)
+                if cached is not None and cached[0] == fingerprint:
+                    source_skills = cached[1]
+                else:
+                    source_skills = (
+                        self._scan_directory(
+                            resolved_dir, scope=scope, source=source, skip_invalid=True,
+                        )
+                        if resolved_dir is not None and fingerprint[0]
+                        else {}
+                    )
+                    with _SKILL_CACHE_LOCK:
+                        _SKILL_CACHE[cache_key] = (fingerprint, source_skills)
+                for name, skill in source_skills.items():
                     skills.setdefault(name, skill)
         self._skills = skills
         return skills
