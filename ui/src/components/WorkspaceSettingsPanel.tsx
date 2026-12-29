@@ -7,7 +7,26 @@ import { ApiError, getWorkspaceSettings, registerWorkspace, saveWorkspaceSetting
 import type { WorkspaceSettings, SessionSettings, SkillSource } from "../api/types";
 import { BUILTIN_TOOL_NAMES } from "../config";
 
+export type WorkspaceSettingsSection = "limits" | "context" | "tools" | "skills";
+
 type ApprovalMode = WorkspaceSettings["tool_approval"]["mode"];
+
+const SETTINGS_SECTIONS: ReadonlyArray<{
+  id: WorkspaceSettingsSection;
+  label: string;
+  icon: typeof Gauge;
+  keys: readonly string[];
+}> = [
+  { id: "limits", label: "Run Limits", icon: Gauge, keys: ["max_steps", "max_run_seconds"] },
+  {
+    id: "context",
+    label: "Context & Compaction",
+    icon: SlidersHorizontal,
+    keys: ["compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages"],
+  },
+  { id: "tools", label: "Tools & Approvals", icon: ShieldCheck, keys: ["tool_approval", "disabled_tools"] },
+  { id: "skills", label: "Skills", icon: Sparkles, keys: ["skill_sources"] },
+];
 
 const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8;
 const DEFAULT_TAIL_PRESERVATION_RATIO = 0.2;
@@ -35,13 +54,25 @@ function sameTools(a: string[], b: string[]) {
   return a.length === b.length && a.every(name => b.includes(name));
 }
 
-export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister, sessionId, running = false }: {
+export function WorkspaceSettingsPanel({
+  workspacePath,
+  workspaceId,
+  onRegister,
+  sessionId,
+  running = false,
+  section,
+  initialSection = "limits",
+}: {
   workspacePath: string;
   sessionId?: string;
   running?: boolean;
   workspaceId?: string;
   onRegister: (path: string, id: string) => void;
+  section?: WorkspaceSettingsSection;
+  initialSection?: WorkspaceSettingsSection;
 }) {
+  const [activeSection, setActiveSection] = useState<WorkspaceSettingsSection>(section ?? initialSection);
+  const currentSection = section ?? activeSection;
   const [defaults, setDefaults] = useState<WorkspaceSettings | null>(null);
   const [overrides, setOverrides] = useState<SessionSettings>({});
   const [overrideKeys, setOverrideKeys] = useState<string[]>([]);
@@ -319,22 +350,63 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
   return (
     <section className="workspace-settings-content">
       <form className="workspace-settings-form" onSubmit={save} onChange={() => setNotice("")}>
-        <div className="workspace-settings-scroll">
-          {running && (
-            <div role="status" className="workspace-banner" data-tone="warning">
-              <AlertCircle size={15} aria-hidden="true" />
-              <span>Wait for the current run to finish before saving session settings.</span>
-            </div>
-          )}
-          {sessionId && (
-            <div className="workspace-banner" data-tone="info">
-              <Layers size={15} aria-hidden="true" />
-              <span>Session settings override workspace defaults. Toggle any override off and save to restore inheritance.</span>
-            </div>
+        <div className="workspace-settings-body">
+          {!section && (
+            <nav className="workspace-settings-nav" aria-label="Settings sections">
+              <div className="workspace-settings-tablist" role="tablist" aria-label="Settings sections">
+                {SETTINGS_SECTIONS.map(({ id, label, icon: Icon, keys }) => {
+                  const isActive = currentSection === id;
+                  const hasOverride = Boolean(sessionId) && keys.some(key => overrideKeys.includes(key));
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      id={`workspace-tab-${id}`}
+                      aria-selected={isActive}
+                      aria-controls={`workspace-panel-${id}`}
+                      className="workspace-settings-nav-item"
+                      data-active={isActive || undefined}
+                      onClick={() => setActiveSection(id)}
+                    >
+                      <Icon size={15} className="workspace-settings-nav-icon" aria-hidden="true" />
+                      <span className="workspace-settings-nav-label">{label}</span>
+                      {hasOverride && (
+                        <span
+                          className="workspace-settings-nav-dot"
+                          aria-hidden="true"
+                          title="Has session override"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
           )}
 
-          {/* Section 1: Run Limits */}
-          <section className="workspace-settings-section" aria-labelledby="run-limits-heading">
+          <div
+            className="workspace-settings-scroll"
+            role={section ? undefined : "tabpanel"}
+            id={section ? undefined : `workspace-panel-${currentSection}`}
+            aria-labelledby={section ? undefined : `workspace-tab-${currentSection}`}
+          >
+            {running && (
+              <div role="status" className="workspace-banner" data-tone="warning">
+                <AlertCircle size={15} aria-hidden="true" />
+                <span>Wait for the current run to finish before saving session settings.</span>
+              </div>
+            )}
+            {sessionId && (
+              <div className="workspace-banner" data-tone="info">
+                <Layers size={15} aria-hidden="true" />
+                <span>Session settings override workspace defaults. Toggle any override off and save to restore inheritance.</span>
+              </div>
+            )}
+
+            {/* Section 1: Run Limits */}
+            {currentSection === "limits" && (
+              <section className="workspace-settings-section" aria-labelledby="run-limits-heading">
             <div className="workspace-section-header">
               <div className="workspace-section-title">
                 <span className="workspace-section-icon" aria-hidden="true"><Gauge size={15} /></span>
@@ -404,8 +476,10 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
               </div>
             </div>
           </section>
+            )}
 
           {/* Section 2: Context & Compaction */}
+          {currentSection === "context" && (
           <section className="workspace-settings-section" aria-labelledby="context-compaction-heading">
             <div className="workspace-section-header">
               <div className="workspace-section-title">
@@ -595,8 +669,11 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
               </div>
             </div>
           </section>
+          )}
 
-          {/* Section 3: Tool Approvals */}
+          {/* Section 3: Tool Approvals & Permissions */}
+          {currentSection === "tools" && (
+          <>
           <fieldset className="workspace-settings-section workspace-approval-policy" disabled={saving}>
             <div className="workspace-section-header">
               <div className="workspace-section-title">
@@ -719,8 +796,11 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
             </div>
             <p className="workspace-permissions-note">Tool availability also depends on the workspace and connected services.</p>
           </section>
+          </>
+          )}
 
-          {/* Section 5: Skill Discovery */}
+          {/* Section 4: Skill Discovery */}
+          {currentSection === "skills" && (
           <section className="workspace-settings-section" aria-labelledby="skill-discovery-heading">
             <div className="workspace-section-header">
               <div className="workspace-section-title">
@@ -778,6 +858,8 @@ export function WorkspaceSettingsPanel({ workspacePath, workspaceId, onRegister,
             </div>
             <p className="workspace-permissions-note">Precedence: Workspace before User · Agents → Claude → Codex</p>
           </section>
+          )}
+          </div>
         </div>
 
         {/* Sticky Footer Action Bar */}

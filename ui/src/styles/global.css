@@ -571,7 +571,7 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 .composer-model {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   height: 30px;
   padding: 0 8px;
   border-radius: 8px;
@@ -580,8 +580,16 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   font-weight: 500;
 }
 .composer-model:hover { background: var(--hover); color: var(--text); }
-.composer-model > span { max-width: 190px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.model-current { padding-left: 4px; color: var(--muted); font-size: var(--text-caption); }
+.composer-model .model-provider-logo,
+.composer-model .provider-logo-fallback,
+.model-current .model-provider-logo,
+.model-current .provider-logo-fallback {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.composer-model > span { white-space: nowrap; }
+.model-current { display: inline-flex; align-items: center; gap: 6px; padding-left: 4px; color: var(--muted); font-size: var(--text-caption); }
 .send-button { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; }
 .send-button:disabled { background: var(--hover); color: var(--muted); opacity: 1; }
 .steer-button {
@@ -2085,6 +2093,29 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 }
 .workspace-side-pane-search input::placeholder {
   color: var(--muted);
+}
+.workspace-side-pane-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.workspace-side-pane-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.workspace-side-pane-group-label {
+  padding: 2px 12px 2px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.workspace-side-pane-divider {
+  height: 1px;
+  margin: 0 8px;
+  background: var(--line);
 }
 .workspace-side-pane-list {
   display: flex;

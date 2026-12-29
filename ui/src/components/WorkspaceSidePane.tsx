@@ -1,15 +1,30 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Bot, FileText, Maximize2, Minimize2, Search, SquareTerminal, X } from "lucide-react";
+import {
+  Bot,
+  FileText,
+  Gauge,
+  Maximize2,
+  Minimize2,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  SquareTerminal,
+  X,
+} from "lucide-react";
+import type { WorkspaceSettingsSection } from "./WorkspaceSettingsPanel";
 
 interface Props {
   onOpenFiles: () => void;
   onOpenTerminal: () => void;
   onOpenAgents: () => void;
+  onOpenSettings: (section: WorkspaceSettingsSection) => void;
   onClose: () => void;
 }
 
 interface SidePaneAction {
   id: string;
+  group: "workspace" | "session";
   label: string;
   keywords: string;
   icon: typeof FileText;
@@ -20,6 +35,7 @@ export function WorkspaceSidePane({
   onOpenFiles,
   onOpenTerminal,
   onOpenAgents,
+  onOpenSettings,
   onClose,
 }: Props) {
   const [expanded, setExpanded] = useState(false);
@@ -40,6 +56,7 @@ export function WorkspaceSidePane({
     () => [
       {
         id: "files",
+        group: "workspace",
         label: "Open File",
         keywords: "open file files browser editor changes diff",
         icon: FileText,
@@ -50,6 +67,7 @@ export function WorkspaceSidePane({
       },
       {
         id: "terminal",
+        group: "workspace",
         label: "Terminal",
         keywords: "terminal shell console command",
         icon: SquareTerminal,
@@ -60,13 +78,46 @@ export function WorkspaceSidePane({
       },
       {
         id: "agents",
+        group: "workspace",
         label: "Agents",
         keywords: "agents subagents workspace bots",
         icon: Bot,
         onSelect: onOpenAgents,
       },
+      {
+        id: "limits",
+        group: "session",
+        label: "Run Limits",
+        keywords: "run limits max steps time timeout",
+        icon: Gauge,
+        onSelect: () => onOpenSettings("limits"),
+      },
+      {
+        id: "context",
+        group: "session",
+        label: "Context & Compaction",
+        keywords: "context compaction threshold tail output hot",
+        icon: SlidersHorizontal,
+        onSelect: () => onOpenSettings("context"),
+      },
+      {
+        id: "tools",
+        group: "session",
+        label: "Tools & Approvals",
+        keywords: "tools approvals permissions auto run",
+        icon: ShieldCheck,
+        onSelect: () => onOpenSettings("tools"),
+      },
+      {
+        id: "skills",
+        group: "session",
+        label: "Skills",
+        keywords: "skills discovery agents claude codex",
+        icon: Sparkles,
+        onSelect: () => onOpenSettings("skills"),
+      },
     ],
-    [onOpenFiles, onOpenTerminal, onOpenAgents],
+    [onOpenFiles, onOpenTerminal, onOpenAgents, onOpenSettings],
   );
 
   const normalizedQuery = query.trim().toLowerCase();
@@ -78,6 +129,31 @@ export function WorkspaceSidePane({
         action.keywords.includes(normalizedQuery),
     );
   }, [actions, normalizedQuery]);
+
+  const workspaceActions = useMemo(
+    () => filteredActions.filter((action) => action.group === "workspace"),
+    [filteredActions],
+  );
+  const sessionActions = useMemo(
+    () => filteredActions.filter((action) => action.group === "session"),
+    [filteredActions],
+  );
+
+  const renderAction = (action: SidePaneAction) => {
+    const Icon = action.icon;
+    return (
+      <button
+        key={action.id}
+        type="button"
+        role="listitem"
+        className="workspace-side-pane-action"
+        onClick={action.onSelect}
+      >
+        <Icon size={18} aria-hidden="true" />
+        <span>{action.label}</span>
+      </button>
+    );
+  };
 
   return (
     <dialog
@@ -138,23 +214,27 @@ export function WorkspaceSidePane({
           />
         </div>
         {filteredActions.length > 0 ? (
-          <div className="workspace-side-pane-list" role="list">
-            {filteredActions.map((action) => {
-              const Icon = action.icon;
-              return (
-                <button
-                  key={action.id}
-                  type="button"
-                  role="listitem"
-                  className="workspace-side-pane-action"
-                  onClick={action.onSelect}
-                >
-                  <Icon size={18} aria-hidden="true" />
-                  <span>{action.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          normalizedQuery ? (
+            <div className="workspace-side-pane-list" role="list">
+              {filteredActions.map(renderAction)}
+            </div>
+          ) : (
+            <div className="workspace-side-pane-groups">
+              <div className="workspace-side-pane-group">
+                <div className="workspace-side-pane-group-label">Workspace</div>
+                <div className="workspace-side-pane-list" role="list">
+                  {workspaceActions.map(renderAction)}
+                </div>
+              </div>
+              <div className="workspace-side-pane-divider" role="separator" />
+              <div className="workspace-side-pane-group">
+                <div className="workspace-side-pane-group-label">Session</div>
+                <div className="workspace-side-pane-list" role="list">
+                  {sessionActions.map(renderAction)}
+                </div>
+              </div>
+            </div>
+          )
         ) : (
           <p className="workspace-side-pane-empty" role="status">
             No actions match “{query.trim()}”.

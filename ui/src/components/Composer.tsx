@@ -10,7 +10,7 @@ import { SLASH_COMMANDS, type SlashCommandName } from "../lib/commands";
 import type { ContextSnapshot } from "../types";
 import { pathIconSource } from "./pathIconSource";
 import { WorkspacePathIcon } from "./WorkspacePathIcon";
-import { ModelPicker } from "./ModelPicker";
+import { ModelPicker, ProviderLogo } from "./ModelPicker";
 
 const WORKSPACE_SEARCH_DEBOUNCE_MS = 120;
 const MAX_SELECTED_SKILLS = 3;
@@ -692,7 +692,8 @@ export function Composer({
           <div className="composer-toolbar-left">
             {onModelClick ? (
               <span className="composer-model-picker">
-                <button type="button" className="composer-model" onClick={onModelClick} title="Change model" aria-expanded={modelPickerOpen}>
+                <button type="button" className="composer-model" onClick={onModelClick} title={`Change model (${modelLabel})`} aria-expanded={modelPickerOpen}>
+                  {modelProvider && <ProviderLogo provider={modelProvider} />}
                   <span>{modelLabel}</span>
                   <ChevronDown size={13} aria-hidden="true" />
                 </button>
@@ -702,7 +703,10 @@ export function Composer({
                 )}
               </span>
             ) : (
-              <span className="model-current" title={model}>{modelLabel}</span>
+              <span className="model-current" title={model}>
+                {modelProvider && <ProviderLogo provider={modelProvider} />}
+                <span>{modelLabel}</span>
+              </span>
             )}
           </div>
           <div className="composer-actions">

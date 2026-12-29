@@ -43,7 +43,6 @@ interface Props {
   onDelete: (session: Session) => void;
   onDeleteWorkspace: (path: string) => void;
   onWorkspaceSettings: (path: string) => void;
-  onSessionSettings: (session: Session) => void;
   onNewChat: (workspace: string) => void;
   onToggle: (workspace: string) => void;
 }
@@ -75,7 +74,7 @@ function relativeTime(updatedAt: number, now: number) {
 
 export function WorkspaceList({
   sessions, activeSessionId, runs, search, collapsed, deleteDisabled, workspacePaths = [], cursors = {}, paging = {}, onLoadMore,
-  onSelect, onDelete, onDeleteWorkspace, onWorkspaceSettings, onSessionSettings, onNewChat, onToggle,
+  onSelect, onDelete, onDeleteWorkspace, onWorkspaceSettings, onNewChat, onToggle,
 }: Props) {
   const [now, setNow] = useState(() => Date.now());
   const needle = search.trim().toLowerCase();
@@ -152,9 +151,6 @@ export function WorkspaceList({
           </span>
         </button>
         <div className="workspace-session-actions" role="group" aria-label={`Session actions: ${title}`}>
-          <button type="button" className="icon-button" title="Session settings"
-            aria-label={`Session settings: ${title}`} disabled={!chat.workspace}
-            onClick={() => onSessionSettings(chat)}><Settings2 size={15} /></button>
           <button type="button" className="icon-button" title="Delete session" data-danger="true"
             aria-label={`Delete session: ${title}`} disabled={running || Boolean(deleteDisabled)}
             onClick={() => onDelete(chat)}><Trash2 size={15} /></button>

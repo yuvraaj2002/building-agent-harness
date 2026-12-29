@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Folder, Layers, Maximize2, Minimize2, X } from "lucide-react";
 import { repoName } from "../config";
-import { WorkspaceSettingsPanel } from "./WorkspaceSettingsPanel";
+import { WorkspaceSettingsPanel, type WorkspaceSettingsSection } from "./WorkspaceSettingsPanel";
 import "../styles/settings.css";
 
-export function WorkspaceSettingsDialog({ workspacePath, workspaceId, onRegister, onClose, sessionId, sessionTitle, running }: {
+export function WorkspaceSettingsDialog({ workspacePath, workspaceId, onRegister, onClose, sessionId, sessionTitle, running, section }: {
   workspacePath: string;
   sessionId?: string;
   sessionTitle?: string;
   running?: boolean;
+  section?: WorkspaceSettingsSection;
   workspaceId?: string;
   onRegister: (path: string, id: string) => void;
   onClose: () => void;
@@ -24,7 +25,7 @@ export function WorkspaceSettingsDialog({ workspacePath, workspaceId, onRegister
 
   useEffect(() => {
     setExpanded(false);
-  }, [workspacePath, sessionId]);
+  }, [workspacePath, sessionId, section]);
 
   const handleClose = () => {
     setExpanded(false);
@@ -88,6 +89,7 @@ export function WorkspaceSettingsDialog({ workspacePath, workspaceId, onRegister
           onRegister={onRegister}
           sessionId={sessionId}
           running={running}
+          section={section}
         />
       </div>
     </dialog>

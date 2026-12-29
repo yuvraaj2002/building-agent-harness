@@ -14,7 +14,7 @@ function formatContextWindow(tokens?: number): string | null {
   return String(tokens);
 }
 
-function ProviderLogo({ provider }: { provider: string }) {
+export function ProviderLogo({ provider }: { provider: string }) {
   const [missing, setMissing] = useState(false);
 
   if (provider === "groq") {

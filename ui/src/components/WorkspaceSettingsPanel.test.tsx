@@ -57,7 +57,8 @@ it("prevents session edits during an active run", async () => {
 
 it("displays, validates, resets, and saves compaction ratios in workspace settings", async () => {
   render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" onRegister={onRegister} />);
-  const threshold = await screen.findByRole("spinbutton", { name: "Compaction threshold ratio" }) as HTMLInputElement;
+  fireEvent.click(await screen.findByRole("tab", { name: "Context & Compaction" }));
+  const threshold = screen.getByRole("spinbutton", { name: "Compaction threshold ratio" }) as HTMLInputElement;
   const tail = screen.getByRole("spinbutton", { name: "Tail preservation ratio" }) as HTMLInputElement;
   expect(threshold.value).toBe("0.8");
   expect(tail.value).toBe("0.2");
@@ -94,7 +95,8 @@ it("displays, validates, resets, and saves compaction ratios in workspace settin
 
 it("allows overriding compaction ratios in session settings", async () => {
   render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" onRegister={onRegister} />);
-  const overrideThreshold = await screen.findByRole("checkbox", { name: "Override compaction_threshold_ratio" }) as HTMLInputElement;
+  fireEvent.click(await screen.findByRole("tab", { name: "Context & Compaction" }));
+  const overrideThreshold = screen.getByRole("checkbox", { name: "Override compaction_threshold_ratio" }) as HTMLInputElement;
   const threshold = screen.getByRole("spinbutton", { name: "Compaction threshold ratio" }) as HTMLInputElement;
   expect(overrideThreshold.checked).toBe(false);
   expect(threshold.disabled).toBe(false);
@@ -112,7 +114,7 @@ it("allows overriding compaction ratios in session settings", async () => {
 });
 
 it("displays, validates, resets, and saves max_tool_output_chars in workspace settings", async () => {
-  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" onRegister={onRegister} />);
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" initialSection="context" onRegister={onRegister} />);
   const outputLimit = await screen.findByRole("textbox", { name: "Tool output limit" }) as HTMLInputElement;
   expect(outputLimit.value).toBe("12000");
 
@@ -146,7 +148,7 @@ it("displays, validates, resets, and saves max_tool_output_chars in workspace se
 });
 
 it("allows overriding max_tool_output_chars in session settings", async () => {
-  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" onRegister={onRegister} />);
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" initialSection="context" onRegister={onRegister} />);
   const overrideLimit = await screen.findByRole("checkbox", { name: "Override max_tool_output_chars" }) as HTMLInputElement;
   const outputLimit = screen.getByRole("textbox", { name: "Tool output limit" }) as HTMLInputElement;
   expect(overrideLimit.checked).toBe(false);
@@ -165,7 +167,7 @@ it("allows overriding max_tool_output_chars in session settings", async () => {
 });
 
 it("displays, validates, resets, and saves hot_tail_messages in workspace settings", async () => {
-  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" onRegister={onRegister} />);
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" initialSection="context" onRegister={onRegister} />);
   const hotTail = await screen.findByRole("textbox", { name: "Hot tail messages" }) as HTMLInputElement;
   expect(hotTail.value).toBe("8");
   expect(screen.getByText("msgs")).toBeTruthy();
@@ -208,7 +210,7 @@ it("displays, validates, resets, and saves hot_tail_messages in workspace settin
 });
 
 it("allows overriding and inheriting hot_tail_messages in session settings", async () => {
-  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" onRegister={onRegister} />);
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" initialSection="context" onRegister={onRegister} />);
   const overrideHotTail = await screen.findByRole("checkbox", { name: "Override hot_tail_messages" }) as HTMLInputElement;
   const hotTail = screen.getByRole("textbox", { name: "Hot tail messages" }) as HTMLInputElement;
   expect(overrideHotTail.checked).toBe(false);
@@ -231,7 +233,7 @@ it("allows overriding and inheriting hot_tail_messages in session settings", asy
     effective: { ...defaults, agent: { ...defaults.agent, max_steps: 5 }, hot_tail_messages: 4 },
   });
 
-  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" onRegister={onRegister} />);
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" initialSection="context" onRegister={onRegister} />);
   const restoreHotTail = await screen.findByRole("checkbox", { name: "Override hot_tail_messages" }) as HTMLInputElement;
   const overriddenInput = screen.getByRole("textbox", { name: "Hot tail messages" }) as HTMLInputElement;
   expect(overriddenInput.value).toBe("4");
@@ -249,9 +251,73 @@ it("allows overriding and inheriting hot_tail_messages in session settings", asy
   }));
 });
 
+it("navigates between sections via tabs and supports initialSection", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" onRegister={onRegister} />);
+  const limitsTab = await screen.findByRole("tab", { name: "Run Limits" });
+  const contextTab = screen.getByRole("tab", { name: "Context & Compaction" });
+  const toolsTab = screen.getByRole("tab", { name: "Tools & Approvals" });
+  const skillsTab = screen.getByRole("tab", { name: "Skills" });
+
+  expect(limitsTab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("textbox", { name: "Maximum steps" })).toBeTruthy();
+  expect(screen.queryByRole("spinbutton", { name: "Compaction threshold ratio" })).toBeNull();
+
+  fireEvent.click(contextTab);
+  expect(contextTab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("spinbutton", { name: "Compaction threshold ratio" })).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Maximum steps" })).toBeNull();
+
+  fireEvent.click(toolsTab);
+  expect(toolsTab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("searchbox", { name: "Filter tools" })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: /Always ask/ })).toBeTruthy();
+
+  fireEvent.click(skillsTab);
+  expect(skillsTab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("checkbox", { name: "Agents (.agents)" })).toBeTruthy();
+
+  cleanup();
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" initialSection="tools" onRegister={onRegister} />);
+  const initialToolsTab = await screen.findByRole("tab", { name: "Tools & Approvals" });
+  expect(initialToolsTab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("searchbox", { name: "Filter tools" })).toBeTruthy();
+});
+
+it("preserves unsaved edits across section switches and saves them together", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" onRegister={onRegister} />);
+  const steps = await screen.findByRole("textbox", { name: "Maximum steps" }) as HTMLInputElement;
+  fireEvent.change(steps, { target: { value: "35" } });
+
+  fireEvent.click(screen.getByRole("tab", { name: "Context & Compaction" }));
+  const threshold = screen.getByRole("spinbutton", { name: "Compaction threshold ratio" }) as HTMLInputElement;
+  fireEvent.change(threshold, { target: { value: "0.7" } });
+
+  fireEvent.click(screen.getByRole("tab", { name: "Tools & Approvals" }));
+  fireEvent.click(screen.getByRole("radio", { name: /Always ask/ }));
+
+  fireEvent.click(screen.getByRole("tab", { name: "Skills" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Codex (.codex)" }));
+
+  fireEvent.click(screen.getByRole("tab", { name: "Run Limits" }));
+  expect((screen.getByRole("textbox", { name: "Maximum steps" }) as HTMLInputElement).value).toBe("35");
+
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(saveWorkspaceSettings).toHaveBeenCalledWith("w", {
+    agent: { max_steps: 35, max_run_seconds: 120 },
+    disabled_tools: [],
+    tool_approval: { mode: "always", tools: [] },
+    compaction_threshold_ratio: 0.7,
+    tail_preservation_ratio: 0.2,
+    max_tool_output_chars: 12000,
+    hot_tail_messages: 8,
+    skill_sources: ["agents", "claude"],
+  }));
+});
+
 it("displays skill discovery sources, validates non-empty selection, and saves a subset in workspace settings", async () => {
   render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" onRegister={onRegister} />);
-  const agents = await screen.findByRole("checkbox", { name: "Agents (.agents)" }) as HTMLInputElement;
+  fireEvent.click(await screen.findByRole("tab", { name: "Skills" }));
+  const agents = screen.getByRole("checkbox", { name: "Agents (.agents)" }) as HTMLInputElement;
   const claude = screen.getByRole("checkbox", { name: "Claude (.claude)" }) as HTMLInputElement;
   const codex = screen.getByRole("checkbox", { name: "Codex (.codex)" }) as HTMLInputElement;
 
@@ -296,7 +362,7 @@ it("displays skill discovery sources, validates non-empty selection, and saves a
 });
 
 it("allows editing and overriding skill_sources directly in session settings without clicking Inherited first", async () => {
-  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" onRegister={onRegister} />);
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" initialSection="skills" onRegister={onRegister} />);
   const overrideSkillSources = await screen.findByRole("checkbox", { name: "Override skill_sources" }) as HTMLInputElement;
   const codex = screen.getByRole("checkbox", { name: "Codex (.codex)" }) as HTMLInputElement;
   expect(overrideSkillSources.checked).toBe(false);
@@ -319,7 +385,7 @@ it("allows editing and overriding skill_sources directly in session settings wit
     effective: { ...defaults, agent: { ...defaults.agent, max_steps: 5 }, skill_sources: ["agents", "claude"] },
   });
 
-  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" onRegister={onRegister} />);
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" initialSection="skills" onRegister={onRegister} />);
   const restoreSkillSources = await screen.findByRole("checkbox", { name: "Override skill_sources" }) as HTMLInputElement;
   const overriddenCodex = screen.getByRole("checkbox", { name: "Codex (.codex)" }) as HTMLInputElement;
   expect(overriddenCodex.checked).toBe(false);
@@ -335,4 +401,111 @@ it("allows editing and overriding skill_sources directly in session settings wit
     model: "example",
     agent: { max_steps: 5 },
   }));
+});
+
+it("navigates between sections via tabs and supports initialSection", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" onRegister={onRegister} />);
+  const limitsTab = await screen.findByRole("tab", { name: "Run Limits" });
+  const contextTab = screen.getByRole("tab", { name: "Context & Compaction" });
+  const toolsTab = screen.getByRole("tab", { name: "Tools & Approvals" });
+  const skillsTab = screen.getByRole("tab", { name: "Skills" });
+
+  expect(limitsTab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("textbox", { name: "Maximum steps" })).toBeTruthy();
+  expect(screen.queryByRole("spinbutton", { name: "Compaction threshold ratio" })).toBeNull();
+
+  fireEvent.click(contextTab);
+  expect(contextTab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("spinbutton", { name: "Compaction threshold ratio" })).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Maximum steps" })).toBeNull();
+
+  fireEvent.click(toolsTab);
+  expect(toolsTab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("searchbox", { name: "Filter tools" })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: /Always ask/ })).toBeTruthy();
+
+  fireEvent.click(skillsTab);
+  expect(skillsTab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("checkbox", { name: "Agents (.agents)" })).toBeTruthy();
+
+  cleanup();
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" initialSection="tools" onRegister={onRegister} />);
+  const initialToolsTab = await screen.findByRole("tab", { name: "Tools & Approvals" });
+  expect(initialToolsTab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("searchbox", { name: "Filter tools" })).toBeTruthy();
+});
+
+it("preserves unsaved edits across section switches and saves them together", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" onRegister={onRegister} />);
+  const steps = await screen.findByRole("textbox", { name: "Maximum steps" }) as HTMLInputElement;
+  fireEvent.change(steps, { target: { value: "35" } });
+
+  fireEvent.click(screen.getByRole("tab", { name: "Context & Compaction" }));
+  const threshold = screen.getByRole("spinbutton", { name: "Compaction threshold ratio" }) as HTMLInputElement;
+  fireEvent.change(threshold, { target: { value: "0.7" } });
+
+  fireEvent.click(screen.getByRole("tab", { name: "Tools & Approvals" }));
+  fireEvent.click(screen.getByRole("radio", { name: /Always ask/ }));
+
+  fireEvent.click(screen.getByRole("tab", { name: "Skills" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Codex (.codex)" }));
+
+  fireEvent.click(screen.getByRole("tab", { name: "Run Limits" }));
+  expect((screen.getByRole("textbox", { name: "Maximum steps" }) as HTMLInputElement).value).toBe("35");
+
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(saveWorkspaceSettings).toHaveBeenCalledWith("w", {
+    agent: { max_steps: 35, max_run_seconds: 120 },
+    disabled_tools: [],
+    tool_approval: { mode: "always", tools: [] },
+    compaction_threshold_ratio: 0.7,
+    tail_preservation_ratio: 0.2,
+    max_tool_output_chars: 12000,
+    hot_tail_messages: 8,
+    skill_sources: ["agents", "claude"],
+  }));
+});
+
+
+it("renders only the requested section without tabs when section prop is provided", async () => {
+  render(
+    <WorkspaceSettingsPanel
+      workspacePath="/repo"
+      workspaceId="w"
+      sessionId="s"
+      section="skills"
+      onRegister={onRegister}
+    />,
+  );
+
+  const codex = await screen.findByRole("checkbox", { name: "Codex (.codex)" }) as HTMLInputElement;
+  expect(codex.checked).toBe(true);
+  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(screen.queryAllByRole("tab")).toHaveLength(0);
+  expect(screen.queryByRole("textbox", { name: "Maximum steps" })).toBeNull();
+  expect(screen.getByText(/Session settings override workspace defaults\./)).toBeTruthy();
+
+  fireEvent.click(codex);
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+  await waitFor(() => expect(saveSessionSettings).toHaveBeenCalledWith("s", {
+    provider: "ollama",
+    model: "example",
+    agent: { max_steps: 5 },
+    skill_sources: ["agents", "claude"],
+  }));
+
+  cleanup();
+  render(
+    <WorkspaceSettingsPanel
+      workspacePath="/repo"
+      workspaceId="w"
+      section="context"
+      onRegister={onRegister}
+    />,
+  );
+
+  expect(await screen.findByRole("spinbutton", { name: "Compaction threshold ratio" })).toBeTruthy();
+  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Agents (.agents)" })).toBeNull();
 });

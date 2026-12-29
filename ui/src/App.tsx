@@ -1,4 +1,5 @@
 import { WorkspaceSettingsDialog } from "./components/WorkspaceSettingsDialog";
+import type { WorkspaceSettingsSection } from "./components/WorkspaceSettingsPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -268,7 +269,7 @@ export default function App() {
   const [agentsOpen, setAgentsOpen] = useState(false);
   const rightPaneToggle = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSession, setSettingsSession] = useState<Session | null>(null);
+  const [settingsSession, setSettingsSession] = useState<{ session: Session; section: WorkspaceSettingsSection } | null>(null);
   const [workspaceSettingsPath, setWorkspaceSettingsPath] = useState<string | null>(null);
   const [workspaceDialog, setWorkspaceDialog] = useState<{
     path?: string;
@@ -583,7 +584,6 @@ export default function App() {
             }}
             onDelete={setDeleteTarget}
             onDeleteWorkspace={setDeleteWorkspaceTarget}
-            onSessionSettings={chat => { setSettingsSession(chat); setNavOpen(false); }}
             onWorkspaceSettings={path => { setWorkspaceSettingsPath(path); setNavOpen(false); }}
             onNewChat={(workspace) => openNewChat(workspace)}
             onToggle={toggleWorkspace}
@@ -825,6 +825,7 @@ export default function App() {
               onOpenFiles={() => setRightPane("files")}
               onOpenTerminal={() => setRightPane("terminal")}
               onOpenAgents={() => setAgentsOpen(true)}
+              onOpenSettings={(section) => setSettingsSession({ session, section })}
               onClose={() => {
                 setRightPane(null);
                 rightPaneToggle.current?.focus();
@@ -898,11 +899,13 @@ export default function App() {
       {settingsOpen && (
         <SettingsScreen onClose={() => setSettingsOpen(false)} />
       )}
-      {settingsSession?.workspace && (
-        <WorkspaceSettingsDialog key={settingsSession.id} workspacePath={settingsSession.workspace}
-          workspaceId={harness.workspaceIds.get(settingsSession.workspace)}
-          sessionId={settingsSession.id} sessionTitle={settingsSession.title}
-          running={Boolean(runs[settingsSession.id])}
+      {settingsSession?.session.workspace && (
+        <WorkspaceSettingsDialog key={`${settingsSession.session.id}-${settingsSession.section}`}
+          workspacePath={settingsSession.session.workspace}
+          workspaceId={harness.workspaceIds.get(settingsSession.session.workspace)}
+          sessionId={settingsSession.session.id} sessionTitle={settingsSession.session.title}
+          section={settingsSession.section}
+          running={Boolean(runs[settingsSession.session.id])}
           onRegister={harness.rememberWorkspace} onClose={() => setSettingsSession(null)} />
       )}
       {workspaceSettingsPath && (
