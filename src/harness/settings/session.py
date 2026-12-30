@@ -14,9 +14,11 @@ from typing import Literal
 from harness.enums import SkillSource
 from harness.session_events.transcript_store import check_storage_directory
 from harness.settings.workspace import (
+    DisabledSkillRef,
     ToolApprovalPolicy,
     WorkspaceSettings,
     WorkspaceSettingsError,
+    normalize_disabled_skills,
     normalize_skill_sources,
 )
 
@@ -54,6 +56,7 @@ class SessionSettings(BaseModel):
     agent: SessionAgentSettings | None = None
     disabled_tools: list[_ToolName] | None = None
     skill_sources: list[SkillSource] | None = None
+    disabled_skills: list[DisabledSkillRef] | None = None
     tool_approval: ToolApprovalPolicy | None = None
     provider: Literal["openrouter", "deepseek", "groq", "ollama"] | None = Field(
         default=None, description="Explicit provider selection. Set with model; omit both to clear the selection.",
@@ -70,7 +73,7 @@ class SessionSettings(BaseModel):
     hot_tail_messages: int | None = Field(default=None, ge=0)
 
     @field_validator(
-        "agent", "disabled_tools", "skill_sources", "tool_approval", "provider", "model",
+        "agent", "disabled_tools", "skill_sources", "disabled_skills", "tool_approval", "provider", "model",
         "context_window", "max_output_tokens", "compaction_threshold_ratio", "tail_preservation_ratio",
         "max_tool_output_chars", "hot_tail_messages",
         mode="before",
@@ -103,6 +106,13 @@ class SessionSettings(BaseModel):
             raise ValueError("null overrides are not allowed")
         return normalize_skill_sources(value)
 
+    @field_validator("disabled_skills", mode="before")
+    @classmethod
+    def _normalize_disabled_skills(cls, value):
+        if value is None:
+            raise ValueError("null overrides are not allowed")
+        return normalize_disabled_skills(value)
+
     def effective(self, defaults: WorkspaceSettings) -> WorkspaceSettings:
         data = defaults.model_dump()
         override = self.model_dump(exclude_unset=True, exclude_none=True)
@@ -111,6 +121,7 @@ class SessionSettings(BaseModel):
         for key in (
             "disabled_tools",
             "skill_sources",
+            "disabled_skills",
             "tool_approval",
             "compaction_threshold_ratio",
             "tail_preservation_ratio",

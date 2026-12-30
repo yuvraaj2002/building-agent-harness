@@ -11,7 +11,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
-from harness.enums import SkillSource
+from harness.enums import SkillScope, SkillSource
 from harness.memory import context_config
 from harness.session_events.transcript_store import (
     application_storage_root,
@@ -64,6 +64,45 @@ def normalize_skill_sources(sources: object) -> list[SkillSource]:
     return [source for source in DEFAULT_SKILL_SOURCES if source in parsed]
 
 
+class DisabledSkillRef(BaseModel):
+    """Reference to a specific discovered skill entry (name, scope, source)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, revalidate_instances="always")
+
+    name: Annotated[str, StringConstraints(min_length=1, strip_whitespace=True)]
+    scope: SkillScope
+    source: SkillSource
+
+    @field_validator("scope", mode="before")
+    @classmethod
+    def _coerce_scope(cls, value: object) -> SkillScope:
+        if isinstance(value, str):
+            return SkillScope(value)
+        raise ValueError("scope must be a valid SkillScope string")
+
+    @field_validator("source", mode="before")
+    @classmethod
+    def _coerce_source(cls, value: object) -> SkillSource:
+        if isinstance(value, str):
+            return SkillSource(value)
+        raise ValueError("source must be a valid SkillSource string")
+
+
+def normalize_disabled_skills(entries: object) -> list[DisabledSkillRef]:
+    """Validate, deduplicate, and canonically sort disabled skill references."""
+    if not isinstance(entries, list):
+        raise ValueError("disabled_skills must be a list")
+    deduped: dict[tuple[str, SkillScope, SkillSource], DisabledSkillRef] = {}
+    for item in entries:
+        entry = DisabledSkillRef.model_validate(item)
+        key = (entry.name, entry.scope, entry.source)
+        deduped.setdefault(key, entry)
+    return [
+        deduped[key]
+        for key in sorted(deduped, key=lambda item: (item[0], str(item[1]), str(item[2])))
+    ]
+
+
 class WorkspaceSettings(BaseModel):
     """Workspace agent limits and tool policy; the API checks tool catalog membership."""
 
@@ -71,6 +110,7 @@ class WorkspaceSettings(BaseModel):
 
     disabled_tools: list[_ToolName] = Field(default_factory=list)
     skill_sources: list[SkillSource] = Field(default_factory=lambda: list(DEFAULT_SKILL_SOURCES))
+    disabled_skills: list[DisabledSkillRef] = Field(default_factory=list)
     tool_approval: ToolApprovalPolicy = Field(default_factory=ToolApprovalPolicy)
     agent: AgentSettings = Field(default_factory=AgentSettings)
     compaction_threshold_ratio: float = Field(
@@ -95,6 +135,11 @@ class WorkspaceSettings(BaseModel):
     @classmethod
     def _normalize_skill_sources(cls, sources: object) -> list[SkillSource]:
         return normalize_skill_sources(sources)
+
+    @field_validator("disabled_skills", mode="before")
+    @classmethod
+    def _normalize_disabled_skills(cls, entries: object) -> list[DisabledSkillRef]:
+        return normalize_disabled_skills(entries)
 
 
 class WorkspaceSettingsError(RuntimeError):

@@ -61,10 +61,14 @@ class SkillRegistry:
         workspace: str | Path | None,
         *,
         sources: Collection[SkillSource] | None = None,
+        disabled_skills: Collection[tuple[str, SkillScope, SkillSource]] = (),
     ) -> dict[str, Skill]:
         """Discover skills in precedence order, keeping the first name found."""
         skills: dict[str, Skill] = {}
         allowed_sources = set(sources) if sources is not None else None
+        disabled_keys: set[tuple[str, SkillScope, SkillSource]] = {
+            (name, scope, source) for name, scope, source in disabled_skills
+        }
         scopes: list[tuple[Path, SkillScope]] = []
         if workspace is not None:
             root = Path(workspace).expanduser().resolve()
@@ -102,6 +106,8 @@ class SkillRegistry:
                     with _SKILL_CACHE_LOCK:
                         _SKILL_CACHE[cache_key] = (fingerprint, source_skills)
                 for name, skill in source_skills.items():
+                    if (name, scope, source) in disabled_keys:
+                        continue
                     skills.setdefault(name, skill)
         self._skills = skills
         return skills

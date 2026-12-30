@@ -32,7 +32,15 @@ def list_skills(
     effective = overrides.effective(defaults)
 
     registry = SkillRegistry()
-    skills = registry.discover_skills(session.workspace, sources=effective.skill_sources)
+    disabled_keys = [
+        (entry.name, entry.scope, entry.source)
+        for entry in effective.disabled_skills
+    ]
+    skills = registry.discover_skills(
+        session.workspace,
+        sources=effective.skill_sources,
+        disabled_skills=disabled_keys,
+    )
     return [
         {"name": skill.name, "description": skill.description, "scope": skill.scope, "source": skill.source}
         for skill in skills.values()

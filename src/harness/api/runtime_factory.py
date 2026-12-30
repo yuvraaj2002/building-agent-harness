@@ -69,11 +69,20 @@ def build_runtime_for_session(
         else workspace_settings
     )
     skill_sources = effective_settings.skill_sources if effective_settings is not None else None
+    disabled_skill_keys = (
+        [(entry.name, entry.scope, entry.source) for entry in effective_settings.disabled_skills]
+        if effective_settings is not None
+        else ()
+    )
 
     # Resolve tools and skills before opening provider clients.
     registry = _build_tool_registry(workspace, disabled_tools=disabled_tools)
     skills_registry = SkillRegistry()
-    discovered = skills_registry.discover_skills(session.workspace, sources=skill_sources)
+    discovered = skills_registry.discover_skills(
+        session.workspace,
+        sources=skill_sources,
+        disabled_skills=disabled_skill_keys,
+    )
     selected_skills = _load_selected_skills(session, skill_names, registry=skills_registry)
     available_skills = [
         (s.name, s.description, str(s.scope))
