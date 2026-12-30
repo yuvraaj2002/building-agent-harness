@@ -299,4 +299,36 @@ describe("Conversation inline activity UI", () => {
     expect(screen.getByText("references/examples.md")).toBeTruthy();
     expect(screen.getByTitle("explain-concept: references/examples.md")).toBeTruthy();
   });
+
+  it("collapses long user messages with a Show full message / Show less toggle and omits it for short messages", () => {
+    const longContent = Array.from({ length: 12 }, (_, i) => `Line ${i + 1}: detailed user prompt context.`).join("\n");
+    const session = makeSession([
+      makeMessage({ id: "u-short", role: "user", content: "Short question" }),
+      makeMessage({ id: "a-short", role: "assistant", content: "Short answer." }),
+      makeMessage({ id: "u-long", role: "user", content: longContent }),
+    ]);
+
+    const { container } = render(<Conversation session={session} />);
+
+    // Only one toggle should appear (for the long message, not the short one)
+    const toggle = screen.getByRole("button", { name: "Show full message" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    const bodies = container.querySelectorAll(".user-message-body");
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].getAttribute("data-faded")).toBeNull();
+    expect(bodies[1].getAttribute("data-faded")).toBe("true");
+    expect(bodies[1].getAttribute("data-clamped")).toBe("true");
+
+    // Expanding shows full message and switches label to Show less
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Show less" }).getAttribute("aria-expanded")).toBe("true");
+    expect(bodies[1].getAttribute("data-faded")).toBeNull();
+    expect(bodies[1].getAttribute("data-clamped")).toBeNull();
+
+    // Collapsing again restores fade and Show full message
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(screen.getByRole("button", { name: "Show full message" }).getAttribute("aria-expanded")).toBe("false");
+    expect(bodies[1].getAttribute("data-faded")).toBe("true");
+  });
 });

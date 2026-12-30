@@ -1,0 +1,352 @@
+import { useState, type ReactNode } from "react";
+import { Bot, Check, ChevronRight, Layers, Search, SlidersHorizontal, Sparkles } from "lucide-react";
+import type { SkillSummary } from "../../api/client";
+import type { DisabledSkillRef, SkillSource } from "../../api/types";
+import "./SkillsSection.css";
+
+const SKILL_SOURCE_OPTIONS: ReadonlyArray<{ id: SkillSource; label: string; dir: string }> = [
+  { id: "agents", label: "Agents", dir: ".agents" },
+  { id: "claude", label: "Claude", dir: ".claude" },
+  { id: "codex", label: "Codex", dir: ".codex" },
+];
+
+function skillRefKey(ref: Pick<DisabledSkillRef, "name" | "scope" | "source">): string {
+  return `${ref.name}\0${ref.scope}\0${ref.source}`;
+}
+
+function formatCharCount(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return trimmed || "—";
+  return Number(trimmed).toLocaleString("en-US");
+}
+
+function SourceLogo({ source }: { source: SkillSource }) {
+  if (source === "agents") {
+    return <Bot size={14} className="skill-source-logo" aria-hidden="true" />;
+  }
+  if (source === "claude") {
+    return <img className="skill-source-logo" src="/providers/claude.svg" alt="" aria-hidden="true" />;
+  }
+  return <span className="skill-source-logo skill-source-openai" aria-hidden="true" />;
+}
+
+export interface SkillsSectionProps {
+  sessionId?: string;
+  skillSources: SkillSource[];
+  disabledSkillKeySet: Set<string>;
+  disabledSkillCount: number;
+  mergedSkills: SkillSummary[];
+  filteredSkills: SkillSummary[];
+  skillCatalogLoading: boolean;
+  skillCatalogError: string;
+  skillQuery: string;
+  maxSkillDescriptionChars: string;
+  maxSkillCatalogChars: string;
+  maxSkillDescriptionValid: boolean;
+  maxSkillCatalogValid: boolean;
+  hasCatalogOverride: boolean;
+  locked: (key: string) => boolean;
+  inheritance: (key: string) => ReactNode;
+  onToggleSource: (source: SkillSource) => void;
+  onToggleSkill: (ref: DisabledSkillRef) => void;
+  onSkillQueryChange: (query: string) => void;
+  onMaxSkillDescriptionChange: (value: string) => void;
+  onMaxSkillCatalogChange: (value: string) => void;
+}
+
+export function SkillsSection({
+  sessionId,
+  skillSources,
+  disabledSkillKeySet,
+  disabledSkillCount,
+  mergedSkills,
+  filteredSkills,
+  skillCatalogLoading,
+  skillCatalogError,
+  skillQuery,
+  maxSkillDescriptionChars,
+  maxSkillCatalogChars,
+  maxSkillDescriptionValid,
+  maxSkillCatalogValid,
+  hasCatalogOverride,
+  locked,
+  inheritance,
+  onToggleSource,
+  onToggleSkill,
+  onSkillQueryChange,
+  onMaxSkillDescriptionChange,
+  onMaxSkillCatalogChange,
+}: SkillsSectionProps) {
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const forceAdvancedOpen = hasCatalogOverride || !maxSkillDescriptionValid || !maxSkillCatalogValid;
+  const isAdvancedOpen = advancedOpen || forceAdvancedOpen;
+
+  const sourcesLocked = locked("skill_sources");
+  const skillsLocked = locked("disabled_skills");
+  const descLocked = locked("max_skill_description_chars");
+  const catalogLocked = locked("max_skill_catalog_chars");
+
+  const workspaceSkills = filteredSkills.filter(skill => skill.scope === "workspace");
+  const userSkills = filteredSkills.filter(skill => skill.scope === "user");
+  const showGroupHeaders = workspaceSkills.length > 0 && userSkills.length > 0;
+
+  function renderSkillRow(skill: SkillSummary) {
+    const key = skillRefKey(skill);
+    const isDisabled = disabledSkillKeySet.has(key);
+    const shadows = !isDisabled ? (skill.shadows ?? []) : [];
+
+    return (
+      <div className="skills-row" key={key} data-disabled={isDisabled || undefined}>
+        <div className="skills-row-main">
+          <div className="skills-row-header">
+            <code className="skills-row-name">{skill.name}</code>
+            <span className="skills-row-origin">
+              {skill.scope} · .{skill.source}
+            </span>
+            {shadows.length > 0 && (
+              <span
+                className="workspace-skill-badge"
+                data-shadow="true"
+                title={`Overrides ${shadows.map(s => `${s.scope}/${s.source}`).join(", ")}`}
+              >
+                {shadows.length === 1
+                  ? `Overrides ${shadows[0].scope}/${shadows[0].source}`
+                  : `Shadows ${shadows.length}`}
+              </span>
+            )}
+          </div>
+          {skill.description && (
+            <p className="workspace-skill-desc" title={skill.description}>{skill.description}</p>
+          )}
+        </div>
+        <div className="workspace-tool-controls">
+          <label className="workspace-toggle">
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label={`Enable skill ${skill.name} (${skill.scope}, ${skill.source})`}
+              checked={!isDisabled}
+              disabled={skillsLocked}
+              onChange={() =>
+                onToggleSkill({
+                  name: skill.name,
+                  scope: skill.scope,
+                  source: skill.source,
+                })
+              }
+            />
+            <span aria-hidden="true" />
+          </label>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {/* 1. Compact inline source chip bar */}
+      <section className="workspace-settings-section" aria-labelledby="skill-discovery-heading">
+        <div className="workspace-section-header">
+          <div className="workspace-section-title">
+            <span className="workspace-section-icon" aria-hidden="true"><Layers size={15} /></span>
+            <div>
+              <h3 id="skill-discovery-heading">Skill sources</h3>
+              <p>Choose which skill directories are discovered {sessionId ? "in this session" : "in this workspace"}.</p>
+            </div>
+          </div>
+          {inheritance("skill_sources")}
+        </div>
+
+        <div className="skills-source-bar" role="group" aria-label="Skill source directories">
+          {SKILL_SOURCE_OPTIONS.map(({ id, label, dir }) => {
+            const checked = skillSources.includes(id);
+            return (
+              <label
+                key={id}
+                className="skills-source-chip"
+                data-checked={checked || undefined}
+                data-disabled={sourcesLocked || undefined}
+              >
+                <input
+                  type="checkbox"
+                  aria-label={`${label} (${dir})`}
+                  checked={checked}
+                  disabled={sourcesLocked}
+                  onChange={() => onToggleSource(id)}
+                />
+                <SourceLogo source={id} />
+                <span className="skills-source-label">{label}</span>
+                <span className="skills-source-sep" aria-hidden="true">·</span>
+                <code className="skills-source-dir">{dir}</code>
+                <span className="skills-source-check" aria-hidden="true">
+                  {checked && <Check size={11} strokeWidth={2.5} />}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+        <p className="workspace-permissions-note">Precedence: Workspace before User · Agents → Claude → Codex</p>
+      </section>
+
+      {/* 2. Individual skills centerpiece */}
+      <section className="workspace-settings-section" aria-labelledby="individual-skills-heading">
+        <div className="workspace-section-header">
+          <div className="workspace-section-title">
+            <span className="workspace-section-icon" aria-hidden="true"><Sparkles size={15} /></span>
+            <div>
+              <h3 id="individual-skills-heading">Individual skills</h3>
+              <p>Disable specific skills without turning off an entire directory.</p>
+            </div>
+          </div>
+          <div className="workspace-section-actions">
+            {inheritance("disabled_skills")}
+            <span className="workspace-tool-count">
+              {disabledSkillCount > 0 ? `${disabledSkillCount} disabled` : "All enabled"}
+            </span>
+          </div>
+        </div>
+
+        <div className="workspace-settings-card workspace-tools-card">
+          {skillCatalogError && (
+            <p role="alert" className="workspace-skill-error">
+              Could not load skills: {skillCatalogError}
+            </p>
+          )}
+          {mergedSkills.length > 5 && (
+            <div className="workspace-tool-search">
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Filter skills"
+                placeholder="Filter skills…"
+                value={skillQuery}
+                onChange={event => onSkillQueryChange(event.target.value)}
+              />
+            </div>
+          )}
+
+          <div className="skills-list">
+            {skillCatalogLoading && mergedSkills.length === 0 ? (
+              <p className="workspace-tool-empty">Loading discovered skills…</p>
+            ) : mergedSkills.length === 0 ? (
+              <p className="workspace-tool-empty">
+                {sessionId ? "No skills discovered." : "Open a session to browse discovered skills."}
+              </p>
+            ) : filteredSkills.length === 0 ? (
+              <p className="workspace-tool-empty">No skills match “{skillQuery}”.</p>
+            ) : showGroupHeaders ? (
+              <>
+                <div className="skills-group">
+                  <div className="skills-group-header">
+                    <span>Workspace</span>
+                    <span className="skills-group-count">{workspaceSkills.length}</span>
+                  </div>
+                  {workspaceSkills.map(renderSkillRow)}
+                </div>
+                <div className="skills-group">
+                  <div className="skills-group-header">
+                    <span>User</span>
+                    <span className="skills-group-count">{userSkills.length}</span>
+                  </div>
+                  {userSkills.map(renderSkillRow)}
+                </div>
+              </>
+            ) : (
+              filteredSkills.map(renderSkillRow)
+            )}
+          </div>
+        </div>
+        <p className="workspace-permissions-note">Disabling a workspace skill falls back to a matching user skill if one exists.</p>
+      </section>
+
+      {/* 3. Collapsible Advanced disclosure */}
+      <section className="workspace-settings-section" aria-label="Advanced prompt catalog limits">
+        <details
+          className="skills-advanced"
+          open={isAdvancedOpen}
+          onToggle={event => setAdvancedOpen(event.currentTarget.open)}
+        >
+          <summary className="skills-advanced-summary">
+            <span className="skills-advanced-summary-left">
+              <ChevronRight size={14} className="skills-advanced-chevron" aria-hidden="true" />
+              <SlidersHorizontal size={14} className="skills-advanced-icon" aria-hidden="true" />
+              <span className="skills-advanced-title">Advanced · Prompt catalog limits</span>
+            </span>
+            <span
+              className="skills-advanced-pill"
+              data-invalid={(!maxSkillDescriptionValid || !maxSkillCatalogValid) || undefined}
+            >
+              {formatCharCount(maxSkillDescriptionChars)} / {formatCharCount(maxSkillCatalogChars)} chars
+            </span>
+          </summary>
+
+          <div className="skills-advanced-body">
+            <p className="skills-advanced-intro">
+              Limit how much skill text is included in the system prompt. Extra skills remain searchable on demand.
+            </p>
+
+            <div className="workspace-setting-row">
+              <div className="workspace-setting-meta">
+                <div className="workspace-setting-label-row">
+                  <label htmlFor="settings-max-skill-description">Skill description limit</label>
+                  {inheritance("max_skill_description_chars")}
+                </div>
+                <p>Maximum characters per skill description in the prompt (min 40, default 160).</p>
+              </div>
+              <div className="workspace-setting-control">
+                <div
+                  className="workspace-compact-input"
+                  data-invalid={!maxSkillDescriptionValid || undefined}
+                  data-disabled={descLocked || undefined}
+                >
+                  <input
+                    type="text"
+                    id="settings-max-skill-description"
+                    aria-label="Skill description limit"
+                    inputMode="numeric"
+                    required
+                    aria-invalid={!maxSkillDescriptionValid}
+                    value={maxSkillDescriptionChars}
+                    disabled={descLocked}
+                    onChange={event => onMaxSkillDescriptionChange(event.target.value)}
+                  />
+                  <span className="workspace-input-unit">chars</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="workspace-setting-row">
+              <div className="workspace-setting-meta">
+                <div className="workspace-setting-label-row">
+                  <label htmlFor="settings-max-skill-catalog">Skill catalog budget</label>
+                  {inheritance("max_skill_catalog_chars")}
+                </div>
+                <p>Total character budget for listed skills before overflow skills are searched on demand (min 200, default 4,000).</p>
+              </div>
+              <div className="workspace-setting-control">
+                <div
+                  className="workspace-compact-input"
+                  data-invalid={!maxSkillCatalogValid || undefined}
+                  data-disabled={catalogLocked || undefined}
+                >
+                  <input
+                    type="text"
+                    id="settings-max-skill-catalog"
+                    aria-label="Skill catalog budget"
+                    inputMode="numeric"
+                    required
+                    aria-invalid={!maxSkillCatalogValid}
+                    value={maxSkillCatalogChars}
+                    disabled={catalogLocked}
+                    onChange={event => onMaxSkillCatalogChange(event.target.value)}
+                  />
+                  <span className="workspace-input-unit">chars</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
+      </section>
+    </>
+  );
+}

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   Check,
@@ -437,6 +437,76 @@ function RunTimer({ startedAt }: { startedAt: number }) {
   );
 }
 
+const USER_MESSAGE_COLLAPSE_CHARS = 420;
+const USER_MESSAGE_COLLAPSE_LINES = 7;
+
+function looksCollapsible(content: string): boolean {
+  return (
+    content.length > USER_MESSAGE_COLLAPSE_CHARS ||
+    content.split("\n").length > USER_MESSAGE_COLLAPSE_LINES
+  );
+}
+
+function UserMessage({ content }: { content: string }) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const bodyId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(() => looksCollapsible(content));
+
+  useLayoutEffect(() => {
+    if (expanded) return;
+    const el = bodyRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      if (el.scrollHeight === 0 && el.clientHeight === 0) {
+        setOverflows(looksCollapsible(content));
+        return;
+      }
+      setOverflows(el.scrollHeight > el.clientHeight + 2);
+    };
+
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [content, expanded]);
+
+  const collapsed = !expanded && overflows;
+
+  return (
+    <div
+      className="user-message"
+      data-collapsible={overflows || undefined}
+      data-collapsed={collapsed || undefined}
+    >
+      <div
+        id={bodyId}
+        ref={bodyRef}
+        className="user-message-body"
+        data-clamped={!expanded || undefined}
+        data-faded={collapsed || undefined}
+      >
+        {content}
+      </div>
+      {overflows && (
+        <div className="user-message-actions">
+          <button
+            type="button"
+            className="user-message-toggle"
+            aria-expanded={expanded}
+            aria-controls={bodyId}
+            onClick={() => setExpanded((current) => !current)}
+          >
+            {expanded ? "Show less" : "Show full message"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AssistantTurn({
   messages,
   run,
@@ -788,7 +858,7 @@ export function Conversation({
           {turns.map((turn, index) =>
             turn.kind === "user" ? (
               <div className="user-turn" key={turn.key} id={messageTarget(turn.key)}>
-                <div className="user-message">{turn.message.content}</div>
+                <UserMessage content={turn.message.content} />
               </div>
             ) : turn.kind === "notice" ? (
               <div role="alert" className="error-notice" key={turn.key}>

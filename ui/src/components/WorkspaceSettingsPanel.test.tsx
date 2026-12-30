@@ -179,7 +179,7 @@ it("displays, validates, resets, and saves hot_tail_messages in workspace settin
   const hotTail = await screen.findByRole("textbox", { name: "Hot tail messages" }) as HTMLInputElement;
   expect(hotTail.value).toBe("8");
   expect(screen.getByText("msgs")).toBeTruthy();
-  expect(screen.getByText("Recent messages kept unmasked before older tool outputs are pruned")).toBeTruthy();
+  expect(screen.getByText("Recent messages kept intact before older tool outputs are pruned.")).toBeTruthy();
 
   const saveButton = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
   const resetButton = screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement;

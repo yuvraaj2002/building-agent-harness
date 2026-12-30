@@ -478,7 +478,7 @@ h1, h2, h3, p { margin: 0; }
 h1 { font-weight: 590; font-size: clamp(25px, 4.4cqw, 36px); line-height: 1.18; letter-spacing: -.03em; }
 .onboarding p { max-width: 380px; margin: 12px auto 23px; font-size: 15px; color: var(--secondary); line-height: 1.6; }
 .onboarding .primary-button { min-height: 42px; padding: 0 18px; gap: 10px; font-size: var(--text-body); }
-.bottom-zone { width: min(100%, 830px); padding: 6px 32px 12px; margin: 0 auto; }
+.bottom-zone { width: min(100%, 830px); padding: 12px 32px 16px; margin: 0 auto; }
 .is-empty .bottom-zone { margin: 24px auto auto; padding-top: 0; padding-bottom: 6vh; }
 .tool-approval-card {
   display: grid;
@@ -730,7 +730,7 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
   overscroll-behavior: contain;
-  padding: 22px 32px 10px;
+  padding: 22px 32px 36px;
 }
 .message-navigator {
   position: absolute;
@@ -819,9 +819,45 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   border-radius: 12px;
   font-size: var(--text-body);
   line-height: 1.6;
+  max-width: 88%;
+}
+.user-message-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-width: 88%;
+}
+.user-message-body[data-clamped="true"] {
+  max-height: 11.2em;
+  overflow: hidden;
+}
+.user-message-body[data-faded="true"] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 58%, transparent 100%);
+}
+.user-message-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+.user-message-toggle {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.user-message-toggle:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
+}
+.user-message-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .assistant-turn:not(:last-child) {
   margin-bottom: 18px;
@@ -2631,7 +2667,7 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 @keyframes spin { to { transform: rotate(360deg); } }
 @container (max-width: 560px) {
   .bottom-zone { padding-inline: 16px; }
-  .conversation-scroll { padding: 16px 16px 8px; }
+  .conversation-scroll { padding: 16px 16px 24px; }
   .conversation-pane[data-message-navigation] .conversation-scroll { padding-left: 48px; }
   .assistant-body > div > small {
   display: block;

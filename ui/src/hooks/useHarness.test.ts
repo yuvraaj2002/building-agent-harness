@@ -65,12 +65,13 @@ it("waits for pending settings before posting a message", async () => {
  await act(async () => { resolve({...session, model: "new-model"}); await save; await send; });
  expect(api.postMessageStream).toHaveBeenCalledTimes(1);
 });
-it("acknowledges drafts only after the backend user-message event", async () => {
+it("acknowledges drafts only after the backend accepts the run", async () => {
  const {result} = renderHook(useHarness);
  await waitFor(() => expect(result.current.activeSession?.model).toBe("deepseek-v4-pro"));
  const accepted = vi.fn();
  vi.mocked(api.postMessageStream).mockImplementation(async (_id, _content, handlers) => {
    expect(accepted).not.toHaveBeenCalled();
+   handlers.onEvent({event: "run_started", data: {run_id: "r1", session_id: "s"}});
    handlers.onEvent({event: "user_message", data: {message: {role: "user", content: "hello"}}});
  });
  await act(async () => { await result.current.send("hello", [], accepted); });

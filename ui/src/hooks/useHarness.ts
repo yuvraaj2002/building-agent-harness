@@ -622,13 +622,24 @@ export function useHarness() {
       const streamErrors: string[] = [];
       let beforeCompaction: number | undefined;
       let summaryReady = false;
+      let accepted = false;
+      const acknowledge = () => {
+        if (accepted) return;
+        accepted = true;
+        onAccepted?.();
+      };
       try {
         await postMessageStream(sid, text, {
           signal: controller.signal,
           skillNames,
           onEvent: (event) => {
             if (controller.signal.aborted) return;
-            if (event.event === "user_message" && !event.data.source) onAccepted?.();
+            if (
+              event.event === "run_started" ||
+              (event.event === "user_message" && !event.data.source)
+            ) {
+              acknowledge();
+            }
             if (event.event === "error") streamErrors.push(String(event.data.message ?? "The run failed."));
             if (event.event === "compaction_required") {
               beforeCompaction = Number(event.data.input_tokens);

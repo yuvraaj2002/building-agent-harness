@@ -1,11 +1,15 @@
 import { useEffect, useState } from "react";
 import {
-  AlertCircle, Bot, Check, Gauge, Layers, ListChecks, Lock,
-  RotateCcw, Search, ShieldCheck, SlidersHorizontal, Sparkles, Wrench, Zap,
+  AlertCircle, Check, Gauge, Layers,
+  RotateCcw, ShieldCheck, SlidersHorizontal, Sparkles,
 } from "lucide-react";
 import { ApiError, getWorkspaceSettings, registerWorkspace, saveWorkspaceSettings, getSessionSettings, saveSessionSettings, listSkills, type SkillSummary } from "../api/client";
 import type { WorkspaceSettings, SessionSettings, SkillSource, DisabledSkillRef } from "../api/types";
 import { BUILTIN_TOOL_NAMES } from "../config";
+import { RunLimitsSection } from "./settings/RunLimitsSection";
+import { ContextCompactionSection } from "./settings/ContextCompactionSection";
+import { ToolsApprovalsSection } from "./settings/ToolsApprovalsSection";
+import { SkillsSection } from "./settings/SkillsSection";
 
 export type WorkspaceSettingsSection = "limits" | "context" | "tools" | "skills";
 
@@ -38,11 +42,6 @@ const MIN_SKILL_DESCRIPTION_CHARS = 40;
 const DEFAULT_MAX_SKILL_CATALOG_CHARS = 4000;
 const MIN_SKILL_CATALOG_CHARS = 200;
 const DEFAULT_SKILL_SOURCES: SkillSource[] = ["agents", "claude", "codex"];
-const SKILL_SOURCE_OPTIONS: ReadonlyArray<{ id: SkillSource; label: string; dir: string }> = [
-  { id: "agents", label: "Agents", dir: ".agents" },
-  { id: "claude", label: "Claude", dir: ".claude" },
-  { id: "codex", label: "Codex", dir: ".codex" },
-];
 
 function normalizeSkillSources(sources: readonly SkillSource[] | undefined | null): SkillSource[] {
   if (!sources) return [...DEFAULT_SKILL_SOURCES];
@@ -544,640 +543,144 @@ export function WorkspaceSettingsPanel({
               </div>
             )}
 
-            {/* Section 1: Run Limits */}
             {currentSection === "limits" && (
-              <section className="workspace-settings-section" aria-labelledby="run-limits-heading">
-            <div className="workspace-section-header">
-              <div className="workspace-section-title">
-                <span className="workspace-section-icon" aria-hidden="true"><Gauge size={15} /></span>
-                <div>
-                  <h3 id="run-limits-heading">Run limits</h3>
-                  <p>Set execution budgets for each agent turn {sessionId ? "in this session" : "in this workspace"}.</p>
-                </div>
-              </div>
-            </div>
-            <div className="workspace-settings-card">
-              <div className="workspace-setting-row">
-                <div className="workspace-setting-meta">
-                  <div className="workspace-setting-label-row">
-                    <label htmlFor="settings-max-steps">Maximum steps</label>
-                    {inheritance("max_steps")}
-                  </div>
-                  <p>Maximum model calls allowed per turn before stopping.</p>
-                </div>
-                <div className="workspace-setting-control">
-                  <div className="workspace-compact-input" data-invalid={!stepsValid || undefined} data-disabled={locked("max_steps") || undefined}>
-                    <input
-                      type="text"
-                      id="settings-max-steps"
-                      aria-label="Maximum steps"
-                      inputMode="numeric"
-                      required
-                      aria-invalid={!stepsValid}
-                      value={steps}
-                      disabled={locked("max_steps")}
-                      onChange={event => {
-                        markOverridden("max_steps");
-                        setSteps(event.target.value);
-                      }}
-                    />
-                    <span className="workspace-input-unit">steps</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="workspace-setting-row">
-                <div className="workspace-setting-meta">
-                  <div className="workspace-setting-label-row">
-                    <label htmlFor="settings-max-seconds">Maximum run time</label>
-                    {inheritance("max_run_seconds")}
-                  </div>
-                  <p>Overall wall-clock deadline for a single turn.</p>
-                </div>
-                <div className="workspace-setting-control">
-                  <div className="workspace-compact-input" data-invalid={!secondsValid || undefined} data-disabled={locked("max_run_seconds") || undefined}>
-                    <input
-                      type="text"
-                      id="settings-max-seconds"
-                      aria-label="Maximum run time"
-                      inputMode="decimal"
-                      required
-                      aria-invalid={!secondsValid}
-                      value={seconds}
-                      disabled={locked("max_run_seconds")}
-                      onChange={event => {
-                        markOverridden("max_run_seconds");
-                        setSeconds(event.target.value);
-                      }}
-                    />
-                    <span className="workspace-input-unit">sec</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
+              <RunLimitsSection
+                sessionId={sessionId}
+                steps={steps}
+                seconds={seconds}
+                stepsValid={stepsValid}
+                secondsValid={secondsValid}
+                stepsDisabled={locked("max_steps")}
+                secondsDisabled={locked("max_run_seconds")}
+                inheritance={inheritance}
+                onStepsChange={(value) => {
+                  markOverridden("max_steps");
+                  setSteps(value);
+                }}
+                onSecondsChange={(value) => {
+                  markOverridden("max_run_seconds");
+                  setSeconds(value);
+                }}
+              />
             )}
 
-          {/* Section 2: Context & Compaction */}
-          {currentSection === "context" && (
-          <section className="workspace-settings-section" aria-labelledby="context-compaction-heading">
-            <div className="workspace-section-header">
-              <div className="workspace-section-title">
-                <span className="workspace-section-icon" aria-hidden="true"><SlidersHorizontal size={15} /></span>
-                <div>
-                  <h3 id="context-compaction-heading">Context &amp; compaction</h3>
-                  <p>Control when and how conversation history is compacted {sessionId ? "in this session" : "in this workspace"}.</p>
-                </div>
-              </div>
-            </div>
-            <div className="workspace-settings-card">
-              <div className="workspace-budget-preview" aria-hidden="true">
-                <div className="workspace-budget-legend">
-                  <span className="workspace-budget-legend-item">
-                    <i className="workspace-budget-swatch" data-kind="threshold" />
-                    Compacts at <strong>{visualThreshold}%</strong>
-                  </span>
-                  <span className="workspace-budget-legend-item">
-                    <i className="workspace-budget-swatch" data-kind="tail" />
-                    Keeps <strong>{visualTail}%</strong> recent tail
-                  </span>
-                </div>
-                <div className="workspace-budget-bar">
-                  <div className="workspace-budget-fill" style={{ width: `${visualThreshold}%` }} />
-                  <div
-                    className="workspace-budget-tail"
-                    style={{ left: `${tailStart}%`, width: `${clampedTailWidth}%` }}
-                  />
-                  <div className="workspace-budget-marker" style={{ left: `${visualThreshold}%` }} />
-                </div>
-              </div>
+            {currentSection === "context" && (
+              <ContextCompactionSection
+                sessionId={sessionId}
+                compactionThreshold={compactionThreshold}
+                tailPreservation={tailPreservation}
+                maxToolOutputChars={maxToolOutputChars}
+                hotTailMessages={hotTailMessages}
+                compactionValue={compactionValue}
+                tailValue={tailValue}
+                savedCompaction={savedCompaction}
+                savedTail={savedTail}
+                compactionValid={compactionValid}
+                tailValid={tailValid}
+                maxToolOutputValid={maxToolOutputValid}
+                hotTailValid={hotTailValid}
+                visualThreshold={visualThreshold}
+                visualTail={visualTail}
+                tailStart={tailStart}
+                clampedTailWidth={clampedTailWidth}
+                locked={locked}
+                inheritance={inheritance}
+                onCompactionChange={(value) => {
+                  markOverridden("compaction_threshold_ratio");
+                  setCompactionThreshold(value);
+                }}
+                onTailChange={(value) => {
+                  markOverridden("tail_preservation_ratio");
+                  setTailPreservation(value);
+                }}
+                onMaxToolOutputChange={(value) => {
+                  markOverridden("max_tool_output_chars");
+                  setMaxToolOutputChars(value);
+                }}
+                onHotTailChange={(value) => {
+                  markOverridden("hot_tail_messages");
+                  setHotTailMessages(value);
+                }}
+              />
+            )}
 
-              <div className="workspace-setting-row workspace-setting-row-ratio">
-                <div className="workspace-setting-meta">
-                  <div className="workspace-setting-label-row">
-                    <label htmlFor="settings-compaction-threshold">Compaction threshold ratio</label>
-                    {inheritance("compaction_threshold_ratio")}
-                  </div>
-                  <p>Context usage ratio (1%–100%) that triggers automatic compaction.</p>
-                </div>
-                <div className="workspace-ratio-control">
-                  <input
-                    type="range"
-                    className="workspace-range"
-                    aria-label="Compaction threshold slider"
-                    min={0.05}
-                    max={1}
-                    step={0.05}
-                    value={compactionValid ? compactionValue : savedCompaction}
-                    disabled={locked("compaction_threshold_ratio")}
-                    onChange={event => {
-                      markOverridden("compaction_threshold_ratio");
-                      setCompactionThreshold(event.target.value);
-                      setNotice("");
-                    }}
-                  />
-                  <div className="workspace-ratio-number" data-invalid={!compactionValid || undefined} data-disabled={locked("compaction_threshold_ratio") || undefined}>
-                    <input
-                      type="number"
-                      id="settings-compaction-threshold"
-                      aria-label="Compaction threshold ratio"
-                      inputMode="decimal"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      required
-                      aria-invalid={!compactionValid}
-                      value={compactionThreshold}
-                      disabled={locked("compaction_threshold_ratio")}
-                      onChange={event => {
-                        markOverridden("compaction_threshold_ratio");
-                        setCompactionThreshold(event.target.value);
-                      }}
-                    />
-                  </div>
-                  <span className="workspace-ratio-pill" data-invalid={!compactionValid || undefined}>
-                    {compactionValid ? `${Math.round(compactionValue * 100)}%` : "—"}
-                  </span>
-                </div>
-              </div>
+            {currentSection === "tools" && (
+              <ToolsApprovalsSection
+                mode={mode}
+                approvalTools={approvalTools}
+                disabledTools={disabledTools}
+                savedApprovalTools={saved.tool_approval.tools}
+                savedDisabledTools={saved.disabled_tools}
+                builtInTools={BUILTIN_TOOL_NAMES}
+                tools={tools}
+                filteredTools={filteredTools}
+                enabledCount={enabledCount}
+                toolQuery={toolQuery}
+                saving={saving}
+                locked={locked}
+                inheritance={inheritance}
+                onModeChange={(nextMode) => {
+                  markOverridden("tool_approval");
+                  setMode(nextMode);
+                }}
+                onToggleApprovalTool={(name) => {
+                  markOverridden("tool_approval");
+                  setApprovalTools(current => toggleTool(current, name));
+                }}
+                onToggleDisabledTool={(name) => {
+                  markOverridden("disabled_tools");
+                  setDisabledTools(current => toggleTool(current, name));
+                }}
+                onToolQueryChange={setToolQuery}
+              />
+            )}
 
-              <div className="workspace-setting-row workspace-setting-row-ratio">
-                <div className="workspace-setting-meta">
-                  <div className="workspace-setting-label-row">
-                    <label htmlFor="settings-tail-preservation">Tail preservation ratio</label>
-                    {inheritance("tail_preservation_ratio")}
-                  </div>
-                  <p>Recent context ratio (0%–95%) kept verbatim when compacting.</p>
-                </div>
-                <div className="workspace-ratio-control">
-                  <input
-                    type="range"
-                    className="workspace-range"
-                    aria-label="Tail preservation slider"
-                    min={0}
-                    max={0.95}
-                    step={0.05}
-                    value={tailValid ? tailValue : savedTail}
-                    disabled={locked("tail_preservation_ratio")}
-                    onChange={event => {
-                      markOverridden("tail_preservation_ratio");
-                      setTailPreservation(event.target.value);
-                      setNotice("");
-                    }}
-                  />
-                  <div className="workspace-ratio-number" data-invalid={!tailValid || undefined} data-disabled={locked("tail_preservation_ratio") || undefined}>
-                    <input
-                      type="number"
-                      id="settings-tail-preservation"
-                      aria-label="Tail preservation ratio"
-                      inputMode="decimal"
-                      min={0}
-                      max={0.95}
-                      step={0.05}
-                      required
-                      aria-invalid={!tailValid}
-                      value={tailPreservation}
-                      disabled={locked("tail_preservation_ratio")}
-                      onChange={event => {
-                        markOverridden("tail_preservation_ratio");
-                        setTailPreservation(event.target.value);
-                      }}
-                    />
-                  </div>
-                  <span className="workspace-ratio-pill" data-invalid={!tailValid || undefined}>
-                    {tailValid ? `${Math.round(tailValue * 100)}%` : "—"}
-                  </span>
-                </div>
-              </div>
-
-              <div className="workspace-setting-row">
-                <div className="workspace-setting-meta">
-                  <div className="workspace-setting-label-row">
-                    <label htmlFor="settings-max-tool-output">Tool output limit</label>
-                    {inheritance("max_tool_output_chars")}
-                  </div>
-                  <p>Outputs above this threshold are head+tail capped and offloaded to disk (min 256, default 12,000).</p>
-                </div>
-                <div className="workspace-setting-control">
-                  <div className="workspace-compact-input" data-invalid={!maxToolOutputValid || undefined} data-disabled={locked("max_tool_output_chars") || undefined}>
-                    <input
-                      type="text"
-                      id="settings-max-tool-output"
-                      aria-label="Tool output limit"
-                      inputMode="numeric"
-                      required
-                      aria-invalid={!maxToolOutputValid}
-                      value={maxToolOutputChars}
-                      disabled={locked("max_tool_output_chars")}
-                      onChange={event => {
-                        markOverridden("max_tool_output_chars");
-                        setMaxToolOutputChars(event.target.value);
-                      }}
-                    />
-                    <span className="workspace-input-unit">chars</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="workspace-setting-row">
-                <div className="workspace-setting-meta">
-                  <div className="workspace-setting-label-row">
-                    <label htmlFor="settings-hot-tail-messages">Hot tail messages</label>
-                    {inheritance("hot_tail_messages")}
-                  </div>
-                  <p>Recent messages kept unmasked before older tool outputs are pruned</p>
-                </div>
-                <div className="workspace-setting-control">
-                  <div className="workspace-compact-input" data-invalid={!hotTailValid || undefined} data-disabled={locked("hot_tail_messages") || undefined}>
-                    <input
-                      type="text"
-                      id="settings-hot-tail-messages"
-                      aria-label="Hot tail messages"
-                      inputMode="numeric"
-                      required
-                      aria-invalid={!hotTailValid}
-                      value={hotTailMessages}
-                      disabled={locked("hot_tail_messages")}
-                      onChange={event => {
-                        markOverridden("hot_tail_messages");
-                        setHotTailMessages(event.target.value);
-                      }}
-                    />
-                    <span className="workspace-input-unit">msgs</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-          )}
-
-          {/* Section 3: Tool Approvals & Permissions */}
-          {currentSection === "tools" && (
-          <>
-          <fieldset className="workspace-settings-section workspace-approval-policy" disabled={saving}>
-            <div className="workspace-section-header">
-              <div className="workspace-section-title">
-                <span className="workspace-section-icon" aria-hidden="true"><ShieldCheck size={15} /></span>
-                <div>
-                  <legend>Tool approval</legend>
-                  <p>Choose when the agent asks for permission before running a tool.</p>
-                </div>
-              </div>
-              {inheritance("tool_approval")}
-            </div>
-            <div className="workspace-approval-options">
-              {([
-                ["never", "Never ask", "Run enabled tools directly.", Zap],
-                ["selected", "Selected tools", "Require approval for chosen tools below.", ListChecks],
-                ["always", "Always ask", "Approve every tool call before it runs.", Lock],
-              ] as const).map(([value, title, description, Icon]) => (
-                <label key={value} className="workspace-approval-option" data-selected={mode === value}>
-                  <input
-                    type="radio"
-                    name="workspace-approval"
-                    disabled={locked("tool_approval")}
-                    value={value}
-                    checked={mode === value}
-                    onChange={() => {
-                      markOverridden("tool_approval");
-                      setMode(value);
-                    }}
-                  />
-                  <div className="workspace-approval-option-top">
-                    <span className="workspace-approval-icon" aria-hidden="true"><Icon size={14} /></span>
-                    <strong>{title}</strong>
-                    <span className="workspace-radio-dot" aria-hidden="true" />
-                  </div>
-                  <small>{description}</small>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
-          {/* Section 4: Tool Permissions */}
-          <section className="workspace-settings-section" aria-labelledby="tool-permissions-heading">
-            <div className="workspace-section-header">
-              <div className="workspace-section-title">
-                <span className="workspace-section-icon" aria-hidden="true"><Wrench size={15} /></span>
-                <div>
-                  <h3 id="tool-permissions-heading">Tool permissions</h3>
-                  <p>Control which tools the agent can invoke.</p>
-                </div>
-              </div>
-              <div className="workspace-section-actions">
-                {inheritance("disabled_tools")}
-                <span className="workspace-tool-count">{enabledCount} / {tools.length} enabled</span>
-              </div>
-            </div>
-
-            <div className="workspace-settings-card workspace-tools-card">
-              <div className="workspace-tool-search">
-                <Search size={14} aria-hidden="true" />
-                <input
-                  type="search"
-                  aria-label="Filter tools"
-                  placeholder="Filter tools…"
-                  value={toolQuery}
-                  onChange={event => setToolQuery(event.target.value)}
-                />
-              </div>
-
-              <div className="workspace-permission-list">
-                {filteredTools.length === 0 ? (
-                  <p className="workspace-tool-empty">No tools match “{toolQuery}”.</p>
-                ) : filteredTools.map(name => {
-                  const builtIn = BUILTIN_TOOL_NAMES.includes(name);
-                  const disabled = disabledTools.includes(name);
-                  const requiresApproval = !disabled && (mode === "always" || (mode === "selected" && approvalTools.includes(name)));
-                  const statusKind = disabled ? "disabled" : requiresApproval ? "approval" : "auto";
-                  return (
-                    <div className="workspace-permission-row" key={name} data-disabled={disabled || undefined}>
-                      <div className="workspace-tool-name">
-                        <code>{name}</code>
-                        <span className="workspace-tool-status" data-kind={statusKind}>
-                          {disabled ? "Disabled" : requiresApproval ? "Approval required" : "Auto-run"}
-                        </span>
-                      </div>
-                      <div className="workspace-tool-controls">
-                        {mode === "selected" && (
-                          <label className="workspace-ask-control" data-checked={approvalTools.includes(name) || undefined}>
-                            <input
-                              type="checkbox"
-                              aria-label={`Ask before ${name}`}
-                              checked={approvalTools.includes(name)}
-                              disabled={locked("tool_approval") || disabled || (!builtIn && !saved.tool_approval.tools.includes(name))}
-                              onChange={() => {
-                                markOverridden("tool_approval");
-                                setApprovalTools(current => toggleTool(current, name));
-                              }}
-                            />
-                            <span>Ask first</span>
-                          </label>
-                        )}
-                        <label className="workspace-toggle">
-                          <input
-                            type="checkbox"
-                            role="switch"
-                            aria-label={`Enable ${name}`}
-                            checked={!disabled}
-                            disabled={locked("disabled_tools") || (!builtIn && !saved.disabled_tools.includes(name))}
-                            onChange={() => {
-                              markOverridden("disabled_tools");
-                              setDisabledTools(current => toggleTool(current, name));
-                            }}
-                          />
-                          <span aria-hidden="true" />
-                        </label>
-                      </div>
-                    </div>
+            {currentSection === "skills" && (
+              <SkillsSection
+                sessionId={sessionId}
+                skillSources={skillSources}
+                disabledSkillKeySet={disabledSkillKeySet}
+                disabledSkillCount={disabledSkillCount}
+                mergedSkills={mergedSkills}
+                filteredSkills={filteredSkills}
+                skillCatalogLoading={skillCatalogLoading}
+                skillCatalogError={skillCatalogError}
+                skillQuery={skillQuery}
+                maxSkillDescriptionChars={maxSkillDescriptionChars}
+                maxSkillCatalogChars={maxSkillCatalogChars}
+                maxSkillDescriptionValid={maxSkillDescriptionValid}
+                maxSkillCatalogValid={maxSkillCatalogValid}
+                hasCatalogOverride={
+                  overrideKeys.includes("max_skill_description_chars")
+                  || overrideKeys.includes("max_skill_catalog_chars")
+                }
+                locked={locked}
+                inheritance={inheritance}
+                onToggleSource={(id) => {
+                  markOverridden("skill_sources");
+                  setSkillSources(current =>
+                    normalizeSkillSources(
+                      current.includes(id)
+                        ? current.filter(source => source !== id)
+                        : [...current, id],
+                    ),
                   );
-                })}
-              </div>
-            </div>
-            <p className="workspace-permissions-note">Tool availability also depends on the workspace and connected services.</p>
-          </section>
-          </>
-          )}
-
-          {/* Section 4: Skill Discovery */}
-          {currentSection === "skills" && (
-          <>
-          <section className="workspace-settings-section" aria-labelledby="skill-discovery-heading">
-            <div className="workspace-section-header">
-              <div className="workspace-section-title">
-                <span className="workspace-section-icon" aria-hidden="true"><Sparkles size={15} /></span>
-                <div>
-                  <h3 id="skill-discovery-heading">Skill discovery</h3>
-                  <p>Choose which skill directories are discovered {sessionId ? "in this session" : "in this workspace"}.</p>
-                </div>
-              </div>
-              {inheritance("skill_sources")}
-            </div>
-
-            <div className="workspace-settings-card">
-              <div className="workspace-permission-list">
-                {SKILL_SOURCE_OPTIONS.map(({ id, label, dir }) => {
-                  const checked = skillSources.includes(id);
-                  return (
-                    <div className="workspace-permission-row" key={id}>
-                      <div className="workspace-tool-name">
-                        {id === "agents" ? (
-                          <Bot size={14} className="skill-source-logo" aria-hidden="true" />
-                        ) : id === "claude" ? (
-                          <img className="skill-source-logo" src="/providers/claude.svg" alt="" aria-hidden="true" />
-                        ) : (
-                          <span className="skill-source-logo skill-source-openai" aria-hidden="true" />
-                        )}
-                        <span>{label}</span>
-                        <code>{dir}</code>
-                      </div>
-                      <div className="workspace-tool-controls">
-                        <label className="workspace-ask-control" data-checked={checked || undefined}>
-                          <input
-                            type="checkbox"
-                            aria-label={`${label} (${dir})`}
-                            checked={checked}
-                            disabled={locked("skill_sources")}
-                            onChange={() => {
-                              markOverridden("skill_sources");
-                              setSkillSources(current =>
-                                normalizeSkillSources(
-                                  current.includes(id)
-                                    ? current.filter(source => source !== id)
-                                    : [...current, id],
-                                ),
-                              );
-                            }}
-                          />
-                          <span>{checked ? "Enabled" : "Disabled"}</span>
-                        </label>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-            <p className="workspace-permissions-note">Precedence: Workspace before User · Agents → Claude → Codex</p>
-          </section>
-
-          <section className="workspace-settings-section" aria-labelledby="skill-catalog-budget-heading">
-            <div className="workspace-section-header">
-              <div className="workspace-section-title">
-                <span className="workspace-section-icon" aria-hidden="true"><SlidersHorizontal size={15} /></span>
-                <div>
-                  <h3 id="skill-catalog-budget-heading">Catalog budget</h3>
-                  <p>Cap the Level-1 skill catalog in the system prompt; overflow skills remain searchable via <code>search_skills</code>.</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="workspace-settings-card">
-              <div className="workspace-setting-row">
-                <div className="workspace-setting-meta">
-                  <div className="workspace-setting-label-row">
-                    <label htmlFor="settings-max-skill-description">Skill description limit</label>
-                    {inheritance("max_skill_description_chars")}
-                  </div>
-                  <p>Maximum characters per skill description in the prompt catalog (min 40, default 160).</p>
-                </div>
-                <div className="workspace-setting-control">
-                  <div className="workspace-compact-input" data-invalid={!maxSkillDescriptionValid || undefined} data-disabled={locked("max_skill_description_chars") || undefined}>
-                    <input
-                      type="text"
-                      id="settings-max-skill-description"
-                      aria-label="Skill description limit"
-                      inputMode="numeric"
-                      required
-                      aria-invalid={!maxSkillDescriptionValid}
-                      value={maxSkillDescriptionChars}
-                      disabled={locked("max_skill_description_chars")}
-                      onChange={event => {
-                        markOverridden("max_skill_description_chars");
-                        setMaxSkillDescriptionChars(event.target.value);
-                      }}
-                    />
-                    <span className="workspace-input-unit">chars</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="workspace-setting-row">
-                <div className="workspace-setting-meta">
-                  <div className="workspace-setting-label-row">
-                    <label htmlFor="settings-max-skill-catalog">Skill catalog budget</label>
-                    {inheritance("max_skill_catalog_chars")}
-                  </div>
-                  <p>Total character budget for &lt;available_skills&gt; before overflow skills move to search_skills (min 200, default 4,000).</p>
-                </div>
-                <div className="workspace-setting-control">
-                  <div className="workspace-compact-input" data-invalid={!maxSkillCatalogValid || undefined} data-disabled={locked("max_skill_catalog_chars") || undefined}>
-                    <input
-                      type="text"
-                      id="settings-max-skill-catalog"
-                      aria-label="Skill catalog budget"
-                      inputMode="numeric"
-                      required
-                      aria-invalid={!maxSkillCatalogValid}
-                      value={maxSkillCatalogChars}
-                      disabled={locked("max_skill_catalog_chars")}
-                      onChange={event => {
-                        markOverridden("max_skill_catalog_chars");
-                        setMaxSkillCatalogChars(event.target.value);
-                      }}
-                    />
-                    <span className="workspace-input-unit">chars</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="workspace-settings-section" aria-labelledby="individual-skills-heading">
-            <div className="workspace-section-header">
-              <div className="workspace-section-title">
-                <span className="workspace-section-icon" aria-hidden="true"><Sparkles size={15} /></span>
-                <div>
-                  <h3 id="individual-skills-heading">Individual skills</h3>
-                  <p>Disable specific skills without turning off an entire directory.</p>
-                </div>
-              </div>
-              <div className="workspace-section-actions">
-                {inheritance("disabled_skills")}
-                <span className="workspace-tool-count">
-                  {disabledSkillCount > 0 ? `${disabledSkillCount} disabled` : "All enabled"}
-                </span>
-              </div>
-            </div>
-
-            <div className="workspace-settings-card workspace-tools-card">
-              {skillCatalogError && (
-                <p role="alert" className="workspace-skill-error">
-                  Could not load skills: {skillCatalogError}
-                </p>
-              )}
-              {mergedSkills.length > 5 && (
-                <div className="workspace-tool-search">
-                  <Search size={14} aria-hidden="true" />
-                  <input
-                    type="search"
-                    aria-label="Filter skills"
-                    placeholder="Filter skills…"
-                    value={skillQuery}
-                    onChange={event => setSkillQuery(event.target.value)}
-                  />
-                </div>
-              )}
-
-              <div className="workspace-permission-list">
-                {skillCatalogLoading && mergedSkills.length === 0 ? (
-                  <p className="workspace-tool-empty">Loading discovered skills…</p>
-                ) : mergedSkills.length === 0 ? (
-                  <p className="workspace-tool-empty">
-                    {sessionId ? "No skills discovered." : "Open a session to browse discovered skills."}
-                  </p>
-                ) : filteredSkills.length === 0 ? (
-                  <p className="workspace-tool-empty">No skills match “{skillQuery}”.</p>
-                ) : filteredSkills.map(skill => {
-                  const key = skillRefKey(skill);
-                  const isDisabled = disabledSkillKeySet.has(key);
-                  const shadows = !isDisabled ? (skill.shadows ?? []) : [];
-                  return (
-                    <div className="workspace-permission-row" key={key} data-disabled={isDisabled || undefined}>
-                      <div className="workspace-skill-meta">
-                        <div className="workspace-tool-name">
-                          <code>{skill.name}</code>
-                          <span className="workspace-skill-badge" data-scope={skill.scope}>{skill.scope}</span>
-                          <span className="workspace-skill-badge">{skill.source}</span>
-                          {shadows.length > 0 && (
-                            <span
-                              className="workspace-skill-badge"
-                              data-shadow="true"
-                              title={`Overrides ${shadows.map(s => `${s.scope}/${s.source}`).join(", ")}`}
-                            >
-                              {shadows.length === 1
-                                ? `Overrides ${shadows[0].scope}/${shadows[0].source}`
-                                : `Shadows ${shadows.length}`}
-                            </span>
-                          )}
-                          {isDisabled && (
-                            <span className="workspace-tool-status" data-kind="disabled">Disabled</span>
-                          )}
-                        </div>
-                        {skill.description && (
-                          <p className="workspace-skill-desc" title={skill.description}>{skill.description}</p>
-                        )}
-                      </div>
-                      <div className="workspace-tool-controls">
-                        <label className="workspace-toggle">
-                          <input
-                            type="checkbox"
-                            role="switch"
-                            aria-label={`Enable skill ${skill.name} (${skill.scope}, ${skill.source})`}
-                            checked={!isDisabled}
-                            disabled={locked("disabled_skills")}
-                            onChange={() => {
-                              markOverridden("disabled_skills");
-                              setDisabledSkills(current =>
-                                toggleDisabledSkill(current, {
-                                  name: skill.name,
-                                  scope: skill.scope,
-                                  source: skill.source,
-                                }),
-                              );
-                            }}
-                          />
-                          <span aria-hidden="true" />
-                        </label>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-            <p className="workspace-permissions-note">Disabling a workspace skill falls back to a matching user skill if one exists.</p>
-          </section>
-          </>
-          )}
+                }}
+                onToggleSkill={(ref) => {
+                  markOverridden("disabled_skills");
+                  setDisabledSkills(current => toggleDisabledSkill(current, ref));
+                }}
+                onSkillQueryChange={setSkillQuery}
+                onMaxSkillDescriptionChange={(value) => {
+                  markOverridden("max_skill_description_chars");
+                  setMaxSkillDescriptionChars(value);
+                }}
+                onMaxSkillCatalogChange={(value) => {
+                  markOverridden("max_skill_catalog_chars");
+                  setMaxSkillCatalogChars(value);
+                }}
+              />
+            )}
           </div>
         </div>
 
