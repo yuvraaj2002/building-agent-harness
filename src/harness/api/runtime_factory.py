@@ -13,9 +13,15 @@ from harness.runtime import AgentRuntime, DEFAULT_MAX_STEPS, DEFAULT_MAX_RUN_SEC
 from harness.session_events import TranscriptStore
 from harness.settings.session import SessionSettings
 from harness.settings.workspace import WorkspaceSettings
-from harness.skills import SkillRegistry
+from harness.skills import (
+    DEFAULT_MAX_SKILL_CATALOG_CHARS,
+    DEFAULT_MAX_SKILL_DESCRIPTION_CHARS,
+    SkillRegistry,
+    build_skill_catalog,
+)
 from harness.tools import ToolRegistry, from_workspace
 from harness.tools.load_skill import LOAD_SKILL_PARAMETERS, make_load_skill
+from harness.tools.search_skills import SEARCH_SKILLS_PARAMETERS, make_search_skills
 from harness.types import Session, ToolSpec
 from harness.types.tool_result import ToolError
 from harness.workspaces.git import GitClient
@@ -84,12 +90,26 @@ def build_runtime_for_session(
         disabled_skills=disabled_skill_keys,
     )
     selected_skills = _load_selected_skills(session, skill_names, registry=skills_registry)
+    max_skill_description_chars = (
+        effective_settings.max_skill_description_chars
+        if effective_settings is not None
+        else DEFAULT_MAX_SKILL_DESCRIPTION_CHARS
+    )
+    max_skill_catalog_chars = (
+        effective_settings.max_skill_catalog_chars
+        if effective_settings is not None
+        else DEFAULT_MAX_SKILL_CATALOG_CHARS
+    )
+    catalog = build_skill_catalog(
+        discovered.values(),
+        max_description_chars=max_skill_description_chars,
+        max_catalog_chars=max_skill_catalog_chars,
+    )
     available_skills = [
-        (s.name, s.description, str(s.scope))
-        for s in discovered.values()
-        if not s.disable_model_invocation
+        (entry.name, entry.description, entry.scope)
+        for entry in catalog.entries
     ]
-    if available_skills and "load_skill" not in disabled_tools:
+    if catalog.total_available > 0 and "load_skill" not in disabled_tools:
         registry.register(ToolSpec(
             name="load_skill",
             description="Load full instructions or a bundled resource file for an available skill.",
@@ -97,6 +117,16 @@ def build_runtime_for_session(
             handler=make_load_skill(
                 skills_registry,
                 already_loaded=[name for name, _ in selected_skills],
+            ),
+        ))
+    if catalog.omitted and "search_skills" not in disabled_tools:
+        registry.register(ToolSpec(
+            name="search_skills",
+            description="Search all available skills by keyword when the skill catalog is truncated.",
+            parameters=SEARCH_SKILLS_PARAMETERS,
+            handler=make_search_skills(
+                skills_registry,
+                catalog_names=[entry.name for entry in catalog.entries],
             ),
         ))
     saved_metadata = _resolve_session_metadata(session, session_settings)
@@ -150,6 +180,7 @@ def build_runtime_for_session(
             max_steps=max_steps, max_run_seconds=max_run_seconds,
             selected_skills=selected_skills,
             available_skills=available_skills,
+            omitted_skills_count=len(catalog.omitted),
             max_tool_output_chars=max_tool_output_chars,
             tool_output_dir=tool_output_dir,
             hot_tail_messages=hot_tail_messages,

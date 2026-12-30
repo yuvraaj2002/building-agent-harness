@@ -105,6 +105,8 @@ export interface WorkspaceSettings {
   hot_tail_messages?: number;
   skill_sources?: SkillSource[];
   disabled_skills?: DisabledSkillRef[];
+  max_skill_description_chars?: number;
+  max_skill_catalog_chars?: number;
 }
 
 export interface RegisteredWorkspace {
@@ -143,6 +145,8 @@ export interface SessionSettings {
   hot_tail_messages?: number | null;
   skill_sources?: SkillSource[] | null;
   disabled_skills?: DisabledSkillRef[] | null;
+  max_skill_description_chars?: number | null;
+  max_skill_catalog_chars?: number | null;
 }
 export interface WorkspaceSummary { id: string; path: string }
 export interface SessionSummary { id: string; title: string; created_at: string; updated_at: string }

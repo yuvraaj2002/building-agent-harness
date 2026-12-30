@@ -19,7 +19,13 @@ from harness.session_events.transcript_store import (
     workspace_storage_directory,
 )
 from harness.settings.models import AgentSettings
-from harness.skills.skills_config import DEFAULT_SKILL_SOURCES
+from harness.skills.skills_config import (
+    DEFAULT_MAX_SKILL_CATALOG_CHARS,
+    DEFAULT_MAX_SKILL_DESCRIPTION_CHARS,
+    DEFAULT_SKILL_SOURCES,
+    MIN_SKILL_CATALOG_CHARS,
+    MIN_SKILL_DESCRIPTION_CHARS,
+)
 
 
 _ToolName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")]
@@ -124,6 +130,12 @@ class WorkspaceSettings(BaseModel):
     )
     hot_tail_messages: int = Field(
         default=context_config.HOT_TAIL_MESSAGES, ge=0,
+    )
+    max_skill_description_chars: int = Field(
+        default=DEFAULT_MAX_SKILL_DESCRIPTION_CHARS, ge=MIN_SKILL_DESCRIPTION_CHARS,
+    )
+    max_skill_catalog_chars: int = Field(
+        default=DEFAULT_MAX_SKILL_CATALOG_CHARS, ge=MIN_SKILL_CATALOG_CHARS,
     )
 
     @field_validator("disabled_tools")

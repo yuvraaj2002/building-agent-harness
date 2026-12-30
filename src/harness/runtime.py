@@ -106,6 +106,7 @@ class AgentRuntime:
         max_run_seconds: float = DEFAULT_MAX_RUN_SECONDS,
         selected_skills: list[tuple[str, str]] | None = None,
         available_skills: Collection[tuple[str, str, str]] = (),
+        omitted_skills_count: int = 0,
         context_manager: ContextManager | None = None,
         max_tool_output_chars: int | None = context_config.MAX_TOOL_OUTPUT_CHARS,
         tool_output_dir: Path | str | None = None,
@@ -127,6 +128,10 @@ class AgentRuntime:
             raise ValueError("max_tool_output_chars must be a positive integer or None")
         if isinstance(hot_tail_messages, bool) or not isinstance(hot_tail_messages, int) or hot_tail_messages < 0:
             raise ValueError("hot_tail_messages must be a non-negative integer")
+        if (isinstance(omitted_skills_count, bool)
+                or not isinstance(omitted_skills_count, int)
+                or omitted_skills_count < 0):
+            raise ValueError("omitted_skills_count must be a non-negative integer")
         self.max_steps = max_steps
         self.max_run_seconds = max_run_seconds
         self.max_tool_output_chars = max_tool_output_chars
@@ -136,6 +141,7 @@ class AgentRuntime:
                                    if context_manager is not None and context_manager.summarizer is not None else None)
         self.selected_skills = selected_skills or []
         self.available_skills = list(available_skills)
+        self.omitted_skills_count = omitted_skills_count
         self.adapter = model
         self.model = model
         self.context_manager = context_manager
@@ -178,6 +184,11 @@ class AgentRuntime:
             ]
             for name, description, scope in self.available_skills:
                 catalog_lines.append(f"- {name} ({scope}): {description}")
+            if self.omitted_skills_count > 0:
+                catalog_lines.append(
+                    f"...and {self.omitted_skills_count} more skills omitted due to catalog budget. "
+                    "Call search_skills(query=...) to find additional skills by keyword."
+                )
             catalog_lines.append("</available_skills>")
             system_context.append("\n".join(catalog_lines))
         if system_context:
@@ -193,6 +204,7 @@ class AgentRuntime:
             "thinking": getattr(self.adapter, "think", None),
             "system": SYSTEM_PROMPT, "skills": self.selected_skills,
             "available_skills": self.available_skills,
+            "omitted_skills_count": self.omitted_skills_count,
             "tools": [{"name": spec.name, "description": spec.description, "parameters": spec.parameters}
                       for spec in self.registry.specs()],
         }, ensure_ascii=False, separators=(",", ":"), sort_keys=True)

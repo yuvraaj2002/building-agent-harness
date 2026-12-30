@@ -93,6 +93,8 @@ it("displays, validates, resets, and saves compaction ratios in workspace settin
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude", "codex"],
     disabled_skills: [],
+    max_skill_description_chars: 160,
+    max_skill_catalog_chars: 4000,
   }));
 });
 
@@ -148,6 +150,8 @@ it("displays, validates, resets, and saves max_tool_output_chars in workspace se
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude", "codex"],
     disabled_skills: [],
+    max_skill_description_chars: 160,
+    max_skill_catalog_chars: 4000,
   }));
 });
 
@@ -211,6 +215,8 @@ it("displays, validates, resets, and saves hot_tail_messages in workspace settin
     hot_tail_messages: 12,
     skill_sources: ["agents", "claude", "codex"],
     disabled_skills: [],
+    max_skill_description_chars: 160,
+    max_skill_catalog_chars: 4000,
   }));
 });
 
@@ -317,6 +323,8 @@ it("preserves unsaved edits across section switches and saves them together", as
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude"],
     disabled_skills: [],
+    max_skill_description_chars: 160,
+    max_skill_catalog_chars: 4000,
   }));
 });
 
@@ -365,6 +373,8 @@ it("displays skill discovery sources, validates non-empty selection, and saves a
     hot_tail_messages: 8,
     skill_sources: ["agents"],
     disabled_skills: [],
+    max_skill_description_chars: 160,
+    max_skill_catalog_chars: 4000,
   }));
 });
 
@@ -471,6 +481,8 @@ it("preserves unsaved edits across section switches and saves them together", as
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude"],
     disabled_skills: [],
+    max_skill_description_chars: 160,
+    max_skill_catalog_chars: 4000,
   }));
 });
 
@@ -620,6 +632,8 @@ it("allows re-enabling a saved disabled skill in workspace mode even without a s
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude", "codex"],
     disabled_skills: [],
+    max_skill_description_chars: 160,
+    max_skill_catalog_chars: 4000,
   }));
 });
 
@@ -713,4 +727,68 @@ it("shows shadow badges for colliding skills and refreshes catalog after saving"
     expect(screen.getByRole("switch", { name: "Enable skill deploy (user, agents)" })).toBeTruthy();
   });
   expect(screen.queryByText("Overrides user/agents")).toBeNull();
+});
+
+it("displays, validates, resets, and saves skill catalog budget settings in workspace settings", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" initialSection="skills" onRegister={onRegister} />);
+  const descLimit = await screen.findByRole("textbox", { name: "Skill description limit" }) as HTMLInputElement;
+  const catalogBudget = screen.getByRole("textbox", { name: "Skill catalog budget" }) as HTMLInputElement;
+  expect(descLimit.value).toBe("160");
+  expect(catalogBudget.value).toBe("4000");
+
+  const saveButton = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+  const resetButton = screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
+
+  fireEvent.change(descLimit, { target: { value: "20" } });
+  expect(descLimit.getAttribute("aria-invalid")).toBe("true");
+  expect(saveButton.disabled).toBe(true);
+  expect(resetButton.disabled).toBe(false);
+
+  fireEvent.click(resetButton);
+  expect(descLimit.value).toBe("160");
+  expect(saveButton.disabled).toBe(true);
+
+  fireEvent.change(descLimit, { target: { value: "100" } });
+  fireEvent.change(catalogBudget, { target: { value: "2500" } });
+  expect(saveButton.disabled).toBe(false);
+  fireEvent.click(saveButton);
+
+  await waitFor(() => expect(saveWorkspaceSettings).toHaveBeenCalledWith("w", {
+    agent: { max_steps: 20, max_run_seconds: 120 },
+    disabled_tools: [],
+    tool_approval: { mode: "never", tools: [] },
+    compaction_threshold_ratio: 0.8,
+    tail_preservation_ratio: 0.2,
+    max_tool_output_chars: 12000,
+    hot_tail_messages: 8,
+    skill_sources: ["agents", "claude", "codex"],
+    disabled_skills: [],
+    max_skill_description_chars: 100,
+    max_skill_catalog_chars: 2500,
+  }));
+});
+
+it("allows overriding skill catalog budget settings in session settings", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" initialSection="skills" onRegister={onRegister} />);
+  const overrideDesc = await screen.findByRole("checkbox", { name: "Override max_skill_description_chars" }) as HTMLInputElement;
+  const overrideCatalog = screen.getByRole("checkbox", { name: "Override max_skill_catalog_chars" }) as HTMLInputElement;
+  const descLimit = screen.getByRole("textbox", { name: "Skill description limit" }) as HTMLInputElement;
+  const catalogBudget = screen.getByRole("textbox", { name: "Skill catalog budget" }) as HTMLInputElement;
+  expect(overrideDesc.checked).toBe(false);
+  expect(overrideCatalog.checked).toBe(false);
+
+  fireEvent.change(descLimit, { target: { value: "120" } });
+  fireEvent.change(catalogBudget, { target: { value: "1500" } });
+  expect(overrideDesc.checked).toBe(true);
+  expect(overrideCatalog.checked).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(saveSessionSettings).toHaveBeenCalledWith("s", {
+    provider: "ollama",
+    model: "example",
+    agent: { max_steps: 5 },
+    max_skill_description_chars: 120,
+    max_skill_catalog_chars: 1500,
+  }));
 });

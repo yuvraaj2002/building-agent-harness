@@ -25,7 +25,7 @@ const SETTINGS_SECTIONS: ReadonlyArray<{
     keys: ["compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages"],
   },
   { id: "tools", label: "Tools & Approvals", icon: ShieldCheck, keys: ["tool_approval", "disabled_tools"] },
-  { id: "skills", label: "Skills", icon: Sparkles, keys: ["skill_sources", "disabled_skills"] },
+  { id: "skills", label: "Skills", icon: Sparkles, keys: ["skill_sources", "disabled_skills", "max_skill_description_chars", "max_skill_catalog_chars"] },
 ];
 
 const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8;
@@ -33,6 +33,10 @@ const DEFAULT_TAIL_PRESERVATION_RATIO = 0.2;
 const DEFAULT_MAX_TOOL_OUTPUT_CHARS = 12000;
 const MIN_TOOL_OUTPUT_CHARS = 256;
 const DEFAULT_HOT_TAIL_MESSAGES = 8;
+const DEFAULT_MAX_SKILL_DESCRIPTION_CHARS = 160;
+const MIN_SKILL_DESCRIPTION_CHARS = 40;
+const DEFAULT_MAX_SKILL_CATALOG_CHARS = 4000;
+const MIN_SKILL_CATALOG_CHARS = 200;
 const DEFAULT_SKILL_SOURCES: SkillSource[] = ["agents", "claude", "codex"];
 const SKILL_SOURCE_OPTIONS: ReadonlyArray<{ id: SkillSource; label: string; dir: string }> = [
   { id: "agents", label: "Agents", dir: ".agents" },
@@ -131,6 +135,8 @@ export function WorkspaceSettingsPanel({
   const [disabledTools, setDisabledTools] = useState<string[]>([]);
   const [skillSources, setSkillSources] = useState<SkillSource[]>(DEFAULT_SKILL_SOURCES);
   const [disabledSkills, setDisabledSkills] = useState<DisabledSkillRef[]>([]);
+  const [maxSkillDescriptionChars, setMaxSkillDescriptionChars] = useState("");
+  const [maxSkillCatalogChars, setMaxSkillCatalogChars] = useState("");
   const [skillCatalog, setSkillCatalog] = useState<SkillSummary[]>([]);
   const [skillCatalogError, setSkillCatalogError] = useState("");
   const [skillCatalogLoading, setSkillCatalogLoading] = useState(false);
@@ -154,6 +160,8 @@ export function WorkspaceSettingsPanel({
     setDisabledTools(settings.disabled_tools);
     setSkillSources(normalizeSkillSources(settings.skill_sources));
     setDisabledSkills(normalizeDisabledSkills(settings.disabled_skills));
+    setMaxSkillDescriptionChars(String(settings.max_skill_description_chars ?? DEFAULT_MAX_SKILL_DESCRIPTION_CHARS));
+    setMaxSkillCatalogChars(String(settings.max_skill_catalog_chars ?? DEFAULT_MAX_SKILL_CATALOG_CHARS));
   }
 
   useEffect(() => {
@@ -186,7 +194,7 @@ export function WorkspaceSettingsPanel({
           setOverrides(result.overrides);
           const keys = [
             ...Object.keys(result.overrides.agent ?? {}),
-            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages", "skill_sources", "disabled_skills"] as const)
+            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages", "skill_sources", "disabled_skills", "max_skill_description_chars", "max_skill_catalog_chars"] as const)
               .filter(key => result.overrides[key] != null),
           ];
           setOverrideKeys(keys);
@@ -249,13 +257,19 @@ export function WorkspaceSettingsPanel({
   const hotTailValid = Number.isSafeInteger(hotTailValue) && hotTailValue >= 0;
   const normalizedSkillSources = normalizeSkillSources(skillSources);
   const normalizedDisabledSkills = normalizeDisabledSkills(disabledSkills);
+  const maxSkillDescriptionValue = maxSkillDescriptionChars.trim() === "" ? NaN : Number(maxSkillDescriptionChars);
+  const maxSkillCatalogValue = maxSkillCatalogChars.trim() === "" ? NaN : Number(maxSkillCatalogChars);
+  const maxSkillDescriptionValid = Number.isSafeInteger(maxSkillDescriptionValue) && maxSkillDescriptionValue >= MIN_SKILL_DESCRIPTION_CHARS;
+  const maxSkillCatalogValid = Number.isSafeInteger(maxSkillCatalogValue) && maxSkillCatalogValue >= MIN_SKILL_CATALOG_CHARS;
   const skillSourcesValid = normalizedSkillSources.length > 0;
-  const valid = stepsValid && secondsValid && compactionValid && tailValid && maxToolOutputValid && hotTailValid && skillSourcesValid;
+  const valid = stepsValid && secondsValid && compactionValid && tailValid && maxToolOutputValid && hotTailValid && skillSourcesValid && maxSkillDescriptionValid && maxSkillCatalogValid;
   const selectedTools = mode === "selected" ? approvalTools : [];
   const savedCompaction = saved?.compaction_threshold_ratio ?? DEFAULT_COMPACTION_THRESHOLD_RATIO;
   const savedTail = saved?.tail_preservation_ratio ?? DEFAULT_TAIL_PRESERVATION_RATIO;
   const savedMaxToolOutput = saved?.max_tool_output_chars ?? DEFAULT_MAX_TOOL_OUTPUT_CHARS;
   const savedHotTail = saved?.hot_tail_messages ?? DEFAULT_HOT_TAIL_MESSAGES;
+  const savedMaxSkillDescription = saved?.max_skill_description_chars ?? DEFAULT_MAX_SKILL_DESCRIPTION_CHARS;
+  const savedMaxSkillCatalog = saved?.max_skill_catalog_chars ?? DEFAULT_MAX_SKILL_CATALOG_CHARS;
   const savedSkillSources = normalizeSkillSources(saved?.skill_sources);
   const savedDisabledSkills = normalizeDisabledSkills(saved?.disabled_skills);
   const dirty = Boolean(saved && (!sameTools(overrideKeys, savedKeys)
@@ -265,6 +279,8 @@ export function WorkspaceSettingsPanel({
     || tailValue !== savedTail
     || maxToolOutputValue !== savedMaxToolOutput
     || hotTailValue !== savedHotTail
+    || maxSkillDescriptionValue !== savedMaxSkillDescription
+    || maxSkillCatalogValue !== savedMaxSkillCatalog
     || mode !== saved.tool_approval.mode
     || !sameTools(selectedTools, saved.tool_approval.tools)
     || !sameTools(disabledTools, saved.disabled_tools)
@@ -340,6 +356,12 @@ export function WorkspaceSettingsPanel({
               if (key === "disabled_tools") setDisabledTools(defaults.disabled_tools);
               if (key === "skill_sources") setSkillSources(normalizeSkillSources(defaults.skill_sources));
               if (key === "disabled_skills") setDisabledSkills(normalizeDisabledSkills(defaults.disabled_skills));
+              if (key === "max_skill_description_chars") {
+                setMaxSkillDescriptionChars(String(defaults.max_skill_description_chars ?? DEFAULT_MAX_SKILL_DESCRIPTION_CHARS));
+              }
+              if (key === "max_skill_catalog_chars") {
+                setMaxSkillCatalogChars(String(defaults.max_skill_catalog_chars ?? DEFAULT_MAX_SKILL_CATALOG_CHARS));
+              }
               if (key === "tool_approval") {
                 setMode(defaults.tool_approval.mode);
                 setApprovalTools(defaults.tool_approval.tools);
@@ -377,6 +399,8 @@ export function WorkspaceSettingsPanel({
         hot_tail_messages: hotTailValue,
         skill_sources: normalizedSkillSources,
         disabled_skills: normalizedDisabledSkills,
+        max_skill_description_chars: maxSkillDescriptionValue,
+        max_skill_catalog_chars: maxSkillCatalogValue,
       };
       let result = values;
       if (sessionId) {
@@ -390,6 +414,8 @@ export function WorkspaceSettingsPanel({
         delete next.hot_tail_messages;
         delete next.skill_sources;
         delete next.disabled_skills;
+        delete next.max_skill_description_chars;
+        delete next.max_skill_catalog_chars;
         const agent: Partial<WorkspaceSettings["agent"]> = {};
         for (const key of ["max_steps", "max_run_seconds"] as const) {
           if (overrideKeys.includes(key)) agent[key] = values.agent[key];
@@ -403,6 +429,8 @@ export function WorkspaceSettingsPanel({
         if (overrideKeys.includes("hot_tail_messages")) next.hot_tail_messages = hotTailValue;
         if (overrideKeys.includes("skill_sources")) next.skill_sources = normalizedSkillSources;
         if (overrideKeys.includes("disabled_skills")) next.disabled_skills = normalizedDisabledSkills;
+        if (overrideKeys.includes("max_skill_description_chars")) next.max_skill_description_chars = maxSkillDescriptionValue;
+        if (overrideKeys.includes("max_skill_catalog_chars")) next.max_skill_catalog_chars = maxSkillCatalogValue;
         const stored = await saveSessionSettings(sessionId, next);
         setOverrides(stored);
         setSavedKeys([...overrideKeys]);
@@ -970,6 +998,78 @@ export function WorkspaceSettingsPanel({
               </div>
             </div>
             <p className="workspace-permissions-note">Precedence: Workspace before User · Agents → Claude → Codex</p>
+          </section>
+
+          <section className="workspace-settings-section" aria-labelledby="skill-catalog-budget-heading">
+            <div className="workspace-section-header">
+              <div className="workspace-section-title">
+                <span className="workspace-section-icon" aria-hidden="true"><SlidersHorizontal size={15} /></span>
+                <div>
+                  <h3 id="skill-catalog-budget-heading">Catalog budget</h3>
+                  <p>Cap the Level-1 skill catalog in the system prompt; overflow skills remain searchable via <code>search_skills</code>.</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="workspace-settings-card">
+              <div className="workspace-setting-row">
+                <div className="workspace-setting-meta">
+                  <div className="workspace-setting-label-row">
+                    <label htmlFor="settings-max-skill-description">Skill description limit</label>
+                    {inheritance("max_skill_description_chars")}
+                  </div>
+                  <p>Maximum characters per skill description in the prompt catalog (min 40, default 160).</p>
+                </div>
+                <div className="workspace-setting-control">
+                  <div className="workspace-compact-input" data-invalid={!maxSkillDescriptionValid || undefined} data-disabled={locked("max_skill_description_chars") || undefined}>
+                    <input
+                      type="text"
+                      id="settings-max-skill-description"
+                      aria-label="Skill description limit"
+                      inputMode="numeric"
+                      required
+                      aria-invalid={!maxSkillDescriptionValid}
+                      value={maxSkillDescriptionChars}
+                      disabled={locked("max_skill_description_chars")}
+                      onChange={event => {
+                        markOverridden("max_skill_description_chars");
+                        setMaxSkillDescriptionChars(event.target.value);
+                      }}
+                    />
+                    <span className="workspace-input-unit">chars</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="workspace-setting-row">
+                <div className="workspace-setting-meta">
+                  <div className="workspace-setting-label-row">
+                    <label htmlFor="settings-max-skill-catalog">Skill catalog budget</label>
+                    {inheritance("max_skill_catalog_chars")}
+                  </div>
+                  <p>Total character budget for &lt;available_skills&gt; before overflow skills move to search_skills (min 200, default 4,000).</p>
+                </div>
+                <div className="workspace-setting-control">
+                  <div className="workspace-compact-input" data-invalid={!maxSkillCatalogValid || undefined} data-disabled={locked("max_skill_catalog_chars") || undefined}>
+                    <input
+                      type="text"
+                      id="settings-max-skill-catalog"
+                      aria-label="Skill catalog budget"
+                      inputMode="numeric"
+                      required
+                      aria-invalid={!maxSkillCatalogValid}
+                      value={maxSkillCatalogChars}
+                      disabled={locked("max_skill_catalog_chars")}
+                      onChange={event => {
+                        markOverridden("max_skill_catalog_chars");
+                        setMaxSkillCatalogChars(event.target.value);
+                      }}
+                    />
+                    <span className="workspace-input-unit">chars</span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </section>
 
           <section className="workspace-settings-section" aria-labelledby="individual-skills-heading">
