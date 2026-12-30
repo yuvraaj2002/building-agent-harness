@@ -3,8 +3,8 @@ import {
   AlertCircle, Bot, Check, Gauge, Layers, ListChecks, Lock,
   RotateCcw, Search, ShieldCheck, SlidersHorizontal, Sparkles, Wrench, Zap,
 } from "lucide-react";
-import { ApiError, getWorkspaceSettings, registerWorkspace, saveWorkspaceSettings, getSessionSettings, saveSessionSettings } from "../api/client";
-import type { WorkspaceSettings, SessionSettings, SkillSource } from "../api/types";
+import { ApiError, getWorkspaceSettings, registerWorkspace, saveWorkspaceSettings, getSessionSettings, saveSessionSettings, listSkills, type SkillSummary } from "../api/client";
+import type { WorkspaceSettings, SessionSettings, SkillSource, DisabledSkillRef } from "../api/types";
 import { BUILTIN_TOOL_NAMES } from "../config";
 
 export type WorkspaceSettingsSection = "limits" | "context" | "tools" | "skills";
@@ -25,7 +25,7 @@ const SETTINGS_SECTIONS: ReadonlyArray<{
     keys: ["compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages"],
   },
   { id: "tools", label: "Tools & Approvals", icon: ShieldCheck, keys: ["tool_approval", "disabled_tools"] },
-  { id: "skills", label: "Skills", icon: Sparkles, keys: ["skill_sources"] },
+  { id: "skills", label: "Skills", icon: Sparkles, keys: ["skill_sources", "disabled_skills"] },
 ];
 
 const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8;
@@ -44,6 +44,48 @@ function normalizeSkillSources(sources: readonly SkillSource[] | undefined | nul
   if (!sources) return [...DEFAULT_SKILL_SOURCES];
   const selected = new Set(sources);
   return DEFAULT_SKILL_SOURCES.filter(source => selected.has(source));
+}
+
+function skillRefKey(ref: Pick<DisabledSkillRef, "name" | "scope" | "source">): string {
+  return `${ref.name}\0${ref.scope}\0${ref.source}`;
+}
+
+function normalizeDisabledSkills(refs: readonly DisabledSkillRef[] | undefined | null): DisabledSkillRef[] {
+  if (!refs) return [];
+  const seen = new Set<string>();
+  const result: DisabledSkillRef[] = [];
+  for (const ref of refs) {
+    const key = skillRefKey(ref);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({ name: ref.name, scope: ref.scope, source: ref.source });
+  }
+  result.sort((a, b) =>
+    a.name.localeCompare(b.name)
+    || a.scope.localeCompare(b.scope)
+    || a.source.localeCompare(b.source),
+  );
+  return result;
+}
+
+function sameSkillRefs(a: readonly DisabledSkillRef[], b: readonly DisabledSkillRef[]): boolean {
+  return a.length === b.length && a.every((ref, index) => {
+    const other = b[index];
+    return other !== undefined
+      && ref.name === other.name
+      && ref.scope === other.scope
+      && ref.source === other.source;
+  });
+}
+
+function toggleDisabledSkill(refs: readonly DisabledSkillRef[], target: DisabledSkillRef): DisabledSkillRef[] {
+  const key = skillRefKey(target);
+  const exists = refs.some(ref => skillRefKey(ref) === key);
+  return normalizeDisabledSkills(
+    exists
+      ? refs.filter(ref => skillRefKey(ref) !== key)
+      : [...refs, target],
+  );
 }
 
 function toggleTool(names: string[], name: string) {
@@ -88,6 +130,12 @@ export function WorkspaceSettingsPanel({
   const [approvalTools, setApprovalTools] = useState<string[]>([]);
   const [disabledTools, setDisabledTools] = useState<string[]>([]);
   const [skillSources, setSkillSources] = useState<SkillSource[]>(DEFAULT_SKILL_SOURCES);
+  const [disabledSkills, setDisabledSkills] = useState<DisabledSkillRef[]>([]);
+  const [skillCatalog, setSkillCatalog] = useState<SkillSummary[]>([]);
+  const [skillCatalogError, setSkillCatalogError] = useState("");
+  const [skillCatalogLoading, setSkillCatalogLoading] = useState(false);
+  const [skillCatalogRefresh, setSkillCatalogRefresh] = useState(0);
+  const [skillQuery, setSkillQuery] = useState("");
   const [toolQuery, setToolQuery] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -105,6 +153,7 @@ export function WorkspaceSettingsPanel({
     setApprovalTools(settings.tool_approval.tools);
     setDisabledTools(settings.disabled_tools);
     setSkillSources(normalizeSkillSources(settings.skill_sources));
+    setDisabledSkills(normalizeDisabledSkills(settings.disabled_skills));
   }
 
   useEffect(() => {
@@ -137,7 +186,7 @@ export function WorkspaceSettingsPanel({
           setOverrides(result.overrides);
           const keys = [
             ...Object.keys(result.overrides.agent ?? {}),
-            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages", "skill_sources"] as const)
+            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages", "skill_sources", "disabled_skills"] as const)
               .filter(key => result.overrides[key] != null),
           ];
           setOverrideKeys(keys);
@@ -155,6 +204,36 @@ export function WorkspaceSettingsPanel({
     return () => controller.abort();
   }, [workspacePath, workspaceId, onRegister, attempt, sessionId]);
 
+  useEffect(() => {
+    if (!sessionId) {
+      setSkillCatalog([]);
+      setSkillCatalogError("");
+      setSkillCatalogLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setSkillCatalogLoading(true);
+    setSkillCatalogError("");
+    void (async () => {
+      try {
+        const items = await listSkills(sessionId, controller.signal, { includeDisabled: true });
+        if (!controller.signal.aborted) {
+          setSkillCatalog(items);
+        }
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          setSkillCatalog([]);
+          setSkillCatalogError(cause instanceof Error ? cause.message : "Could not load discovered skills.");
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setSkillCatalogLoading(false);
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [sessionId, attempt, skillCatalogRefresh]);
+
   const stepValue = Number(steps);
   const secondValue = Number(seconds);
   const stepsValid = Number.isSafeInteger(stepValue) && stepValue > 0;
@@ -169,6 +248,7 @@ export function WorkspaceSettingsPanel({
   const maxToolOutputValid = Number.isSafeInteger(maxToolOutputValue) && maxToolOutputValue >= MIN_TOOL_OUTPUT_CHARS;
   const hotTailValid = Number.isSafeInteger(hotTailValue) && hotTailValue >= 0;
   const normalizedSkillSources = normalizeSkillSources(skillSources);
+  const normalizedDisabledSkills = normalizeDisabledSkills(disabledSkills);
   const skillSourcesValid = normalizedSkillSources.length > 0;
   const valid = stepsValid && secondsValid && compactionValid && tailValid && maxToolOutputValid && hotTailValid && skillSourcesValid;
   const selectedTools = mode === "selected" ? approvalTools : [];
@@ -177,6 +257,7 @@ export function WorkspaceSettingsPanel({
   const savedMaxToolOutput = saved?.max_tool_output_chars ?? DEFAULT_MAX_TOOL_OUTPUT_CHARS;
   const savedHotTail = saved?.hot_tail_messages ?? DEFAULT_HOT_TAIL_MESSAGES;
   const savedSkillSources = normalizeSkillSources(saved?.skill_sources);
+  const savedDisabledSkills = normalizeDisabledSkills(saved?.disabled_skills);
   const dirty = Boolean(saved && (!sameTools(overrideKeys, savedKeys)
     || stepValue !== saved.agent.max_steps
     || secondValue !== saved.agent.max_run_seconds
@@ -187,7 +268,33 @@ export function WorkspaceSettingsPanel({
     || mode !== saved.tool_approval.mode
     || !sameTools(selectedTools, saved.tool_approval.tools)
     || !sameTools(disabledTools, saved.disabled_tools)
-    || !sameTools(normalizedSkillSources, savedSkillSources)));
+    || !sameTools(normalizedSkillSources, savedSkillSources)
+    || !sameSkillRefs(normalizedDisabledSkills, savedDisabledSkills)));
+  const disabledSkillKeySet = new Set(normalizedDisabledSkills.map(skillRefKey));
+  const mergedSkillsMap = new Map<string, SkillSummary>();
+  for (const skill of skillCatalog) {
+    mergedSkillsMap.set(skillRefKey(skill), skill);
+  }
+  for (const ref of [...savedDisabledSkills, ...normalizedDisabledSkills]) {
+    const key = skillRefKey(ref);
+    if (!mergedSkillsMap.has(key)) {
+      mergedSkillsMap.set(key, { name: ref.name, description: "", scope: ref.scope, source: ref.source, disabled: true });
+    }
+  }
+  const mergedSkills = [...mergedSkillsMap.values()].sort((a, b) =>
+    a.name.localeCompare(b.name)
+    || a.scope.localeCompare(b.scope)
+    || a.source.localeCompare(b.source),
+  );
+  const normalizedSkillQuery = skillQuery.trim().toLowerCase();
+  const filteredSkills = normalizedSkillQuery
+    ? mergedSkills.filter(skill =>
+      skill.name.toLowerCase().includes(normalizedSkillQuery)
+      || skill.description.toLowerCase().includes(normalizedSkillQuery)
+      || skill.scope.toLowerCase().includes(normalizedSkillQuery)
+      || skill.source.toLowerCase().includes(normalizedSkillQuery))
+    : mergedSkills;
+  const disabledSkillCount = normalizedDisabledSkills.length;
   const tools = [...new Set([
     ...BUILTIN_TOOL_NAMES, ...(saved?.disabled_tools ?? []), ...(saved?.tool_approval.tools ?? []),
   ])].sort();
@@ -232,6 +339,7 @@ export function WorkspaceSettingsPanel({
               }
               if (key === "disabled_tools") setDisabledTools(defaults.disabled_tools);
               if (key === "skill_sources") setSkillSources(normalizeSkillSources(defaults.skill_sources));
+              if (key === "disabled_skills") setDisabledSkills(normalizeDisabledSkills(defaults.disabled_skills));
               if (key === "tool_approval") {
                 setMode(defaults.tool_approval.mode);
                 setApprovalTools(defaults.tool_approval.tools);
@@ -268,6 +376,7 @@ export function WorkspaceSettingsPanel({
         max_tool_output_chars: maxToolOutputValue,
         hot_tail_messages: hotTailValue,
         skill_sources: normalizedSkillSources,
+        disabled_skills: normalizedDisabledSkills,
       };
       let result = values;
       if (sessionId) {
@@ -280,6 +389,7 @@ export function WorkspaceSettingsPanel({
         delete next.max_tool_output_chars;
         delete next.hot_tail_messages;
         delete next.skill_sources;
+        delete next.disabled_skills;
         const agent: Partial<WorkspaceSettings["agent"]> = {};
         for (const key of ["max_steps", "max_run_seconds"] as const) {
           if (overrideKeys.includes(key)) agent[key] = values.agent[key];
@@ -292,6 +402,7 @@ export function WorkspaceSettingsPanel({
         if (overrideKeys.includes("max_tool_output_chars")) next.max_tool_output_chars = maxToolOutputValue;
         if (overrideKeys.includes("hot_tail_messages")) next.hot_tail_messages = hotTailValue;
         if (overrideKeys.includes("skill_sources")) next.skill_sources = normalizedSkillSources;
+        if (overrideKeys.includes("disabled_skills")) next.disabled_skills = normalizedDisabledSkills;
         const stored = await saveSessionSettings(sessionId, next);
         setOverrides(stored);
         setSavedKeys([...overrideKeys]);
@@ -300,6 +411,7 @@ export function WorkspaceSettingsPanel({
       }
       setSaved(result);
       loadFields(result);
+      if (sessionId) setSkillCatalogRefresh(n => n + 1);
       setNotice(sessionId ? "Saved. Overrides apply to the next run in this session." : "Saved. Changes apply to new runs in this workspace.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -801,6 +913,7 @@ export function WorkspaceSettingsPanel({
 
           {/* Section 4: Skill Discovery */}
           {currentSection === "skills" && (
+          <>
           <section className="workspace-settings-section" aria-labelledby="skill-discovery-heading">
             <div className="workspace-section-header">
               <div className="workspace-section-title">
@@ -858,6 +971,112 @@ export function WorkspaceSettingsPanel({
             </div>
             <p className="workspace-permissions-note">Precedence: Workspace before User · Agents → Claude → Codex</p>
           </section>
+
+          <section className="workspace-settings-section" aria-labelledby="individual-skills-heading">
+            <div className="workspace-section-header">
+              <div className="workspace-section-title">
+                <span className="workspace-section-icon" aria-hidden="true"><Sparkles size={15} /></span>
+                <div>
+                  <h3 id="individual-skills-heading">Individual skills</h3>
+                  <p>Disable specific skills without turning off an entire directory.</p>
+                </div>
+              </div>
+              <div className="workspace-section-actions">
+                {inheritance("disabled_skills")}
+                <span className="workspace-tool-count">
+                  {disabledSkillCount > 0 ? `${disabledSkillCount} disabled` : "All enabled"}
+                </span>
+              </div>
+            </div>
+
+            <div className="workspace-settings-card workspace-tools-card">
+              {skillCatalogError && (
+                <p role="alert" className="workspace-skill-error">
+                  Could not load skills: {skillCatalogError}
+                </p>
+              )}
+              {mergedSkills.length > 5 && (
+                <div className="workspace-tool-search">
+                  <Search size={14} aria-hidden="true" />
+                  <input
+                    type="search"
+                    aria-label="Filter skills"
+                    placeholder="Filter skills…"
+                    value={skillQuery}
+                    onChange={event => setSkillQuery(event.target.value)}
+                  />
+                </div>
+              )}
+
+              <div className="workspace-permission-list">
+                {skillCatalogLoading && mergedSkills.length === 0 ? (
+                  <p className="workspace-tool-empty">Loading discovered skills…</p>
+                ) : mergedSkills.length === 0 ? (
+                  <p className="workspace-tool-empty">
+                    {sessionId ? "No skills discovered." : "Open a session to browse discovered skills."}
+                  </p>
+                ) : filteredSkills.length === 0 ? (
+                  <p className="workspace-tool-empty">No skills match “{skillQuery}”.</p>
+                ) : filteredSkills.map(skill => {
+                  const key = skillRefKey(skill);
+                  const isDisabled = disabledSkillKeySet.has(key);
+                  const shadows = !isDisabled ? (skill.shadows ?? []) : [];
+                  return (
+                    <div className="workspace-permission-row" key={key} data-disabled={isDisabled || undefined}>
+                      <div className="workspace-skill-meta">
+                        <div className="workspace-tool-name">
+                          <code>{skill.name}</code>
+                          <span className="workspace-skill-badge" data-scope={skill.scope}>{skill.scope}</span>
+                          <span className="workspace-skill-badge">{skill.source}</span>
+                          {shadows.length > 0 && (
+                            <span
+                              className="workspace-skill-badge"
+                              data-shadow="true"
+                              title={`Overrides ${shadows.map(s => `${s.scope}/${s.source}`).join(", ")}`}
+                            >
+                              {shadows.length === 1
+                                ? `Overrides ${shadows[0].scope}/${shadows[0].source}`
+                                : `Shadows ${shadows.length}`}
+                            </span>
+                          )}
+                          {isDisabled && (
+                            <span className="workspace-tool-status" data-kind="disabled">Disabled</span>
+                          )}
+                        </div>
+                        {skill.description && (
+                          <p className="workspace-skill-desc" title={skill.description}>{skill.description}</p>
+                        )}
+                      </div>
+                      <div className="workspace-tool-controls">
+                        <label className="workspace-toggle">
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            aria-label={`Enable skill ${skill.name} (${skill.scope}, ${skill.source})`}
+                            checked={!isDisabled}
+                            disabled={locked("disabled_skills")}
+                            onChange={() => {
+                              markOverridden("disabled_skills");
+                              setDisabledSkills(current =>
+                                toggleDisabledSkill(current, {
+                                  name: skill.name,
+                                  scope: skill.scope,
+                                  source: skill.source,
+                                }),
+                              );
+                            }}
+                          />
+                          <span aria-hidden="true" />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="workspace-permissions-note">Disabling a workspace skill falls back to a matching user skill if one exists.</p>
+          </section>
+          </>
           )}
           </div>
         </div>

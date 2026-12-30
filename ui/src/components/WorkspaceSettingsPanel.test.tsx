@@ -2,11 +2,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WorkspaceSettingsPanel } from "./WorkspaceSettingsPanel";
-import { getWorkspaceSettings, getSessionSettings, saveSessionSettings, saveWorkspaceSettings } from "../api/client";
+import { getWorkspaceSettings, getSessionSettings, saveSessionSettings, saveWorkspaceSettings, listSkills } from "../api/client";
 
 vi.mock("../api/client", () => ({
   getWorkspaceSettings: vi.fn(), getSessionSettings: vi.fn(), saveSessionSettings: vi.fn(),
-  registerWorkspace: vi.fn(), saveWorkspaceSettings: vi.fn(),
+  registerWorkspace: vi.fn(), saveWorkspaceSettings: vi.fn(), listSkills: vi.fn(),
 }));
 const defaults = {
   agent: { max_steps: 20, max_run_seconds: 120 },
@@ -14,6 +14,7 @@ const defaults = {
   tool_approval: { mode: "never" as const, tools: [] },
   compaction_threshold_ratio: 0.8,
   tail_preservation_ratio: 0.2,
+  disabled_skills: [],
 };
 const onRegister = vi.fn();
 beforeEach(() => {
@@ -24,6 +25,7 @@ beforeEach(() => {
   });
   vi.mocked(saveSessionSettings).mockImplementation(async (_id, value) => value);
   vi.mocked(saveWorkspaceSettings).mockImplementation(async (_id, value) => value);
+  vi.mocked(listSkills).mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -90,6 +92,7 @@ it("displays, validates, resets, and saves compaction ratios in workspace settin
     max_tool_output_chars: 12000,
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude", "codex"],
+    disabled_skills: [],
   }));
 });
 
@@ -144,6 +147,7 @@ it("displays, validates, resets, and saves max_tool_output_chars in workspace se
     max_tool_output_chars: 24000,
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude", "codex"],
+    disabled_skills: [],
   }));
 });
 
@@ -206,6 +210,7 @@ it("displays, validates, resets, and saves hot_tail_messages in workspace settin
     max_tool_output_chars: 12000,
     hot_tail_messages: 12,
     skill_sources: ["agents", "claude", "codex"],
+    disabled_skills: [],
   }));
 });
 
@@ -311,6 +316,7 @@ it("preserves unsaved edits across section switches and saves them together", as
     max_tool_output_chars: 12000,
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude"],
+    disabled_skills: [],
   }));
 });
 
@@ -358,6 +364,7 @@ it("displays skill discovery sources, validates non-empty selection, and saves a
     max_tool_output_chars: 12000,
     hot_tail_messages: 8,
     skill_sources: ["agents"],
+    disabled_skills: [],
   }));
 });
 
@@ -463,6 +470,7 @@ it("preserves unsaved edits across section switches and saves them together", as
     max_tool_output_chars: 12000,
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude"],
+    disabled_skills: [],
   }));
 });
 
@@ -508,4 +516,201 @@ it("renders only the requested section without tabs when section prop is provide
   expect(await screen.findByRole("spinbutton", { name: "Compaction threshold ratio" })).toBeTruthy();
   expect(screen.queryByRole("tablist")).toBeNull();
   expect(screen.queryByRole("checkbox", { name: "Agents (.agents)" })).toBeNull();
+});
+
+it("displays individual skills, merges saved disabled_skills, and toggles/saves them in session settings", async () => {
+  vi.mocked(getWorkspaceSettings).mockResolvedValue({
+    ...defaults,
+    disabled_skills: [{ name: "deploy", scope: "workspace", source: "agents" }],
+  });
+  vi.mocked(getSessionSettings).mockResolvedValue({
+    overrides: { provider: "ollama", model: "example", agent: { max_steps: 5 } },
+    effective: {
+      ...defaults,
+      agent: { ...defaults.agent, max_steps: 5 },
+      disabled_skills: [{ name: "deploy", scope: "workspace", source: "agents" }],
+    },
+  });
+  vi.mocked(listSkills).mockResolvedValue([
+    { name: "deploy", description: "Deploy service.", scope: "workspace", source: "agents", disabled: true },
+    { name: "lint", description: "Run linter.", scope: "user", source: "claude", disabled: false },
+  ]);
+
+  render(
+    <WorkspaceSettingsPanel
+      workspacePath="/repo"
+      workspaceId="w"
+      sessionId="s"
+      section="skills"
+      onRegister={onRegister}
+    />,
+  );
+
+  const deployToggle = await screen.findByRole("switch", { name: "Enable skill deploy (workspace, agents)" }) as HTMLInputElement;
+  const lintToggle = screen.getByRole("switch", { name: "Enable skill lint (user, claude)" }) as HTMLInputElement;
+  const overrideDisabled = screen.getByRole("checkbox", { name: "Override disabled_skills" }) as HTMLInputElement;
+
+  expect(listSkills).toHaveBeenCalledWith("s", expect.any(AbortSignal), { includeDisabled: true });
+  expect(overrideDisabled.checked).toBe(false);
+  expect(deployToggle.checked).toBe(false);
+  expect(lintToggle.checked).toBe(true);
+  expect(screen.getByText("1 disabled")).toBeTruthy();
+
+  // Disable lint -> marks session override and saves canonical sorted list
+  fireEvent.click(lintToggle);
+  expect(overrideDisabled.checked).toBe(true);
+  expect(screen.getByText("2 disabled")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(saveSessionSettings).toHaveBeenCalledWith("s", {
+    provider: "ollama",
+    model: "example",
+    agent: { max_steps: 5 },
+    disabled_skills: [
+      { name: "deploy", scope: "workspace", source: "agents" },
+      { name: "lint", scope: "user", source: "claude" },
+    ],
+  }));
+
+  // Unchecking override restores workspace defaults and removes disabled_skills from overrides
+  fireEvent.click(overrideDisabled);
+  expect(overrideDisabled.checked).toBe(false);
+  expect(deployToggle.checked).toBe(false);
+  expect(lintToggle.checked).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(saveSessionSettings).toHaveBeenLastCalledWith("s", {
+    provider: "ollama",
+    model: "example",
+    agent: { max_steps: 5 },
+  }));
+});
+
+it("allows re-enabling a saved disabled skill in workspace mode even without a session catalog", async () => {
+  vi.mocked(getWorkspaceSettings).mockResolvedValue({
+    ...defaults,
+    disabled_skills: [{ name: "legacy", scope: "user", source: "codex" }],
+  });
+
+  render(
+    <WorkspaceSettingsPanel
+      workspacePath="/repo"
+      workspaceId="w"
+      section="skills"
+      onRegister={onRegister}
+    />,
+  );
+
+  const legacyToggle = await screen.findByRole("switch", { name: "Enable skill legacy (user, codex)" }) as HTMLInputElement;
+  expect(legacyToggle.checked).toBe(false);
+  expect(screen.getByText("1 disabled")).toBeTruthy();
+
+  fireEvent.click(legacyToggle);
+  expect(legacyToggle.checked).toBe(true);
+  expect(screen.getByText("All enabled")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(saveWorkspaceSettings).toHaveBeenCalledWith("w", {
+    agent: { max_steps: 20, max_run_seconds: 120 },
+    disabled_tools: [],
+    tool_approval: { mode: "never", tools: [] },
+    compaction_threshold_ratio: 0.8,
+    tail_preservation_ratio: 0.2,
+    max_tool_output_chars: 12000,
+    hot_tail_messages: 8,
+    skill_sources: ["agents", "claude", "codex"],
+    disabled_skills: [],
+  }));
+});
+
+it("shows an inline error when loading the skill catalog fails", async () => {
+  vi.mocked(listSkills).mockRejectedValue(new Error("Skill catalog unavailable"));
+
+  render(
+    <WorkspaceSettingsPanel
+      workspacePath="/repo"
+      workspaceId="w"
+      sessionId="s"
+      section="skills"
+      onRegister={onRegister}
+    />,
+  );
+
+  expect(await screen.findByText("Could not load skills: Skill catalog unavailable")).toBeTruthy();
+});
+
+it("shows shadow badges for colliding skills and refreshes catalog after saving", async () => {
+  vi.mocked(listSkills)
+    .mockResolvedValueOnce([
+      {
+        name: "deploy",
+        description: "Workspace deploy.",
+        scope: "workspace",
+        source: "agents",
+        disabled: false,
+        shadows: [{ scope: "user", source: "agents" }],
+      },
+      {
+        name: "review",
+        description: "Workspace review.",
+        scope: "workspace",
+        source: "agents",
+        disabled: false,
+        shadows: [
+          { scope: "workspace", source: "claude" },
+          { scope: "user", source: "agents" },
+        ],
+      },
+      {
+        name: "lint",
+        description: "Lint.",
+        scope: "workspace",
+        source: "agents",
+        disabled: false,
+        shadows: [],
+      },
+    ])
+    .mockResolvedValueOnce([
+      {
+        name: "deploy",
+        description: "Workspace deploy.",
+        scope: "workspace",
+        source: "agents",
+        disabled: true,
+        shadows: [],
+      },
+      {
+        name: "deploy",
+        description: "User deploy.",
+        scope: "user",
+        source: "agents",
+        disabled: false,
+        shadows: [],
+      },
+    ]);
+
+  render(
+    <WorkspaceSettingsPanel
+      workspacePath="/repo"
+      workspaceId="w"
+      sessionId="s"
+      section="skills"
+      onRegister={onRegister}
+    />,
+  );
+
+  expect(await screen.findByText("Overrides user/agents")).toBeTruthy();
+  const multiBadge = screen.getByText("Shadows 2");
+  expect(multiBadge.getAttribute("title")).toBe("Overrides workspace/claude, user/agents");
+
+  // Disable workspace deploy and save -> badge clears and catalog refreshes with promoted user copy
+  const deployToggle = screen.getByRole("switch", { name: "Enable skill deploy (workspace, agents)" });
+  fireEvent.click(deployToggle);
+  expect(screen.queryByText("Overrides user/agents")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => {
+    expect(screen.getByRole("switch", { name: "Enable skill deploy (user, agents)" })).toBeTruthy();
+  });
+  expect(screen.queryByText("Overrides user/agents")).toBeNull();
 });

@@ -20,9 +20,14 @@ logger = logging.getLogger(__name__)
 
 _CacheKey = tuple[Path, SkillScope, SkillSource]
 _DirFingerprint = tuple[bool, int | None, tuple[tuple[str, int | None, int | None], ...]]
+_ShadowSnapshot = tuple[
+    tuple[str, SkillScope, SkillSource, tuple[tuple[SkillScope, SkillSource], ...]],
+    ...,
+]
 
 _SKILL_CACHE_LOCK = threading.Lock()
 _SKILL_CACHE: dict[_CacheKey, tuple[_DirFingerprint, dict[str, Skill]]] = {}
+_LAST_LOGGED_SHADOWS: dict[Path | None, _ShadowSnapshot] = {}
 
 
 def _source_fingerprint(directory: Path | None) -> _DirFingerprint:
@@ -49,12 +54,29 @@ def _source_fingerprint(directory: Path | None) -> _DirFingerprint:
 class SkillRegistry:
     def __init__(self) -> None:
         self._skills: dict[str, Skill] = {}
+        self._shadows: dict[str, list[Skill]] = {}
+        self._disabled_skills: list[Skill] = []
 
     @classmethod
     def clear_cache(cls) -> None:
         """Clear the shared module-level skill discovery cache."""
         with _SKILL_CACHE_LOCK:
             _SKILL_CACHE.clear()
+            _LAST_LOGGED_SHADOWS.clear()
+
+    @property
+    def shadowed_skills(self) -> dict[str, tuple[Skill, ...]]:
+        """Return shadowed copies keyed by winning skill name in precedence order."""
+        return {name: tuple(items) for name, items in self._shadows.items()}
+
+    def shadows_for(self, name: str) -> tuple[Skill, ...]:
+        """Return shadowed copies for a winning skill name in precedence order."""
+        return tuple(self._shadows.get(name, ()))
+
+    @property
+    def disabled_skills(self) -> tuple[Skill, ...]:
+        """Return skills skipped during the last discovery due to disabled_skills."""
+        return tuple(self._disabled_skills)
 
     def discover_skills(
         self,
@@ -65,14 +87,18 @@ class SkillRegistry:
     ) -> dict[str, Skill]:
         """Discover skills in precedence order, keeping the first name found."""
         skills: dict[str, Skill] = {}
+        shadows: dict[str, list[Skill]] = {}
+        disabled_found: list[Skill] = []
         allowed_sources = set(sources) if sources is not None else None
         disabled_keys: set[tuple[str, SkillScope, SkillSource]] = {
             (name, scope, source) for name, scope, source in disabled_skills
         }
+        workspace_root: Path | None = None
         scopes: list[tuple[Path, SkillScope]] = []
         if workspace is not None:
             root = Path(workspace).expanduser().resolve()
             if root.is_dir():
+                workspace_root = root
                 scopes.append((root, SkillScope.WORKSPACE))
         scopes.append((Path.home().resolve(), SkillScope.USER))
         canonical_sources: tuple[tuple[str, SkillSource], ...] = (
@@ -107,10 +133,58 @@ class SkillRegistry:
                         _SKILL_CACHE[cache_key] = (fingerprint, source_skills)
                 for name, skill in source_skills.items():
                     if (name, scope, source) in disabled_keys:
+                        disabled_found.append(skill)
                         continue
-                    skills.setdefault(name, skill)
+                    if name in skills:
+                        shadows.setdefault(name, []).append(skill)
+                    else:
+                        skills[name] = skill
         self._skills = skills
+        self._shadows = shadows
+        self._disabled_skills = disabled_found
+        self._log_shadow_collisions(workspace_root, skills, shadows)
         return skills
+
+    @staticmethod
+    def _log_shadow_collisions(
+        workspace_root: Path | None,
+        skills: dict[str, Skill],
+        shadows: dict[str, list[Skill]],
+    ) -> None:
+        snapshot: _ShadowSnapshot = tuple(
+            (
+                name,
+                skills[name].scope,
+                skills[name].source,
+                tuple((shadowed.scope, shadowed.source) for shadowed in shadowed_list),
+            )
+            for name, shadowed_list in sorted(shadows.items())
+        )
+        with _SKILL_CACHE_LOCK:
+            previous = _LAST_LOGGED_SHADOWS.get(workspace_root)
+            changed = snapshot != previous
+            if changed:
+                _LAST_LOGGED_SHADOWS[workspace_root] = snapshot
+        if not snapshot:
+            return
+        log_fn = logger.info if changed else logger.debug
+        for name, winner_scope, winner_source, shadowed_refs in snapshot:
+            log_fn(
+                "Skill '%s' (%s/%s) shadows %s",
+                name,
+                winner_scope,
+                winner_source,
+                ", ".join(f"{s_scope}/{s_source}" for s_scope, s_source in shadowed_refs),
+                extra={
+                    "event": "skill_shadowed",
+                    "skill_name": name,
+                    "winner": {"scope": str(winner_scope), "source": str(winner_source)},
+                    "shadows": [
+                        {"scope": str(s_scope), "source": str(s_source)}
+                        for s_scope, s_source in shadowed_refs
+                    ],
+                },
+            )
 
     def _scan_directory(
         self, root: Path, *, scope: SkillScope, source: SkillSource = SkillSource.AGENTS,

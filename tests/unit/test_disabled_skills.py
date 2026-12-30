@@ -327,6 +327,64 @@ def test_get_skills_excludes_disabled_and_returns_fallback(
         assert items[0]["scope"] == "user"
         assert items[0]["source"] == "agents"
         assert items[0]["description"] == "User deploy."
+        assert "disabled" not in items[0]
+
+
+def test_get_skills_include_disabled_returns_disabled_and_non_user_invocable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    data_dir = tmp_path / "data"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    data_dir.mkdir()
+    workspace.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setenv("HARNESS_DATA_DIR", str(data_dir))
+    monkeypatch.setattr(
+        runtime_factory.provider_registry,
+        "create_model",
+        lambda *args, **kwargs: SimpleNamespace(metadata=ModelMetadata(), close=lambda: None),
+    )
+    SkillRegistry.clear_cache()
+
+    _write_skill(workspace, ".agents", "enabled-skill", description="Enabled skill.")
+    _write_skill(workspace, ".agents", "disabled-skill", description="Disabled skill.")
+    auto_dir = workspace / ".agents" / "skills" / "auto-only"
+    auto_dir.mkdir(parents=True, exist_ok=True)
+    (auto_dir / "SKILL.md").write_text(
+        "---\nname: auto-only\ndescription: Auto only skill.\nuser-invocable: false\n---\nBody.\n",
+        encoding="utf-8",
+    )
+
+    with TestClient(create_app()) as client:
+        session = client.app.state.sessions.create(workspace=str(workspace))
+        transcript = client.app.state.sessions.open_transcript(session.id)
+        SessionSettingsStore(data_dir).save(
+            transcript,
+            SessionSettings(
+                disabled_skills=[
+                    {"name": "disabled-skill", "scope": "workspace", "source": "agents"},
+                ],
+            ),
+        )
+
+        # Default excludes disabled and non-user_invocable skills
+        default_resp = client.get("/skills", params={"session_id": session.id})
+        assert default_resp.status_code == 200
+        assert [item["name"] for item in default_resp.json()] == ["enabled-skill"]
+
+        # include_disabled=true returns all discovered skills with disabled flag
+        resp = client.get(
+            "/skills",
+            params={"session_id": session.id, "include_disabled": "true"},
+        )
+        assert resp.status_code == 200
+        by_name = {item["name"]: item for item in resp.json()}
+        assert set(by_name) == {"auto-only", "disabled-skill", "enabled-skill"}
+        assert by_name["enabled-skill"]["disabled"] is False
+        assert by_name["disabled-skill"]["disabled"] is True
+        assert by_name["auto-only"]["disabled"] is False
 
 
 def test_build_runtime_for_session_applies_disabled_skills_and_fallback(
@@ -377,3 +435,178 @@ def test_build_runtime_for_session_applies_disabled_skills_and_fallback(
         assert loaded["instructions"] == "User deploy body."
     finally:
         resources.close()
+
+
+def test_discover_skills_tracks_shadows_dynamically_with_zero_rescans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    SkillRegistry.clear_cache()
+
+    _write_skill(workspace, ".agents", "deploy", description="WS agents deploy.")
+    _write_skill(workspace, ".claude", "deploy", description="WS claude deploy.")
+    _write_skill(home, ".agents", "deploy", description="User agents deploy.")
+    _write_skill(workspace, ".agents", "lint", description="Lint.")
+
+    scan_calls = 0
+    original_scan = SkillRegistry._scan_directory
+
+    def counting_scan(self: SkillRegistry, root: Path, **kwargs: object) -> dict[str, Skill]:
+        nonlocal scan_calls
+        scan_calls += 1
+        return original_scan(self, root, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(SkillRegistry, "_scan_directory", counting_scan)
+
+    # All enabled: workspace/.agents wins and shadows workspace/.claude + user/.agents
+    reg1 = SkillRegistry()
+    discovered1 = reg1.discover_skills(workspace)
+    assert discovered1["deploy"].scope == SkillScope.WORKSPACE
+    assert discovered1["deploy"].source == SkillSource.AGENTS
+    assert [(s.scope, s.source) for s in reg1.shadows_for("deploy")] == [
+        (SkillScope.WORKSPACE, SkillSource.CLAUDE),
+        (SkillScope.USER, SkillSource.AGENTS),
+    ]
+    assert reg1.shadows_for("lint") == ()
+    assert scan_calls == 3
+
+    # Disabling workspace/.agents promotes workspace/.claude (now shadowing user/.agents) with zero rescans
+    reg2 = SkillRegistry()
+    discovered2 = reg2.discover_skills(
+        workspace,
+        disabled_skills={("deploy", SkillScope.WORKSPACE, SkillSource.AGENTS)},
+    )
+    assert discovered2["deploy"].scope == SkillScope.WORKSPACE
+    assert discovered2["deploy"].source == SkillSource.CLAUDE
+    assert [(s.scope, s.source) for s in reg2.shadows_for("deploy")] == [
+        (SkillScope.USER, SkillSource.AGENTS),
+    ]
+    assert scan_calls == 3
+
+    # Disabling both workspace copies promotes user/.agents with empty shadows and zero rescans
+    reg3 = SkillRegistry()
+    discovered3 = reg3.discover_skills(
+        workspace,
+        disabled_skills={
+            ("deploy", SkillScope.WORKSPACE, SkillSource.AGENTS),
+            ("deploy", SkillScope.WORKSPACE, SkillSource.CLAUDE),
+        },
+    )
+    assert discovered3["deploy"].scope == SkillScope.USER
+    assert discovered3["deploy"].source == SkillSource.AGENTS
+    assert reg3.shadows_for("deploy") == ()
+    assert scan_calls == 3
+
+
+def test_discover_skills_logs_shadow_collisions_once_on_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    SkillRegistry.clear_cache()
+
+    _write_skill(workspace, ".agents", "deploy", description="WS deploy.")
+    _write_skill(home, ".agents", "deploy", description="User deploy.")
+
+    caplog.set_level("DEBUG", logger="harness.skills.registry")
+
+    # First discovery logs INFO with structured fields
+    SkillRegistry().discover_skills(workspace)
+    info_records = [r for r in caplog.records if r.levelname == "INFO" and getattr(r, "event", None) == "skill_shadowed"]
+    assert len(info_records) == 1
+    assert getattr(info_records[0], "skill_name") == "deploy"
+    assert getattr(info_records[0], "winner") == {"scope": "workspace", "source": "agents"}
+    assert getattr(info_records[0], "shadows") == [{"scope": "user", "source": "agents"}]
+
+    # Second identical discovery does NOT emit INFO again (only DEBUG)
+    caplog.clear()
+    SkillRegistry().discover_skills(workspace)
+    assert [r for r in caplog.records if r.levelname == "INFO"] == []
+    debug_records = [r for r in caplog.records if r.levelname == "DEBUG" and getattr(r, "event", None) == "skill_shadowed"]
+    assert len(debug_records) == 1
+
+    # Disabling workspace copy clears collision; re-enabling logs INFO again
+    caplog.clear()
+    SkillRegistry().discover_skills(
+        workspace,
+        disabled_skills={("deploy", SkillScope.WORKSPACE, SkillSource.AGENTS)},
+    )
+    assert [r for r in caplog.records if getattr(r, "event", None) == "skill_shadowed"] == []
+
+    SkillRegistry().discover_skills(workspace)
+    relogged = [r for r in caplog.records if r.levelname == "INFO" and getattr(r, "event", None) == "skill_shadowed"]
+    assert len(relogged) == 1
+
+
+def test_get_skills_reports_shadows_and_clears_when_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    data_dir = tmp_path / "data"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    data_dir.mkdir()
+    workspace.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setenv("HARNESS_DATA_DIR", str(data_dir))
+    monkeypatch.setattr(
+        runtime_factory.provider_registry,
+        "create_model",
+        lambda *args, **kwargs: SimpleNamespace(metadata=ModelMetadata(), close=lambda: None),
+    )
+    SkillRegistry.clear_cache()
+
+    _write_skill(workspace, ".agents", "deploy", description="WS deploy.")
+    _write_skill(home, ".agents", "deploy", description="User deploy.")
+    _write_skill(workspace, ".agents", "lint", description="Lint.")
+
+    with TestClient(create_app()) as client:
+        session = client.app.state.sessions.create(workspace=str(workspace))
+
+        # Before disabling: workspace deploy shadows user/agents; lint has empty shadows
+        resp = client.get("/skills", params={"session_id": session.id})
+        assert resp.status_code == 200
+        by_name = {item["name"]: item for item in resp.json()}
+        assert by_name["deploy"]["scope"] == "workspace"
+        assert by_name["deploy"]["shadows"] == [{"scope": "user", "source": "agents"}]
+        assert by_name["lint"]["shadows"] == []
+
+        # include_disabled=true also attaches shadows to the active winner
+        inc_resp = client.get("/skills", params={"session_id": session.id, "include_disabled": "true"})
+        assert inc_resp.status_code == 200
+        inc_by_key = {(i["name"], i["scope"], i["source"]): i for i in inc_resp.json()}
+        assert inc_by_key[("deploy", "workspace", "agents")]["shadows"] == [{"scope": "user", "source": "agents"}]
+        assert inc_by_key[("deploy", "workspace", "agents")]["disabled"] is False
+
+        # Disable workspace/agents deploy -> promotes user/agents deploy and clears shadows
+        transcript = client.app.state.sessions.open_transcript(session.id)
+        SessionSettingsStore(data_dir).save(
+            transcript,
+            SessionSettings(
+                disabled_skills=[
+                    {"name": "deploy", "scope": "workspace", "source": "agents"},
+                ],
+            ),
+        )
+
+        resp_after = client.get("/skills", params={"session_id": session.id})
+        assert resp_after.status_code == 200
+        by_name_after = {item["name"]: item for item in resp_after.json()}
+        assert by_name_after["deploy"]["scope"] == "user"
+        assert by_name_after["deploy"]["shadows"] == []
+
+        # include_disabled=true shows both promoted user copy (enabled, no shadows) and disabled workspace copy (disabled, no shadows)
+        inc_after = client.get("/skills", params={"session_id": session.id, "include_disabled": "true"})
+        assert inc_after.status_code == 200
+        inc_after_by_key = {(i["name"], i["scope"], i["source"]): i for i in inc_after.json()}
+        assert inc_after_by_key[("deploy", "user", "agents")]["disabled"] is False
+        assert inc_after_by_key[("deploy", "user", "agents")]["shadows"] == []
+        assert inc_after_by_key[("deploy", "workspace", "agents")]["disabled"] is True
+        assert inc_after_by_key[("deploy", "workspace", "agents")]["shadows"] == []

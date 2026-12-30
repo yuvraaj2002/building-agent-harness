@@ -11,11 +11,19 @@ from harness.skills import SkillRegistry
 router = APIRouter(prefix="/skills", tags=["skills"])
 
 
+def _serialize_shadows(registry: SkillRegistry, name: str) -> list[dict[str, str]]:
+    return [
+        {"scope": shadowed.scope, "source": shadowed.source}
+        for shadowed in registry.shadows_for(name)
+    ]
+
+
 @router.get("")
 def list_skills(
     session_id: str,
+    include_disabled: bool = False,
     store: SessionRepository = Depends(get_session_store),
-) -> list[dict[str, str]]:
+) -> list[dict[str, object]]:
     """List user and active workspace skills."""
     # Find the session given the session id
     session = store.get(session_id)
@@ -32,17 +40,48 @@ def list_skills(
     effective = overrides.effective(defaults)
 
     registry = SkillRegistry()
-    disabled_keys = [
+    disabled_set = {
         (entry.name, entry.scope, entry.source)
         for entry in effective.disabled_skills
-    ]
+    }
     skills = registry.discover_skills(
         session.workspace,
         sources=effective.skill_sources,
-        disabled_skills=disabled_keys,
+        disabled_skills=disabled_set,
     )
+    if include_disabled:
+        active_items: list[dict[str, object]] = [
+            {
+                "name": skill.name,
+                "description": skill.description,
+                "scope": skill.scope,
+                "source": skill.source,
+                "disabled": False,
+                "shadows": _serialize_shadows(registry, skill.name),
+            }
+            for skill in skills.values()
+        ]
+        disabled_items: list[dict[str, object]] = [
+            {
+                "name": skill.name,
+                "description": skill.description,
+                "scope": skill.scope,
+                "source": skill.source,
+                "disabled": True,
+                "shadows": [],
+            }
+            for skill in registry.disabled_skills
+        ]
+        return [*active_items, *disabled_items]
+
     return [
-        {"name": skill.name, "description": skill.description, "scope": skill.scope, "source": skill.source}
+        {
+            "name": skill.name,
+            "description": skill.description,
+            "scope": skill.scope,
+            "source": skill.source,
+            "shadows": _serialize_shadows(registry, skill.name),
+        }
         for skill in skills.values()
         if skill.user_invocable
     ]

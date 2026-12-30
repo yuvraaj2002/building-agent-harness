@@ -24,7 +24,7 @@ def test_skills_returns_only_configured_metadata_and_tracks_removals(
         assert response.status_code == 200
         assert response.json() == [{
             "name": "summarize-notes", "description": "Summarize notes.",
-            "scope": "workspace", "source": "agents",
+            "scope": "workspace", "source": "agents", "shadows": [],
         }]
         skill_file.unlink()
         assert client.get("/skills", params=params).json() == []

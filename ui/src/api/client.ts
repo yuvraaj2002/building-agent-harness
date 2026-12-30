@@ -1,7 +1,7 @@
 import { readSseStream } from "./sse";
 import type {
   ApiSession, CompactSessionResponse, ModelContext, RegisteredWorkspace,
-  SessionContextResponse, SseEvent, ToolApprovalDecision, WorkspaceSettings, SessionSettings, WorkspaceSummary, SessionPage,
+  SessionContextResponse, SkillScope, SkillSource, SseEvent, ToolApprovalDecision, WorkspaceSettings, SessionSettings, WorkspaceSummary, SessionPage,
 } from "./types";
 import { isTauri } from "../desktop";
 import type { ModelCatalog, ProviderId } from "../config";
@@ -212,15 +212,28 @@ export async function deleteWorkspace(id: string): Promise<string[]> {
   return body.deleted_session_ids;
 }
 
+export interface SkillShadowRef {
+  scope: SkillScope;
+  source: SkillSource;
+}
+
 export interface SkillSummary {
   name: string;
   description: string;
-  scope: "user" | "workspace";
-  source: "agents" | "claude" | "codex";
+  scope: SkillScope;
+  source: SkillSource;
+  disabled?: boolean;
+  shadows?: SkillShadowRef[];
 }
 
-export async function listSkills(sessionId: string, signal?: AbortSignal): Promise<SkillSummary[]> {
-  const response = await fetch(`${API_BASE}/skills?session_id=${encodeURIComponent(sessionId)}`, { signal });
+export async function listSkills(
+  sessionId: string,
+  signal?: AbortSignal,
+  options?: { includeDisabled?: boolean },
+): Promise<SkillSummary[]> {
+  const params = new URLSearchParams({ session_id: sessionId });
+  if (options?.includeDisabled) params.set("include_disabled", "true");
+  const response = await fetch(`${API_BASE}/skills?${params}`, { signal });
   if (!response.ok) throw await parseError(response);
   return response.json() as Promise<SkillSummary[]>;
 }

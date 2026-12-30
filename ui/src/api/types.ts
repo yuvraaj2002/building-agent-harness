@@ -79,7 +79,15 @@ export interface SseEvent {
 
 export type ToolApprovalDecision = "approve" | "deny";
 
+export type SkillScope = "workspace" | "user";
+
 export type SkillSource = "agents" | "claude" | "codex";
+
+export interface DisabledSkillRef {
+  name: string;
+  scope: SkillScope;
+  source: SkillSource;
+}
 
 export interface WorkspaceSettings {
   disabled_tools: string[];
@@ -96,6 +104,7 @@ export interface WorkspaceSettings {
   max_tool_output_chars?: number;
   hot_tail_messages?: number;
   skill_sources?: SkillSource[];
+  disabled_skills?: DisabledSkillRef[];
 }
 
 export interface RegisteredWorkspace {
@@ -133,6 +142,7 @@ export interface SessionSettings {
   max_tool_output_chars?: number | null;
   hot_tail_messages?: number | null;
   skill_sources?: SkillSource[] | null;
+  disabled_skills?: DisabledSkillRef[] | null;
 }
 export interface WorkspaceSummary { id: string; path: string }
 export interface SessionSummary { id: string; title: string; created_at: string; updated_at: string }

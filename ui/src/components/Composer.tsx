@@ -511,6 +511,17 @@ export function Composer({
                           <small className="skill-badge" data-source={skill.source}>
                             {skill.source === "agents" ? "Agents" : skill.source === "claude" ? "Claude" : "Codex"}
                           </small>
+                          {skill.shadows && skill.shadows.length > 0 && (
+                            <small
+                              className="skill-badge"
+                              data-shadow="true"
+                              title={`Overrides ${skill.shadows.map((s) => `${s.scope}/${s.source}`).join(", ")}`}
+                            >
+                              {skill.shadows.length === 1
+                                ? `Overrides ${skill.shadows[0].scope}/${skill.shadows[0].source}`
+                                : `Shadows ${skill.shadows.length}`}
+                            </small>
+                          )}
                         </span>
                       </span>
                       <span className="skill-option-description">{skill.description}</span>

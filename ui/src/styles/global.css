@@ -2003,6 +2003,11 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   border-color: var(--line);
   background: var(--bg);
 }
+.skill-badge[data-shadow="true"] {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, var(--panel));
+  border-color: color-mix(in srgb, var(--warning) 28%, transparent);
+}
 .skill-source-logo { width: 13px; height: 13px; flex: none; object-fit: contain; }
 .skill-source-openai { background: currentColor; mask: url("/providers/openai.svg") center / contain no-repeat; }
 .skill-picker > .slash-command-empty { padding: 16px; }
