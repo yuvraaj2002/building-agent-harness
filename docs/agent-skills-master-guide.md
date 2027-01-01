@@ -14,9 +14,9 @@
 | 4 | Precedence Rules, Skill Shadowing & Strict-Core Validation | Implemented |
 | 5 | Security Boundaries: Symlink Jailing, TOCTOU & Prompt Injection | Partially Implemented |
 | 6 | Registry Caching & `mtime_ns` Invalidation | Implemented |
-| 7 | Scoped Disabling (`{name, scope, source}` & Pre-Precedence Fallback) | Implemented (backend) |
+| 7 | Scoped Disabling (`{name, scope, source}` & Pre-Precedence Fallback) | Implemented |
 | 8 | Single Source of Truth Across API, Autonomous Loop & `$skill` | Implemented |
-| 9 | Collision Observability & Level-1 Catalog Budgeting | Pending |
+| 9 | Collision Observability & Level-1 Catalog Budgeting | Implemented |
 | 10 | Trigger Recall Evals & Sandboxed Script Execution | Pending |
 
 ---
@@ -189,7 +189,7 @@ Walking 6 directory trees and running `yaml.safe_load` + `validate_metadata` on 
 
 ## Day 7 — Scoped Disabling (`{name, scope, source}` & Pre-Precedence Fallback)
 
-**Status:** Implemented in backend (`src/harness/settings/workspace.py`, `src/harness/settings/session.py`, `src/harness/skills/registry.py`, `tests/unit/test_disabled_skills.py`); UI toggles pending.
+**Status:** Implemented (`src/harness/settings/workspace.py`, `src/harness/settings/session.py`, `src/harness/skills/registry.py`, `ui/src/components/settings/SkillsSection.tsx`, `ui/src/components/WorkspaceSettingsPanel.tsx`, `tests/unit/test_disabled_skills.py`)
 
 **Core Mental Model:**
 Tools live in a flat namespace (`disabled_tools: list[str]`), but skills come from 6 locations with precedence. Disabling a skill has two distinct semantic options:
@@ -236,7 +236,7 @@ Any skill policy (`skill_sources`, `disabled_skills`, `disable-model-invocation`
 
 ## Day 9 — Collision Observability & Level-1 Catalog Budgeting
 
-**Status:** Pending (future roadmap)
+**Status:** Implemented (`src/harness/skills/registry.py`, `src/harness/skills/catalog.py`, `src/harness/tools/search_skills.py`, `src/harness/api/routes/skills.py`, `src/harness/api/runtime_factory.py`)
 
 **Core Mental Model:**
 Two scaling/UX cracks appear once power users install 50–150 skills across repos:
@@ -258,7 +258,7 @@ Two scaling/UX cracks appear once power users install 50–150 skills across rep
 
 ## Day 10 — Trigger Recall Evals & Sandboxed Script Execution
 
-**Status:** Pending (future roadmap)
+**Status:** Pending (design doc in `src/harness/skills/SANDBOXED_EXECUTION.md`; eval harness & sandbox runner pending)
 
 **Core Mental Model:**
 Building discovery and loading is only half of a production skill engine. The two hardest *runtime* problems are:
@@ -284,4 +284,4 @@ Building discovery and loading is only half of a production skill engine. The tw
 
 - **Format per day:** Pick one day's **Content Hook** as the opening line → explain the **Core Mental Model** with one concrete example from `building-agent-harness` → drop the **Interview Question** and the **1–2 non-obvious tradeoffs** from the Strong Answer → end with the codebase status ("Built / Next up").
 - **Study loop:** Cover the *Strong Answer* section, answer the *Interview Question* out loud in 90 seconds, then compare what you missed.
-- **Next build candidates:** Day 9 (collision reporting + Level-1 budget) and Day 10 (trigger recall eval harness), plus UI toggles for Day 7 (`disabled_skills`).
+- **Next build candidates:** Day 5 (LLM-layer untrusted skill framing & skill-level tool restrictions) and Day 10 (trigger recall eval harness + sandboxed script execution per `src/harness/skills/SANDBOXED_EXECUTION.md`).
