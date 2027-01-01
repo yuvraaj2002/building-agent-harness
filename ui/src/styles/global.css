@@ -1457,6 +1457,46 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
   font-weight: 600;
   letter-spacing: -.01em;
 }
+.model-picker-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.model-picker-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px 2px 3px;
+  margin-left: -4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color .12s ease, color .12s ease;
+}
+.model-picker-back:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.model-picker-nav-sep {
+  color: var(--muted);
+  font-size: 12px;
+}
+.model-picker-nav-provider {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.model-picker-nav-provider .model-provider-logo,
+.model-picker-nav-provider .provider-logo-fallback {
+  width: 16px;
+  height: 16px;
+}
 .model-picker-current {
   display: inline-flex;
   align-items: center;
@@ -1571,6 +1611,52 @@ textarea::placeholder, input::placeholder { color: var(--muted); }
 .model-provider-list {
   display: grid;
   gap: 2px;
+}
+.model-provider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .12s ease, border-color .12s ease;
+}
+.model-provider-row:not(:disabled):hover {
+  background: var(--hover);
+}
+.model-provider-row[aria-current="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--hover));
+}
+.model-provider-row-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.model-provider-row-copy strong {
+  font-size: 13px;
+  font-weight: 560;
+  line-height: 1.3;
+}
+.model-provider-row-copy small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.model-provider-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}
+.model-provider-chevron {
+  color: var(--muted);
 }
 .model-provider-logo, .provider-logo-fallback {
   width: 20px;

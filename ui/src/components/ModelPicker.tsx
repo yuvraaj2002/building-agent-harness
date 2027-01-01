@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Check, Search, X } from "lucide-react";
-import type { ModelCatalog } from "../config";
+import { Bot, Check, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import type { CatalogModel, CatalogProvider, ModelCatalog } from "../config";
 
 const SVG_PROVIDERS = new Set(["claude", "openai", "groq"]);
 
@@ -70,6 +70,8 @@ export function ModelPicker({ model, provider, catalog, onClose, onSelect }: {
 }) {
   const picker = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState(model);
+  const [selectedProvider, setSelectedProvider] = useState(provider);
+  const [activeProviderId, setActiveProviderId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -93,8 +95,13 @@ export function ModelPicker({ model, provider, catalog, onClose, onSelect }: {
     };
   }, [onClose]);
 
+  const activeProvider: CatalogProvider | null = activeProviderId
+    ? catalog.providers.find((p) => p.provider === activeProviderId) ?? null
+    : null;
+
   const choose = async (nextModel: string, nextProvider = provider) => {
     setSelected(nextModel);
+    setSelectedProvider(nextProvider);
     setSaving(true);
     setError("");
     try {
@@ -106,27 +113,104 @@ export function ModelPicker({ model, provider, catalog, onClose, onSelect }: {
   };
 
   const applyManual = async () => {
-    if (selected === model) return;
-    await choose(selected);
+    if (selected === model && selectedProvider === "ollama") return;
+    await choose(selected, "ollama");
+  };
+
+  const openProvider = (providerId: string) => {
+    setActiveProviderId(providerId);
+    setQuery("");
+  };
+
+  const goBackToProviders = () => {
+    setActiveProviderId(null);
+    setQuery("");
   };
 
   const normalizedQuery = query.trim().toLowerCase();
-  const filteredProviders = catalog.providers
-    .map((providerCatalog) => ({
-      ...providerCatalog,
-      models: providerCatalog.models.filter((option) =>
-        `${providerCatalog.displayName} ${option.displayName} ${option.modelId}`
-          .toLowerCase()
-          .includes(normalizedQuery),
-      ),
-    }))
-    .filter((providerCatalog) => providerCatalog.models.length > 0);
+
+  const getStatusLabel = (status: CatalogProvider["status"]) =>
+    status === "not_configured"
+      ? "Setup required"
+      : status === "offline" || status === "unavailable"
+        ? "Unavailable"
+        : "";
+
+  const renderModelOption = (option: CatalogModel) => {
+    const selectable = option.available || (option.provider === "ollama" && option.configured === false);
+    const isSelected = selected === option.modelId && selectedProvider === option.provider;
+    const contextLabel = formatContextWindow(option.contextWindow);
+    const state = getStatusLabel(option.status);
+    return (
+      <button
+        type="button"
+        role="radio"
+        aria-checked={isSelected}
+        className="model-dialog-option"
+        key={`${option.provider}:${option.modelId}`}
+        disabled={saving || !selectable}
+        onClick={() => void choose(option.modelId, option.provider)}
+      >
+        <ProviderLogo provider={option.provider} />
+        <span className="model-option-copy">
+          <strong>{option.displayName}</strong>
+          <small>{option.modelId}</small>
+        </span>
+        <span className="model-option-meta">
+          {contextLabel && <span className="model-option-badge" title={`${option.contextWindow?.toLocaleString()} token context`}>{contextLabel}</span>}
+          {option.capabilities.includes("reasoning") && <span className="model-option-badge model-option-badge-reasoning">Max</span>}
+          {isSelected
+            ? <span className="model-option-check"><Check size={15} aria-hidden="true" /></span>
+            : state && <span className="model-option-state">{state}</span>}
+        </span>
+      </button>
+    );
+  };
+
+  const filteredProviders = normalizedQuery
+    ? catalog.providers
+      .map((providerCatalog) => ({
+        ...providerCatalog,
+        models: providerCatalog.models.filter((option) =>
+          `${providerCatalog.displayName} ${option.displayName} ${option.modelId}`
+            .toLowerCase()
+            .includes(normalizedQuery),
+        ),
+      }))
+      .filter((providerCatalog) => providerCatalog.models.length > 0)
+    : [];
+
+  const activeProviderModels = activeProvider
+    ? activeProvider.models.filter((option) =>
+      `${option.displayName} ${option.modelId}`.toLowerCase().includes(normalizedQuery),
+    )
+    : [];
 
   return (
     <div ref={picker} className="model-picker" role="region" aria-label="Choose model">
       <div className="model-picker-heading">
         <div className="model-picker-title">
-          <strong>Models</strong>
+          {activeProvider ? (
+            <div className="model-picker-nav">
+              <button
+                type="button"
+                className="model-picker-back"
+                onClick={goBackToProviders}
+                aria-label="Back to providers"
+                disabled={saving}
+              >
+                <ChevronLeft size={15} aria-hidden="true" />
+                <span>Providers</span>
+              </button>
+              <span className="model-picker-nav-sep" aria-hidden="true">/</span>
+              <span className="model-picker-nav-provider">
+                <ProviderLogo provider={activeProvider.provider} />
+                <strong>{activeProvider.displayName}</strong>
+              </span>
+            </div>
+          ) : (
+            <strong>Providers</strong>
+          )}
           <small className="model-picker-current">
             <ProviderLogo provider={provider} />
             <span>{provider} · {model}</span>
@@ -144,14 +228,14 @@ export function ModelPicker({ model, provider, catalog, onClose, onSelect }: {
           type="search"
           value={query}
           autoFocus
-          placeholder="Search models or providers…"
-          aria-label="Search models"
+          placeholder={activeProvider ? `Search ${activeProvider.displayName} models…` : "Search all models or providers…"}
+          aria-label={activeProvider ? `Search ${activeProvider.displayName} models` : "Search models"}
           onChange={event => setQuery(event.target.value)}
           disabled={saving}
         />
       </div>
 
-      {provider === "ollama" && (
+      {(activeProvider?.provider === "ollama" || (!activeProvider && provider === "ollama" && !normalizedQuery)) && (
         <div className="model-picker-manual">
           <label htmlFor="ollama-model-id">Ollama model ID</label>
           <div>
@@ -167,7 +251,7 @@ export function ModelPicker({ model, provider, catalog, onClose, onSelect }: {
               type="button"
               className="primary-button"
               onClick={() => void applyManual()}
-              disabled={saving || selected === model}
+              disabled={saving || (selected === model && provider === "ollama")}
             >
               Use
             </button>
@@ -175,62 +259,70 @@ export function ModelPicker({ model, provider, catalog, onClose, onSelect }: {
         </div>
       )}
 
-      <div className="model-dialog-options" role="group" aria-label="Provider models">
-        {filteredProviders.length === 0 ? (
-          <p className="model-picker-empty">No models match “{query.trim()}”.</p>
+      <div className="model-dialog-options" role="group" aria-label={activeProvider ? `${activeProvider.displayName} models` : "Providers"}>
+        {activeProvider ? (
+          activeProviderModels.length === 0 ? (
+            <p className="model-picker-empty">
+              {normalizedQuery
+                ? `No ${activeProvider.displayName} models match “${query.trim()}”.`
+                : `No models available for ${activeProvider.displayName}.`}
+            </p>
+          ) : (
+            <div className="model-provider-list">
+              {activeProviderModels.map(renderModelOption)}
+            </div>
+          )
+        ) : normalizedQuery ? (
+          filteredProviders.length === 0 ? (
+            <p className="model-picker-empty">No models match “{query.trim()}”.</p>
+          ) : (
+            filteredProviders.map((providerCatalog) => {
+              const groupStatus = getStatusLabel(providerCatalog.status);
+              return (
+                <section className="model-provider-group" key={providerCatalog.provider}>
+                  <h3>
+                    <ProviderLogo provider={providerCatalog.provider} />
+                    <span>{providerCatalog.displayName}</span>
+                    {groupStatus && <small className="model-provider-status">{groupStatus}</small>}
+                  </h3>
+                  <div className="model-provider-list">
+                    {providerCatalog.models.map(renderModelOption)}
+                  </div>
+                </section>
+              );
+            })
+          )
+        ) : catalog.providers.length === 0 ? (
+          <p className="model-picker-empty">No providers available.</p>
         ) : (
-          filteredProviders.map((providerCatalog) => {
-            const groupStatus = providerCatalog.status === "not_configured"
-              ? "Setup required"
-              : providerCatalog.status === "offline" || providerCatalog.status === "unavailable"
-                ? "Unavailable"
-                : "";
-            return (
-              <section className="model-provider-group" key={providerCatalog.provider}>
-                <h3>
+          <div className="model-provider-list">
+            {catalog.providers.map((providerCatalog) => {
+              const groupStatus = getStatusLabel(providerCatalog.status);
+              const isCurrentProvider = providerCatalog.provider === provider;
+              const modelCount = providerCatalog.models.length;
+              return (
+                <button
+                  type="button"
+                  key={providerCatalog.provider}
+                  className="model-provider-row"
+                  aria-current={isCurrentProvider ? "true" : undefined}
+                  disabled={saving}
+                  onClick={() => openProvider(providerCatalog.provider)}
+                >
                   <ProviderLogo provider={providerCatalog.provider} />
-                  <span>{providerCatalog.displayName}</span>
-                  {groupStatus && <small className="model-provider-status">{groupStatus}</small>}
-                </h3>
-                <div className="model-provider-list">
-                  {providerCatalog.models.map((option) => {
-                    const selectable = option.available || (option.provider === "ollama" && option.configured === false);
-                    const isSelected = selected === option.modelId;
-                    const contextLabel = formatContextWindow(option.contextWindow);
-                    const state = option.status === "not_configured"
-                      ? "Setup required"
-                      : option.status === "offline" || option.status === "unavailable"
-                        ? "Unavailable"
-                        : "";
-                    return (
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={isSelected}
-                        className="model-dialog-option"
-                        key={`${option.provider}:${option.modelId}`}
-                        disabled={saving || !selectable}
-                        onClick={() => void choose(option.modelId, option.provider)}
-                      >
-                        <ProviderLogo provider={option.provider} />
-                        <span className="model-option-copy">
-                          <strong>{option.displayName}</strong>
-                          <small>{option.modelId}</small>
-                        </span>
-                        <span className="model-option-meta">
-                          {contextLabel && <span className="model-option-badge" title={`${option.contextWindow?.toLocaleString()} token context`}>{contextLabel}</span>}
-                          {option.capabilities.includes("reasoning") && <span className="model-option-badge model-option-badge-reasoning">Max</span>}
-                          {isSelected
-                            ? <span className="model-option-check"><Check size={15} aria-hidden="true" /></span>
-                            : state && <span className="model-option-state">{state}</span>}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })
+                  <span className="model-provider-row-copy">
+                    <strong>{providerCatalog.displayName}</strong>
+                    <small>{modelCount} {modelCount === 1 ? "model" : "models"}</small>
+                  </span>
+                  <span className="model-provider-row-meta">
+                    {groupStatus && <span className="model-provider-status">{groupStatus}</span>}
+                    {isCurrentProvider && <span className="model-option-badge">Active</span>}
+                    <ChevronRight size={15} className="model-provider-chevron" aria-hidden="true" />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
 
