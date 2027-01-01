@@ -169,6 +169,20 @@ Walking 6 directory trees and running `yaml.safe_load` + `validate_metadata` on 
 - Fingerprint: `(exists, dir_mtime_ns, sorted((child_name, skill_md_mtime_ns, skill_md_size)))`.
 - Fresh `dict` returned on every call so caller mutations cannot corrupt cached entries.
 
+**Concrete Fingerprint Example (`.agents/skills/` with `deploy/`, `review/`, and an empty `notes/` dir):**
+```python
+(
+    True,                          # 1. Does .agents/skills/ exist?
+    1735710000123456000,           # 2. .agents/skills/ folder's st_mtime_ns
+    (                              # 3. Sorted entry per child inside .agents/skills/:
+        ("deploy", 1735710001999888000, 1420),   # (child.name, SKILL.md st_mtime_ns, SKILL.md st_size)
+        ("notes",  None,                None),   # no SKILL.md inside notes/
+        ("review", 1735710005555444000, 890),
+    ),
+)
+```
+*(Files inside `deploy/references/` or `deploy/scripts/` aren't in this fingerprint because discovery only parses `SKILL.md`; resources are read fresh on demand by `load_skill`.)*
+
 **Interview Question:**
 > *"Why did you key the cache by `(root, scope, source)` instead of `(workspace, skill_sources)`? And give two real-world scenarios where an `mtime_ns` + `st_size` cache can still serve stale data or do unnecessary work."*
 
