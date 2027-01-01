@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
-import {postMessageStream, updateSessionModel, listWorkspaceSessions} from "./client";
+import {postMessageStream, updateSessionModel, listWorkspaceSessions, getWorkspaceSkillsTrust, patchWorkspaceSettings} from "./client";
 afterEach(() => vi.unstubAllGlobals());
 const json = (value: unknown) => new Response(JSON.stringify(value));
 describe("session API contracts", () => {
@@ -30,5 +30,24 @@ describe("session API contracts", () => {
     vi.stubGlobal("fetch", fetcher);
     await listWorkspaceSessions("workspace", "opaque+cursor");
     expect(fetcher.mock.calls[0][0]).toContain("cursor=opaque%2Bcursor");
+  });
+  it("fetches workspace skills trust status and patches trust_workspace_skills", async () => {
+    const trustPayload = {
+      trust_workspace_skills: null,
+      workspace_skills: [{name: "lint", description: "Run lint", source: "agents", overrides_user_skill: true}],
+    };
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(json(trustPayload))
+      .mockResolvedValueOnce(json({trust_workspace_skills: true}));
+    vi.stubGlobal("fetch", fetcher);
+
+    const trust = await getWorkspaceSkillsTrust("ws-1");
+    expect(trust).toEqual(trustPayload);
+    expect(fetcher.mock.calls[0][0]).toBe("/api/workspaces/ws-1/skills-trust");
+
+    await patchWorkspaceSettings("ws-1", {trust_workspace_skills: true});
+    expect(fetcher.mock.calls[1][0]).toBe("/api/workspaces/ws-1/settings");
+    expect(fetcher.mock.calls[1][1].method).toBe("PATCH");
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({trust_workspace_skills: true});
   });
 });

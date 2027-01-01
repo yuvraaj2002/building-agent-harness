@@ -136,6 +136,7 @@ export function WorkspaceSettingsPanel({
   const [disabledSkills, setDisabledSkills] = useState<DisabledSkillRef[]>([]);
   const [maxSkillDescriptionChars, setMaxSkillDescriptionChars] = useState("");
   const [maxSkillCatalogChars, setMaxSkillCatalogChars] = useState("");
+  const [trustWorkspaceSkills, setTrustWorkspaceSkills] = useState<boolean | null | undefined>(undefined);
   const [skillCatalog, setSkillCatalog] = useState<SkillSummary[]>([]);
   const [skillCatalogError, setSkillCatalogError] = useState("");
   const [skillCatalogLoading, setSkillCatalogLoading] = useState(false);
@@ -161,6 +162,7 @@ export function WorkspaceSettingsPanel({
     setDisabledSkills(normalizeDisabledSkills(settings.disabled_skills));
     setMaxSkillDescriptionChars(String(settings.max_skill_description_chars ?? DEFAULT_MAX_SKILL_DESCRIPTION_CHARS));
     setMaxSkillCatalogChars(String(settings.max_skill_catalog_chars ?? DEFAULT_MAX_SKILL_CATALOG_CHARS));
+    setTrustWorkspaceSkills(settings.trust_workspace_skills);
   }
 
   useEffect(() => {
@@ -284,7 +286,8 @@ export function WorkspaceSettingsPanel({
     || !sameTools(selectedTools, saved.tool_approval.tools)
     || !sameTools(disabledTools, saved.disabled_tools)
     || !sameTools(normalizedSkillSources, savedSkillSources)
-    || !sameSkillRefs(normalizedDisabledSkills, savedDisabledSkills)));
+    || !sameSkillRefs(normalizedDisabledSkills, savedDisabledSkills)
+    || trustWorkspaceSkills !== saved.trust_workspace_skills));
   const disabledSkillKeySet = new Set(normalizedDisabledSkills.map(skillRefKey));
   const mergedSkillsMap = new Map<string, SkillSummary>();
   for (const skill of skillCatalog) {
@@ -401,6 +404,7 @@ export function WorkspaceSettingsPanel({
         disabled_skills: normalizedDisabledSkills,
         max_skill_description_chars: maxSkillDescriptionValue,
         max_skill_catalog_chars: maxSkillCatalogValue,
+        ...(trustWorkspaceSkills !== undefined ? { trust_workspace_skills: trustWorkspaceSkills } : {}),
       };
       let result = values;
       if (sessionId) {
@@ -639,6 +643,7 @@ export function WorkspaceSettingsPanel({
             {currentSection === "skills" && (
               <SkillsSection
                 sessionId={sessionId}
+                trustWorkspaceSkills={trustWorkspaceSkills}
                 skillSources={skillSources}
                 disabledSkillKeySet={disabledSkillKeySet}
                 disabledSkillCount={disabledSkillCount}
@@ -679,6 +684,10 @@ export function WorkspaceSettingsPanel({
                 onMaxSkillCatalogChange={(value) => {
                   markOverridden("max_skill_catalog_chars");
                   setMaxSkillCatalogChars(value);
+                }}
+                onTrustWorkspaceSkillsChange={(value) => {
+                  setNotice("");
+                  setTrustWorkspaceSkills(value);
                 }}
               />
             )}

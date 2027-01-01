@@ -97,6 +97,73 @@
   color: var(--bg);
 }
 
+/* Workspace skill trust gate */
+.workspace-trust-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--secondary);
+}
+
+.workspace-trust-status-pill[data-status="trusted"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.workspace-trust-status-pill[data-status="disabled"] {
+  border-color: var(--border);
+  color: var(--muted);
+}
+
+.workspace-trust-status-pill[data-status="undecided"] {
+  border-color: color-mix(in srgb, var(--warning, #d97706) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning, #d97706) 12%, transparent);
+  color: var(--warning, #d97706);
+}
+
+.skills-trust-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.skills-trust-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--secondary);
+  font-size: var(--text-control);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.skills-trust-option:hover:enabled {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.skills-trust-option[data-active="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.skills-trust-option:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* Individual skills list & scope groups */
 .skills-list {
   display: flex;

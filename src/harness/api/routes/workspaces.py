@@ -6,17 +6,22 @@ import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from harness.api.deps import get_session_store
 from harness.api.local import require_local_settings_write
 from harness.api.store import SessionInUseError, SessionRepository
+from harness.enums import SkillSource
+from harness.settings.models import AgentSettings
 from harness.settings.workspace import (
+    DisabledSkillRef,
+    ToolApprovalPolicy,
     WorkspaceSettings,
     WorkspaceSettingsError,
     WorkspaceSettingsNotFoundError,
     WorkspaceSettingsStore,
 )
+from harness.skills import SkillRegistry
 from harness.tools import ToolRegistry
 from harness.workspaces.inspection import WorkspaceInspection, WorkspaceInspector
 
@@ -51,6 +56,46 @@ class SessionSummary(BaseModel):
 class WorkspaceSessionPage(BaseModel):
     items: list[SessionSummary] = Field(description="Lightweight session summaries; transcript messages are not loaded.")
     next_cursor: str | None = Field(description="Opaque cursor for the next page, or null when finished.")
+
+
+class WorkspaceSkillTrustItem(BaseModel):
+    name: str
+    description: str
+    source: SkillSource
+    overrides_user_skill: bool
+
+
+class WorkspaceSkillsTrustResponse(BaseModel):
+    trust_workspace_skills: bool | None
+    workspace_skills: list[WorkspaceSkillTrustItem]
+
+
+class WorkspaceSettingsPatch(BaseModel):
+    """Partial update payload for workspace settings."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    disabled_tools: list[str] | None = None
+    skill_sources: list[str] | None = None
+    disabled_skills: list[dict[str, object]] | None = None
+    trust_workspace_skills: bool | None = None
+    tool_approval: ToolApprovalPolicy | None = None
+    agent: AgentSettings | None = None
+    compaction_threshold_ratio: float | None = None
+    tail_preservation_ratio: float | None = None
+    max_tool_output_chars: int | None = None
+    hot_tail_messages: int | None = None
+    max_skill_description_chars: int | None = None
+    max_skill_catalog_chars: int | None = None
+
+
+def _validate_unknown_tools(updated: WorkspaceSettings, current: WorkspaceSettings) -> None:
+    # Obsolete names may round-trip in the same field, but not be newly added.
+    catalog = ToolRegistry.builtin_tool_names()
+    unknown = set(updated.disabled_tools) - catalog - set(current.disabled_tools)
+    unknown |= set(updated.tool_approval.tools) - catalog - set(current.tool_approval.tools)
+    if unknown:
+        raise HTTPException(422, detail=f"Unknown tool names: {', '.join(sorted(unknown))}")
 
 
 def _encode_cursor(item: SessionSummary) -> str:
@@ -173,18 +218,73 @@ def update_workspace_settings(
     try:
         settings_store = WorkspaceSettingsStore(store.data_root)
         current = settings_store.load_by_id(workspace_id)
-        # Obsolete names may round-trip in the same field, but not be newly added.
-        catalog = ToolRegistry.builtin_tool_names()
-        unknown = set(body.disabled_tools) - catalog - set(current.disabled_tools)
-        unknown |= set(body.tool_approval.tools) - catalog - set(current.tool_approval.tools)
-        if unknown:
-            raise HTTPException(422, detail=f"Unknown tool names: {', '.join(sorted(unknown))}")
+        _validate_unknown_tools(body, current)
         settings_store.save_by_id(workspace_id, body)
     except WorkspaceSettingsNotFoundError:
         raise HTTPException(404, "Workspace not found.") from None
     except WorkspaceSettingsError as exc:
         raise HTTPException(500, detail=str(exc)) from exc
     return body
+
+
+@router.patch("/{workspace_id}/settings", response_model=WorkspaceSettings)
+def patch_workspace_settings(
+    workspace_id: str,
+    body: WorkspaceSettingsPatch,
+    request: Request,
+    store: SessionRepository = Depends(get_session_store),
+) -> WorkspaceSettings:
+    """Partially update settings for subsequent runs in a known workspace."""
+    require_local_settings_write(request)
+    try:
+        settings_store = WorkspaceSettingsStore(store.data_root)
+        current = settings_store.load_by_id(workspace_id)
+        merged = current.model_dump()
+        merged.update(body.model_dump(exclude_unset=True))
+        try:
+            updated = WorkspaceSettings.model_validate(merged)
+        except ValidationError as exc:
+            raise HTTPException(422, detail=exc.errors()) from None
+        _validate_unknown_tools(updated, current)
+        settings_store.save_by_id(workspace_id, updated)
+    except WorkspaceSettingsNotFoundError:
+        raise HTTPException(404, "Workspace not found.") from None
+    except WorkspaceSettingsError as exc:
+        raise HTTPException(500, detail=str(exc)) from exc
+    return updated
+
+
+@router.get("/{workspace_id}/skills-trust", response_model=WorkspaceSkillsTrustResponse)
+def get_workspace_skills_trust(
+    workspace_id: str,
+    store: SessionRepository = Depends(get_session_store),
+) -> WorkspaceSkillsTrustResponse:
+    """Return workspace skill trust status and a preview of workspace-scoped skills."""
+    try:
+        settings_store = WorkspaceSettingsStore(store.data_root)
+        settings = settings_store.load_by_id(workspace_id)
+        workspace_path = settings_store.resolve_by_id(workspace_id)
+    except WorkspaceSettingsNotFoundError:
+        raise HTTPException(404, "Workspace not found.") from None
+    except WorkspaceSettingsError as exc:
+        raise HTTPException(500, detail=str(exc)) from exc
+
+    previews = SkillRegistry().discover_workspace_skills_preview(
+        workspace_path,
+        sources=settings.skill_sources,
+    )
+    return WorkspaceSkillsTrustResponse(
+        trust_workspace_skills=settings.trust_workspace_skills,
+        workspace_skills=[
+            WorkspaceSkillTrustItem(
+                name=item.name,
+                description=item.description,
+                source=item.source,
+                overrides_user_skill=item.overrides_user_skill,
+            )
+            for item in previews
+        ],
+    )
 
 
 @router.delete("/{workspace_id}")

@@ -121,6 +121,11 @@ def test_disable_model_invocation_and_user_invocable_flags(
 
     # GET /skills excludes user-invocable: false, includes disable-model-invocation: true
     with TestClient(create_app()) as client:
+        from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsStore
+
+        WorkspaceSettingsStore(data_dir).save(
+            workspace, WorkspaceSettings(trust_workspace_skills=True),
+        )
         session = client.app.state.sessions.create(workspace=str(workspace))
         resp = client.get("/skills", params={"session_id": session.id})
         assert resp.status_code == 200
@@ -141,7 +146,9 @@ def test_disable_model_invocation_and_user_invocable_flags(
     # Runtime excludes disable-model-invocation: true from available_skills and load_skill
     session_obj = Session(id="s1", workspace=str(workspace), provider="deepseek", model="test")
     runtime, resources, tool_registry = runtime_factory.build_runtime_for_session(
-        session_obj, data_dir=data_dir,
+        session_obj,
+        data_dir=data_dir,
+        workspace_settings=WorkspaceSettings(trust_workspace_skills=True),
     )
     try:
         available_names = {name for name, _, _ in runtime.available_skills}

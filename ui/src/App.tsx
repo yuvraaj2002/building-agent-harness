@@ -40,7 +40,9 @@ import { useTheme } from "./hooks/useTheme";
 import { readPreferences, repoName, type ModelCatalog, type Preferences, type ProviderId } from "./config";
 import { useModelCatalog } from "./hooks/useModelCatalog";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
-import type { KeyProvider } from "./api/client";
+import { getWorkspaceSkillsTrust, patchWorkspaceSettings, type KeyProvider } from "./api/client";
+import type { WorkspaceTrustSkill } from "./api/types";
+import { WorkspaceSkillsTrustDialog } from "./components/WorkspaceSkillsTrustDialog";
 
 
 const suggestions = [
@@ -279,6 +281,11 @@ export default function App() {
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(readCollapsedWorkspaces);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] = useState<string | null>(null);
+  const [trustPrompt, setTrustPrompt] = useState<{
+    workspaceId: string;
+    workspacePath: string;
+    skills: WorkspaceTrustSkill[];
+  } | null>(null);
   const [pickingWorkspace, setPickingWorkspace] = useState(false);
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -320,8 +327,35 @@ export default function App() {
   const texture = useRef<HTMLDivElement>(null);
   const empty = !session?.messages.length;
   const currentRepo = session?.workspace || preferences.repo;
+  const activeWorkspacePath = session?.workspace || "";
+  const activeWorkspaceId = activeWorkspacePath ? harness.workspaceIds.get(activeWorkspacePath) : undefined;
   const currentModel = session?.model || preferences.model;
   const chatSessions = sessions.filter((item) => item.workspace || item.messages.length);
+
+  useEffect(() => {
+    if (!activeWorkspaceId || !activeWorkspacePath) {
+      setTrustPrompt(null);
+      return;
+    }
+    const controller = new AbortController();
+    void getWorkspaceSkillsTrust(activeWorkspaceId, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (res.trust_workspace_skills === null && res.workspace_skills.length > 0) {
+          setTrustPrompt({
+            workspaceId: activeWorkspaceId,
+            workspacePath: activeWorkspacePath,
+            skills: res.workspace_skills,
+          });
+        } else {
+          setTrustPrompt(null);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTrustPrompt(null);
+      });
+    return () => controller.abort();
+  }, [activeWorkspaceId, activeWorkspacePath]);
 
   useEffect(() => {
     saveCollapsedWorkspaces(collapsedWorkspaces);
@@ -424,7 +458,7 @@ export default function App() {
   const startNew = () => openNewChat();
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
-      if (settingsSession || workspaceSettingsPath || settingsOpen || workspaceDialog || pickingWorkspace || deleteTarget || deleteWorkspaceTarget || modelDialogOpen || contextSessionId) return;
+      if (settingsSession || workspaceSettingsPath || settingsOpen || workspaceDialog || trustPrompt || pickingWorkspace || deleteTarget || deleteWorkspaceTarget || modelDialogOpen || contextSessionId) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen(true);
@@ -447,7 +481,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [openNewChat, settingsSession, workspaceSettingsPath, settingsOpen, workspaceDialog, pickingWorkspace, deleteTarget, deleteWorkspaceTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
+  }, [openNewChat, settingsSession, workspaceSettingsPath, settingsOpen, workspaceDialog, trustPrompt, pickingWorkspace, deleteTarget, deleteWorkspaceTarget, modelDialogOpen, contextSessionId, navOpen, searchOpen]);
   const executeCommand = (name: SlashCommandName) => {
     if (!session || busy) return;
     const commands: Record<SlashCommandName, () => void | Promise<void>> = {
@@ -929,6 +963,18 @@ export default function App() {
           initialError={workspaceDialog.error}
           onSave={createWorkspace}
           onClose={() => setWorkspaceDialog(null)}
+        />
+      )}
+      {trustPrompt && (
+        <WorkspaceSkillsTrustDialog
+          key={trustPrompt.workspaceId}
+          workspacePath={trustPrompt.workspacePath}
+          skills={trustPrompt.skills}
+          onDecision={async (trust) => {
+            await patchWorkspaceSettings(trustPrompt.workspaceId, { trust_workspace_skills: trust });
+            setTrustPrompt(null);
+          }}
+          onClose={() => setTrustPrompt(null)}
         />
       )}
     </div>

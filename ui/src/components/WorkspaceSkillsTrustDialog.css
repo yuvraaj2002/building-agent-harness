@@ -1,0 +1,141 @@
+.workspace-trust-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.workspace-trust-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.workspace-trust-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--warning, #d97706) 14%, transparent);
+  color: var(--warning, #d97706);
+  flex: none;
+  margin-top: 2px;
+}
+
+.workspace-trust-repo {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  min-width: 0;
+}
+
+.workspace-trust-repo-name {
+  font-weight: 600;
+  color: var(--text);
+  flex: none;
+}
+
+.workspace-trust-repo-path {
+  font-family: var(--mono);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-trust-intro {
+  margin: 12px 0 0;
+  font-size: var(--text-control);
+  color: var(--secondary);
+  line-height: 1.5;
+}
+
+.workspace-trust-override-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warning, #d97706) 40%, var(--border));
+  background: color-mix(in srgb, var(--warning, #d97706) 10%, var(--panel));
+  color: var(--text);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+
+.workspace-trust-override-banner svg {
+  color: var(--warning, #d97706);
+  flex: none;
+  margin-top: 1px;
+}
+
+.workspace-trust-skill-list {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.workspace-trust-skill-item {
+  padding: 10px 13px;
+}
+
+.workspace-trust-skill-item + .workspace-trust-skill-item {
+  border-top: 1px solid var(--line);
+}
+
+.workspace-trust-skill-item[data-overrides="true"] {
+  background: color-mix(in srgb, var(--warning, #d97706) 6%, var(--panel));
+}
+
+.workspace-trust-skill-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.workspace-trust-skill-name {
+  font-family: var(--mono);
+  font-size: var(--text-control);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.workspace-trust-skill-source {
+  font-family: var(--mono);
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.workspace-trust-override-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--warning, #d97706) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning, #d97706) 14%, transparent);
+  color: var(--warning, #d97706);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.workspace-trust-skill-desc {
+  margin: 4px 0 0;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  line-height: 1.45;
+}

@@ -44,3 +44,11 @@ class InvalidSkill:
             and self.max_bytes is not None
             and self.size_bytes > self.max_bytes
         )
+
+
+@dataclass(frozen=True)
+class WorkspaceSkillPreview:
+    name: str
+    description: str
+    source: SkillSource
+    overrides_user_skill: bool

@@ -830,3 +830,55 @@ it("shows warning badge and exclusion notice for oversized/invalid skills", asyn
   expect(hugeToggle.checked).toBe(false);
   expect(hugeToggle.disabled).toBe(true);
 });
+
+it("displays and updates trust_workspace_skills in workspace settings", async () => {
+  vi.mocked(getWorkspaceSettings).mockResolvedValue({
+    ...defaults,
+    trust_workspace_skills: null,
+  });
+
+  render(
+    <WorkspaceSettingsPanel
+      workspacePath="/repo"
+      workspaceId="w"
+      section="skills"
+      onRegister={onRegister}
+    />,
+  );
+
+  expect(await screen.findByText("Undecided")).toBeTruthy();
+  const trustButton = screen.getByRole("button", { name: "Trust workspace skills" });
+  const disableButton = screen.getByRole("button", { name: "Keep disabled" });
+  expect(trustButton.getAttribute("aria-pressed")).toBe("false");
+  expect(disableButton.getAttribute("aria-pressed")).toBe("false");
+
+  fireEvent.click(trustButton);
+  expect(trustButton.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("Trusted")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(saveWorkspaceSettings).toHaveBeenCalledWith("w", expect.objectContaining({
+    trust_workspace_skills: true,
+  })));
+});
+
+it("shows workspace skill trust as read-only in session settings", async () => {
+  vi.mocked(getSessionSettings).mockResolvedValue({
+    overrides: { provider: "ollama", model: "example" },
+    effective: { ...defaults, trust_workspace_skills: false },
+  });
+
+  render(
+    <WorkspaceSettingsPanel
+      workspacePath="/repo"
+      workspaceId="w"
+      sessionId="s"
+      section="skills"
+      onRegister={onRegister}
+    />,
+  );
+
+  expect(await screen.findByText("Disabled")).toBeTruthy();
+  expect(screen.getByText("Managed at the workspace level.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Trust workspace skills" })).toBeNull();
+});

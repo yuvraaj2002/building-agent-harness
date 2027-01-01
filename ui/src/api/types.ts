@@ -107,6 +107,19 @@ export interface WorkspaceSettings {
   disabled_skills?: DisabledSkillRef[];
   max_skill_description_chars?: number;
   max_skill_catalog_chars?: number;
+  trust_workspace_skills?: boolean | null;
+}
+
+export interface WorkspaceTrustSkill {
+  name: string;
+  description: string;
+  source: SkillSource;
+  overrides_user_skill: boolean;
+}
+
+export interface WorkspaceSkillsTrustResponse {
+  trust_workspace_skills: boolean | null;
+  workspace_skills: WorkspaceTrustSkill[];
 }
 
 export interface RegisteredWorkspace {

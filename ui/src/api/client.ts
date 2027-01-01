@@ -1,7 +1,7 @@
 import { readSseStream } from "./sse";
 import type {
   ApiSession, CompactSessionResponse, ModelContext, RegisteredWorkspace,
-  SessionContextResponse, SkillScope, SkillSource, SseEvent, ToolApprovalDecision, WorkspaceSettings, SessionSettings, WorkspaceSummary, SessionPage,
+  SessionContextResponse, SkillScope, SkillSource, SseEvent, ToolApprovalDecision, WorkspaceSettings, WorkspaceSkillsTrustResponse, SessionSettings, WorkspaceSummary, SessionPage,
 } from "./types";
 import { isTauri } from "../desktop";
 import type { ModelCatalog, ProviderId } from "../config";
@@ -201,6 +201,31 @@ export async function saveWorkspaceSettings(id: string, settings: WorkspaceSetti
   });
   if (!response.ok) throw await parseError(response);
   return response.json() as Promise<WorkspaceSettings>;
+}
+
+export async function patchWorkspaceSettings(
+  id: string,
+  patch: Partial<WorkspaceSettings>,
+): Promise<WorkspaceSettings> {
+  const response = await fetch(`${API_BASE}/workspaces/${encodeURIComponent(id)}/settings`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!response.ok) throw await parseError(response);
+  return response.json() as Promise<WorkspaceSettings>;
+}
+
+export async function getWorkspaceSkillsTrust(
+  id: string,
+  signal?: AbortSignal,
+): Promise<WorkspaceSkillsTrustResponse> {
+  const response = await fetch(`${API_BASE}/workspaces/${encodeURIComponent(id)}/skills-trust`, {
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw await parseError(response);
+  return response.json() as Promise<WorkspaceSkillsTrustResponse>;
 }
 
 export async function deleteWorkspace(id: string): Promise<string[]> {

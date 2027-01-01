@@ -83,11 +83,16 @@ def build_runtime_for_session(
 
     # Resolve tools and skills before opening provider clients.
     registry = _build_tool_registry(workspace, disabled_tools=disabled_tools)
+    include_workspace_skills = (
+        effective_settings is not None
+        and effective_settings.trust_workspace_skills is True
+    )
     skills_registry = SkillRegistry()
     discovered = skills_registry.discover_skills(
         session.workspace,
         sources=skill_sources,
         disabled_skills=disabled_skill_keys,
+        include_workspace_skills=include_workspace_skills,
     )
     selected_skills = _load_selected_skills(session, skill_names, registry=skills_registry)
     max_skill_description_chars = (

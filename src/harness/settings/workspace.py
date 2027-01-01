@@ -117,6 +117,7 @@ class WorkspaceSettings(BaseModel):
     disabled_tools: list[_ToolName] = Field(default_factory=list)
     skill_sources: list[SkillSource] = Field(default_factory=lambda: list(DEFAULT_SKILL_SOURCES))
     disabled_skills: list[DisabledSkillRef] = Field(default_factory=list)
+    trust_workspace_skills: bool | None = None
     tool_approval: ToolApprovalPolicy = Field(default_factory=ToolApprovalPolicy)
     agent: AgentSettings = Field(default_factory=AgentSettings)
     compaction_threshold_ratio: float = Field(

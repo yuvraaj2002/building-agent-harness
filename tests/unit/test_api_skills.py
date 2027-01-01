@@ -18,6 +18,11 @@ def test_skills_returns_only_configured_metadata_and_tracks_removals(
         encoding="utf-8",
     )
     with TestClient(create_app()) as client:
+        from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsStore
+
+        WorkspaceSettingsStore(client.app.state.sessions.data_root).save(
+            project, WorkspaceSettings(trust_workspace_skills=True),
+        )
         session = client.app.state.sessions.create(workspace=str(project))
         params = {"session_id": session.id}
         response = client.get("/skills", params=params)
@@ -57,6 +62,11 @@ def test_skills_include_disabled_surfaces_oversized_skill_warning(
     expected_size = oversized_file.stat().st_size
 
     with TestClient(create_app()) as client:
+        from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsStore
+
+        WorkspaceSettingsStore(client.app.state.sessions.data_root).save(
+            project, WorkspaceSettings(trust_workspace_skills=True),
+        )
         session = client.app.state.sessions.create(workspace=str(project))
 
         # Default /skills excludes oversized skill (backward compatible)

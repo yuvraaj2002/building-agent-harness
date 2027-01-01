@@ -15,4 +15,5 @@ from harness.skills.skills_config import (
     MIN_SKILL_CATALOG_CHARS as MIN_SKILL_CATALOG_CHARS,
     MIN_SKILL_DESCRIPTION_CHARS as MIN_SKILL_DESCRIPTION_CHARS,
     Skill as Skill,
+    WorkspaceSkillPreview as WorkspaceSkillPreview,
 )

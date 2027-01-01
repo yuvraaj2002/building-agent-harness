@@ -198,7 +198,11 @@ def test_runtime_factory_registers_search_skills_only_on_overflow(
     for i in range(6):
         _write_disk_skill(workspace, ".agents", f"skill-{i}", f"Detailed description number {i} for testing catalog.")
 
-    ws_settings = WorkspaceSettings(max_skill_description_chars=40, max_skill_catalog_chars=200)
+    ws_settings = WorkspaceSettings(
+        max_skill_description_chars=40,
+        max_skill_catalog_chars=200,
+        trust_workspace_skills=True,
+    )
 
     session = Session(
         id="sess-1",
@@ -232,7 +236,7 @@ def test_runtime_factory_registers_search_skills_only_on_overflow(
     runtime_fit, resources_fit, registry_fit = runtime_factory.build_runtime_for_session(
         session=session,
         data_dir=data_dir,
-        workspace_settings=WorkspaceSettings(),
+        workspace_settings=WorkspaceSettings(trust_workspace_skills=True),
         skill_names=[],
         max_steps=4,
         max_run_seconds=30.0,

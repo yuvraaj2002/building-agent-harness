@@ -9,7 +9,14 @@ from typing import cast
 import yaml
 from skills_ref.validator import validate_metadata
 
-from harness.skills.skills_config import InvalidSkill, MAX_SKILL_BYTES, Skill, SkillScope, SkillSource
+from harness.skills.skills_config import (
+    InvalidSkill,
+    MAX_SKILL_BYTES,
+    Skill,
+    SkillScope,
+    SkillSource,
+    WorkspaceSkillPreview,
+)
 from harness.types.tool_result import ToolError
 
 CLAUDE_FRONTMATTER_FIELDS = frozenset({
@@ -92,12 +99,53 @@ class SkillRegistry:
         """Return skills skipped during the last discovery due to validation or size errors."""
         return tuple(self._invalid_skills)
 
+    _CANONICAL_SOURCES: tuple[tuple[str, SkillSource], ...] = (
+        (".agents", SkillSource.AGENTS),
+        (".claude", SkillSource.CLAUDE),
+        (".codex", SkillSource.CODEX),
+    )
+
+    def _scan_scope_source(
+        self,
+        root: Path,
+        *,
+        scope: SkillScope,
+        source: SkillSource,
+        folder: str,
+    ) -> tuple[dict[str, Skill], tuple[InvalidSkill, ...]]:
+        directory = root / folder / "skills"
+        resolved_dir: Path | None = None
+        if directory.exists():
+            resolved_dir = directory.resolve(strict=True)
+            if not resolved_dir.is_relative_to(root):
+                label = "project root" if scope == "workspace" else "user home"
+                raise ValueError(f"skills directory escapes the {label}")
+        fingerprint = _source_fingerprint(resolved_dir)
+        cache_key: _CacheKey = (root, scope, source)
+        with _SKILL_CACHE_LOCK:
+            cached = _SKILL_CACHE.get(cache_key)
+        if cached is not None and cached[0] == fingerprint:
+            return cached[1], cached[2]
+        self._invalid_skills = []
+        if resolved_dir is not None and fingerprint[0]:
+            source_skills = self._scan_directory(
+                resolved_dir, scope=scope, source=source, skip_invalid=True,
+            )
+            source_invalid = tuple(self._invalid_skills)
+        else:
+            source_skills = {}
+            source_invalid = ()
+        with _SKILL_CACHE_LOCK:
+            _SKILL_CACHE[cache_key] = (fingerprint, source_skills, source_invalid)
+        return source_skills, source_invalid
+
     def discover_skills(
         self,
         workspace: str | Path | None,
         *,
         sources: Collection[SkillSource] | None = None,
         disabled_skills: Collection[tuple[str, SkillScope, SkillSource]] = (),
+        include_workspace_skills: bool = True,
     ) -> dict[str, Skill]:
         """Discover skills in precedence order, keeping the first name found."""
         skills: dict[str, Skill] = {}
@@ -110,45 +158,19 @@ class SkillRegistry:
         }
         workspace_root: Path | None = None
         scopes: list[tuple[Path, SkillScope]] = []
-        if workspace is not None:
+        if include_workspace_skills and workspace is not None:
             root = Path(workspace).expanduser().resolve()
             if root.is_dir():
                 workspace_root = root
                 scopes.append((root, SkillScope.WORKSPACE))
         scopes.append((Path.home().resolve(), SkillScope.USER))
-        canonical_sources: tuple[tuple[str, SkillSource], ...] = (
-            (".agents", SkillSource.AGENTS), (".claude", SkillSource.CLAUDE), (".codex", SkillSource.CODEX),
-        )
         for root, scope in scopes:
-            for folder, source in canonical_sources:
+            for folder, source in self._CANONICAL_SOURCES:
                 if allowed_sources is not None and source not in allowed_sources:
                     continue
-                directory = root / folder / "skills"
-                resolved_dir: Path | None = None
-                if directory.exists():
-                    resolved_dir = directory.resolve(strict=True)
-                    if not resolved_dir.is_relative_to(root):
-                        label = "project root" if scope == "workspace" else "user home"
-                        raise ValueError(f"skills directory escapes the {label}")
-                fingerprint = _source_fingerprint(resolved_dir)
-                cache_key: _CacheKey = (root, scope, source)
-                with _SKILL_CACHE_LOCK:
-                    cached = _SKILL_CACHE.get(cache_key)
-                if cached is not None and cached[0] == fingerprint:
-                    source_skills = cached[1]
-                    source_invalid = cached[2]
-                else:
-                    self._invalid_skills = []
-                    if resolved_dir is not None and fingerprint[0]:
-                        source_skills = self._scan_directory(
-                            resolved_dir, scope=scope, source=source, skip_invalid=True,
-                        )
-                        source_invalid = tuple(self._invalid_skills)
-                    else:
-                        source_skills = {}
-                        source_invalid = ()
-                    with _SKILL_CACHE_LOCK:
-                        _SKILL_CACHE[cache_key] = (fingerprint, source_skills, source_invalid)
+                source_skills, source_invalid = self._scan_scope_source(
+                    root, scope=scope, source=source, folder=folder,
+                )
                 invalid_found.extend(source_invalid)
                 for name, skill in source_skills.items():
                     if (name, scope, source) in disabled_keys:
@@ -164,6 +186,52 @@ class SkillRegistry:
         self._invalid_skills = invalid_found
         self._log_shadow_collisions(workspace_root, skills, shadows)
         return skills
+
+    def discover_workspace_skills_preview(
+        self,
+        workspace: str | Path | None,
+        *,
+        sources: Collection[SkillSource] | None = None,
+    ) -> list[WorkspaceSkillPreview]:
+        """Inspect workspace skills without mutating registry state or trusting them."""
+        if workspace is None:
+            return []
+        root = Path(workspace).expanduser().resolve()
+        if not root.is_dir():
+            return []
+        allowed_sources = set(sources) if sources is not None else None
+        scanner = SkillRegistry()
+        user_skill_names: set[str] = set()
+        user_root = Path.home().resolve()
+        for folder, source in self._CANONICAL_SOURCES:
+            if allowed_sources is not None and source not in allowed_sources:
+                continue
+            source_skills, _ = scanner._scan_scope_source(
+                user_root, scope=SkillScope.USER, source=source, folder=folder,
+            )
+            user_skill_names.update(source_skills)
+
+        seen_workspace: set[str] = set()
+        previews: list[WorkspaceSkillPreview] = []
+        for folder, source in self._CANONICAL_SOURCES:
+            if allowed_sources is not None and source not in allowed_sources:
+                continue
+            source_skills, _ = scanner._scan_scope_source(
+                root, scope=SkillScope.WORKSPACE, source=source, folder=folder,
+            )
+            for name, skill in source_skills.items():
+                if name in seen_workspace:
+                    continue
+                seen_workspace.add(name)
+                previews.append(
+                    WorkspaceSkillPreview(
+                        name=skill.name,
+                        description=skill.description,
+                        source=skill.source,
+                        overrides_user_skill=(name in user_skill_names),
+                    )
+                )
+        return previews
 
     @staticmethod
     def _log_shadow_collisions(

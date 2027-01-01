@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Bot, Check, ChevronRight, Layers, Search, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Bot, Check, ChevronRight, Layers, Search, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles } from "lucide-react";
 import type { SkillSummary } from "../../api/client";
 import type { DisabledSkillRef, SkillSource } from "../../api/types";
 import "./SkillsSection.css";
@@ -32,6 +32,7 @@ function SourceLogo({ source }: { source: SkillSource }) {
 
 export interface SkillsSectionProps {
   sessionId?: string;
+  trustWorkspaceSkills?: boolean | null;
   skillSources: SkillSource[];
   disabledSkillKeySet: Set<string>;
   disabledSkillCount: number;
@@ -52,10 +53,12 @@ export interface SkillsSectionProps {
   onSkillQueryChange: (query: string) => void;
   onMaxSkillDescriptionChange: (value: string) => void;
   onMaxSkillCatalogChange: (value: string) => void;
+  onTrustWorkspaceSkillsChange?: (trust: boolean) => void;
 }
 
 export function SkillsSection({
   sessionId,
+  trustWorkspaceSkills,
   skillSources,
   disabledSkillKeySet,
   disabledSkillCount,
@@ -76,6 +79,7 @@ export function SkillsSection({
   onSkillQueryChange,
   onMaxSkillDescriptionChange,
   onMaxSkillCatalogChange,
+  onTrustWorkspaceSkillsChange,
 }: SkillsSectionProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const forceAdvancedOpen = hasCatalogOverride || !maxSkillDescriptionValid || !maxSkillCatalogValid;
@@ -170,8 +174,59 @@ export function SkillsSection({
     );
   }
 
+  const trustStatus = trustWorkspaceSkills === true
+    ? "trusted"
+    : trustWorkspaceSkills === false
+      ? "disabled"
+      : "undecided";
+
   return (
     <>
+      {/* 0. Workspace skill trust gate */}
+      <section className="workspace-settings-section" aria-labelledby="workspace-skill-trust-heading">
+        <div className="workspace-section-header">
+          <div className="workspace-section-title">
+            <span className="workspace-section-icon" aria-hidden="true"><ShieldCheck size={15} /></span>
+            <div>
+              <h3 id="workspace-skill-trust-heading">Workspace skill trust</h3>
+              <p>Allow repository-level skills (.agents, .claude, .codex) to load in this workspace.</p>
+            </div>
+          </div>
+          <span className="workspace-trust-status-pill" data-status={trustStatus}>
+            {trustStatus === "trusted" ? "Trusted" : trustStatus === "disabled" ? "Disabled" : "Undecided"}
+          </span>
+        </div>
+
+        {!sessionId ? (
+          <div className="skills-trust-controls" role="group" aria-label="Workspace skill trust">
+            <button
+              type="button"
+              className="skills-trust-option"
+              aria-pressed={trustWorkspaceSkills === true}
+              data-active={trustWorkspaceSkills === true || undefined}
+              disabled={locked("trust_workspace_skills")}
+              onClick={() => onTrustWorkspaceSkillsChange?.(true)}
+            >
+              <ShieldCheck size={14} aria-hidden="true" />
+              <span>Trust workspace skills</span>
+            </button>
+            <button
+              type="button"
+              className="skills-trust-option"
+              aria-pressed={trustWorkspaceSkills === false}
+              data-active={trustWorkspaceSkills === false || undefined}
+              disabled={locked("trust_workspace_skills")}
+              onClick={() => onTrustWorkspaceSkillsChange?.(false)}
+            >
+              <ShieldOff size={14} aria-hidden="true" />
+              <span>Keep disabled</span>
+            </button>
+          </div>
+        ) : (
+          <p className="workspace-permissions-note">Managed at the workspace level.</p>
+        )}
+      </section>
+
       {/* 1. Compact inline source chip bar */}
       <section className="workspace-settings-section" aria-labelledby="skill-discovery-heading">
         <div className="workspace-section-header">

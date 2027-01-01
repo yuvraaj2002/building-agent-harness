@@ -307,6 +307,11 @@ def test_get_skills_excludes_disabled_and_returns_fallback(
     _write_skill(home, ".agents", "deploy", description="User deploy.")
 
     with TestClient(create_app()) as client:
+        from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsStore
+
+        WorkspaceSettingsStore(data_dir).save(
+            workspace, WorkspaceSettings(trust_workspace_skills=True),
+        )
         session = client.app.state.sessions.create(workspace=str(workspace))
         transcript = client.app.state.sessions.open_transcript(session.id)
         SessionSettingsStore(data_dir).save(
@@ -358,6 +363,11 @@ def test_get_skills_include_disabled_returns_disabled_and_non_user_invocable(
     )
 
     with TestClient(create_app()) as client:
+        from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsStore
+
+        WorkspaceSettingsStore(data_dir).save(
+            workspace, WorkspaceSettings(trust_workspace_skills=True),
+        )
         session = client.app.state.sessions.create(workspace=str(workspace))
         transcript = client.app.state.sessions.open_transcript(session.id)
         SessionSettingsStore(data_dir).save(
@@ -568,6 +578,11 @@ def test_get_skills_reports_shadows_and_clears_when_disabled(
     _write_skill(workspace, ".agents", "lint", description="Lint.")
 
     with TestClient(create_app()) as client:
+        from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsStore
+
+        WorkspaceSettingsStore(data_dir).save(
+            workspace, WorkspaceSettings(trust_workspace_skills=True),
+        )
         session = client.app.state.sessions.create(workspace=str(workspace))
 
         # Before disabling: workspace deploy shadows user/agents; lint has empty shadows

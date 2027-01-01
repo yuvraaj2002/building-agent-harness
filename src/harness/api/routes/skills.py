@@ -48,6 +48,7 @@ def list_skills(
         session.workspace,
         sources=effective.skill_sources,
         disabled_skills=disabled_set,
+        include_workspace_skills=(effective.trust_workspace_skills is True),
     )
     if include_disabled:
         active_items: list[dict[str, object]] = [
