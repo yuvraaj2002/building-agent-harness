@@ -95,9 +95,20 @@ Install [ripgrep (`rg`)](https://github.com/BurntSushi/ripgrep#installation) for
 Run `uv run harness` and open the [Scalar API reference](http://127.0.0.1:8000/scalar).
 FastAPI generates the reference from the running backend's OpenAPI schema.
 
-| Document | Description |
-|---|---|
-| [AGENT_HARNESS_ENGINEERING_PRD.md](./docs/AGENT_HARNESS_ENGINEERING_PRD.md) | Product requirements and first-principles engineering roadmap |
+| Document | Status | Description |
+|---|---|---|
+| [AGENT_HARNESS_ENGINEERING_PRD.md](./docs/AGENT_HARNESS_ENGINEERING_PRD.md) | Active | Product requirements and first-principles engineering roadmap |
+| [agent-tools-master-guide.md](./docs/agent-tools-master-guide.md) | Implemented (Days 1–13) | Tool registry, validation, approvals, limits, pagination & patching |
+| [context-management-master-guide.md](./docs/context-management-master-guide.md) | Implemented (Days 1–8) | Authoritative transcripts, token budgets, masking & compaction |
+| [agent-skills-master-guide.md](./docs/agent-skills-master-guide.md) | Implemented (Days 1–4, 6–9) | Skill discovery, progressive disclosure, caching, scoping & security |
+| [agent-loop-and-steering.md](./docs/harness-guides/agent-loop-and-steering.md) | Partial | Execution loop, steering, plan mode, doom-loop guards & crash recovery |
+| [sandboxed-shell-and-terminal.md](./docs/harness-guides/sandboxed-shell-and-terminal.md) | Partial | Sandboxed shell execution, OS isolation, PTY streaming & background jobs |
+| [workspace-isolation-and-worktrees.md](./docs/harness-guides/workspace-isolation-and-worktrees.md) | Partial | Workspace boundaries, Git worktrees & turn-level `/rewind` checkpoints |
+| [subagents-and-orchestration.md](./docs/harness-guides/subagents-and-orchestration.md) | Pending | Subagent spawning, context isolation, parallel workers & cancellation |
+| [memory-rules-and-indexing.md](./docs/harness-guides/memory-rules-and-indexing.md) | Pending | Hierarchical `AGENTS.md` / `CLAUDE.md` rules, memory & repo indexing |
+| [mcp-and-extensibility.md](./docs/harness-guides/mcp-and-extensibility.md) | Pending | MCP client, deferred tool loading (`tool_search`) & lifecycle hooks |
+| [providers-streaming-and-caching.md](./docs/harness-guides/providers-streaming-and-caching.md) | Partial | Provider adapters, prompt-cache breakpoints, retries & thinking tokens |
+| [evals-replay-and-observability.md](./docs/harness-guides/evals-replay-and-observability.md) | Partial | Golden task evals, trace replay & cost/cache-hit observability |
 
 ## License
 
