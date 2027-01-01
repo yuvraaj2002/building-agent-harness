@@ -306,6 +306,7 @@ export function WorkspaceSettingsPanel({
     ? mergedSkills.filter(skill =>
       skill.name.toLowerCase().includes(normalizedSkillQuery)
       || skill.description.toLowerCase().includes(normalizedSkillQuery)
+      || (skill.reason ?? "").toLowerCase().includes(normalizedSkillQuery)
       || skill.scope.toLowerCase().includes(normalizedSkillQuery)
       || skill.source.toLowerCase().includes(normalizedSkillQuery))
     : mergedSkills;

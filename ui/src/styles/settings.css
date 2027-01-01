@@ -992,10 +992,19 @@ button.preference-row:focus-visible { outline-offset: -3px; }
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
-.workspace-skill-badge[data-shadow="true"] {
+.workspace-skill-badge[data-shadow="true"],
+.workspace-skill-badge[data-invalid="true"] {
   color: var(--warning);
   background: color-mix(in srgb, var(--warning) 12%, var(--panel));
   border-color: color-mix(in srgb, var(--warning) 28%, transparent);
+}
+.workspace-skill-warning-note {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--warning);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .workspace-skill-error {
   margin: 0;

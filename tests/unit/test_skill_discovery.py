@@ -440,3 +440,86 @@ def test_discover_skills_source_filtering_reuses_per_source_cache(
     after_mutation = SkillRegistry().discover_skills(workspace, sources=[SkillSource.CLAUDE])
     assert after_mutation["shared"].description == "from-claude"
     assert scan_calls == 2
+
+
+def test_discover_skills_excludes_oversized_skill_and_records_invalid_skills(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    from harness.enums import SkillScope, SkillSource
+    from harness.skills import InvalidSkill, MAX_SKILL_BYTES
+
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    SkillRegistry.clear_cache()
+
+    oversized_dir = workspace / ".agents" / "skills" / "too-big"
+    oversized_dir.mkdir(parents=True)
+    oversized_file = oversized_dir / "SKILL.md"
+    header = "---\nname: too-big\ndescription: Oversized skill.\n---\n"
+    oversized_content = header + ("x" * (MAX_SKILL_BYTES + 100 - len(header.encode("utf-8"))))
+    oversized_file.write_text(oversized_content, encoding="utf-8")
+
+    ok_dir = workspace / ".agents" / "skills" / "small"
+    ok_dir.mkdir(parents=True)
+    (ok_dir / "SKILL.md").write_text(
+        "---\nname: small\ndescription: Small skill.\n---\nBody.\n",
+        encoding="utf-8",
+    )
+
+    registry = SkillRegistry()
+    discovered = registry.discover_skills(workspace)
+    assert set(discovered) == {"small"}
+    assert len(registry.invalid_skills) == 1
+    entry = registry.invalid_skills[0]
+    assert isinstance(entry, InvalidSkill)
+    assert entry.name == "too-big"
+    assert entry.scope == SkillScope.WORKSPACE
+    assert entry.source == SkillSource.AGENTS
+    assert entry.size_bytes == oversized_file.stat().st_size
+    assert entry.max_bytes == MAX_SKILL_BYTES
+    assert entry.oversized is True
+    assert str(MAX_SKILL_BYTES) in entry.reason
+
+    # Fresh SkillRegistry hitting the cache should still expose invalid_skills.
+    cached_registry = SkillRegistry()
+    assert set(cached_registry.discover_skills(workspace)) == {"small"}
+    assert cached_registry.invalid_skills == (entry,)
+
+    # Shrinking the file under MAX_SKILL_BYTES invalidates the cache and discovers it.
+    oversized_file.write_text(
+        "---\nname: too-big\ndescription: Now valid.\n---\nShort body.\n",
+        encoding="utf-8",
+    )
+    st = oversized_file.stat()
+    os.utime(oversized_file, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    updated_registry = SkillRegistry()
+    assert set(updated_registry.discover_skills(workspace)) == {"small", "too-big"}
+    assert updated_registry.invalid_skills == ()
+
+
+def test_scan_directory_raises_for_oversized_skill_when_skip_invalid_false(tmp_path: Path) -> None:
+    from harness.skills import MAX_SKILL_BYTES
+
+    skill_dir = tmp_path / "too-big"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: too-big\ndescription: Oversized.\n---\n" + ("a" * MAX_SKILL_BYTES),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match=f"exceeds {MAX_SKILL_BYTES} bytes"):
+        SkillRegistry()._scan_directory(tmp_path, scope="workspace", skip_invalid=False)
+
+
+def test_read_frontmatter_rejects_unbounded_file_missing_closing_delimiter(tmp_path: Path) -> None:
+    from harness.skills import MAX_SKILL_BYTES
+
+    skill_file = tmp_path / "SKILL.md"
+    # Exceeds MAX_SKILL_BYTES and has no closing '---'
+    skill_file.write_text("---\nname: unbounded\ndescription: " + ("a" * MAX_SKILL_BYTES), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=f"exceeds {MAX_SKILL_BYTES} bytes"):
+        SkillRegistry._read_frontmatter(skill_file)

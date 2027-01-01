@@ -72,7 +72,23 @@ def list_skills(
             }
             for skill in registry.disabled_skills
         ]
-        return [*active_items, *disabled_items]
+        invalid_items: list[dict[str, object]] = [
+            {
+                "name": entry.name,
+                "description": "",
+                "scope": entry.scope,
+                "source": entry.source,
+                "disabled": False,
+                "shadows": [],
+                "invalid": True,
+                "oversized": entry.oversized,
+                "reason": entry.reason,
+                "size_bytes": entry.size_bytes,
+                "max_bytes": entry.max_bytes,
+            }
+            for entry in registry.invalid_skills
+        ]
+        return [*active_items, *disabled_items, *invalid_items]
 
     return [
         {

@@ -9,7 +9,7 @@ from typing import cast
 import yaml
 from skills_ref.validator import validate_metadata
 
-from harness.skills.skills_config import MAX_SKILL_BYTES, Skill, SkillScope, SkillSource
+from harness.skills.skills_config import InvalidSkill, MAX_SKILL_BYTES, Skill, SkillScope, SkillSource
 from harness.types.tool_result import ToolError
 
 CLAUDE_FRONTMATTER_FIELDS = frozenset({
@@ -26,8 +26,16 @@ _ShadowSnapshot = tuple[
 ]
 
 _SKILL_CACHE_LOCK = threading.Lock()
-_SKILL_CACHE: dict[_CacheKey, tuple[_DirFingerprint, dict[str, Skill]]] = {}
+_SKILL_CACHE: dict[_CacheKey, tuple[_DirFingerprint, dict[str, Skill], tuple[InvalidSkill, ...]]] = {}
 _LAST_LOGGED_SHADOWS: dict[Path | None, _ShadowSnapshot] = {}
+
+
+class _OversizedSkillError(ValueError):
+    """Raised when a SKILL.md file exceeds MAX_SKILL_BYTES."""
+
+    def __init__(self, message: str, *, size_bytes: int) -> None:
+        super().__init__(message)
+        self.size_bytes = size_bytes
 
 
 def _source_fingerprint(directory: Path | None) -> _DirFingerprint:
@@ -56,6 +64,7 @@ class SkillRegistry:
         self._skills: dict[str, Skill] = {}
         self._shadows: dict[str, list[Skill]] = {}
         self._disabled_skills: list[Skill] = []
+        self._invalid_skills: list[InvalidSkill] = []
 
     @classmethod
     def clear_cache(cls) -> None:
@@ -78,6 +87,11 @@ class SkillRegistry:
         """Return skills skipped during the last discovery due to disabled_skills."""
         return tuple(self._disabled_skills)
 
+    @property
+    def invalid_skills(self) -> tuple[InvalidSkill, ...]:
+        """Return skills skipped during the last discovery due to validation or size errors."""
+        return tuple(self._invalid_skills)
+
     def discover_skills(
         self,
         workspace: str | Path | None,
@@ -89,6 +103,7 @@ class SkillRegistry:
         skills: dict[str, Skill] = {}
         shadows: dict[str, list[Skill]] = {}
         disabled_found: list[Skill] = []
+        invalid_found: list[InvalidSkill] = []
         allowed_sources = set(sources) if sources is not None else None
         disabled_keys: set[tuple[str, SkillScope, SkillSource]] = {
             (name, scope, source) for name, scope, source in disabled_skills
@@ -121,16 +136,20 @@ class SkillRegistry:
                     cached = _SKILL_CACHE.get(cache_key)
                 if cached is not None and cached[0] == fingerprint:
                     source_skills = cached[1]
+                    source_invalid = cached[2]
                 else:
-                    source_skills = (
-                        self._scan_directory(
+                    self._invalid_skills = []
+                    if resolved_dir is not None and fingerprint[0]:
+                        source_skills = self._scan_directory(
                             resolved_dir, scope=scope, source=source, skip_invalid=True,
                         )
-                        if resolved_dir is not None and fingerprint[0]
-                        else {}
-                    )
+                        source_invalid = tuple(self._invalid_skills)
+                    else:
+                        source_skills = {}
+                        source_invalid = ()
                     with _SKILL_CACHE_LOCK:
-                        _SKILL_CACHE[cache_key] = (fingerprint, source_skills)
+                        _SKILL_CACHE[cache_key] = (fingerprint, source_skills, source_invalid)
+                invalid_found.extend(source_invalid)
                 for name, skill in source_skills.items():
                     if (name, scope, source) in disabled_keys:
                         disabled_found.append(skill)
@@ -142,6 +161,7 @@ class SkillRegistry:
         self._skills = skills
         self._shadows = shadows
         self._disabled_skills = disabled_found
+        self._invalid_skills = invalid_found
         self._log_shadow_collisions(workspace_root, skills, shadows)
         return skills
 
@@ -192,6 +212,7 @@ class SkillRegistry:
     ) -> dict[str, Skill]:
         root = root.resolve(strict=True)
         skills: dict[str, Skill] = {}
+        scan_invalid: list[InvalidSkill] = []
         for directory in sorted(root.iterdir()):
             path = directory / "SKILL.md"
             if not path.is_file():
@@ -199,6 +220,12 @@ class SkillRegistry:
             try:
                 if not path.resolve().is_relative_to(root):
                     raise ValueError(f"{path}: skill file escapes the skills root")
+                size_bytes = path.stat().st_size
+                if size_bytes > MAX_SKILL_BYTES:
+                    raise _OversizedSkillError(
+                        f"skill file exceeds {MAX_SKILL_BYTES} bytes ({size_bytes} bytes)",
+                        size_bytes=size_bytes,
+                    )
                 metadata = self._read_frontmatter(path)
                 # Claude extensions can also appear in shared .agents skills.
                 standard_metadata = {
@@ -216,6 +243,16 @@ class SkillRegistry:
             except (ValueError, OSError, yaml.YAMLError) as exc:
                 if skip_invalid:
                     logger.warning("Skipping invalid skill %s: %s", path, exc)
+                    scan_invalid.append(
+                        InvalidSkill(
+                            name=directory.name,
+                            scope=scope,
+                            source=source,
+                            reason=str(exc),
+                            size_bytes=exc.size_bytes if isinstance(exc, _OversizedSkillError) else None,
+                            max_bytes=MAX_SKILL_BYTES if isinstance(exc, _OversizedSkillError) else None,
+                        )
+                    )
                     continue
                 raise ValueError(f"{path}: {exc}") from exc
             skills[directory.name] = Skill(
@@ -228,23 +265,28 @@ class SkillRegistry:
                 disable_model_invocation=disable_model_invocation,
                 user_invocable=user_invocable,
             )
+        self._invalid_skills = scan_invalid
         return skills
 
     @staticmethod
     def _read_frontmatter(path: Path) -> dict[str, object]:
-        with path.open(encoding="utf-8") as file:
-            if file.readline().rstrip("\n") != "---":
-                raise ValueError("expected YAML frontmatter at the start of the file")
-            lines = []
-            for line in file:
-                if line.rstrip("\n") == "---":
-                    metadata = yaml.safe_load("".join(lines))
-                    if not isinstance(metadata, dict):
-                        raise ValueError("frontmatter must be a YAML mapping")
-                    if any(not isinstance(key, str) for key in metadata):
-                        raise ValueError("frontmatter field names must be strings")
-                    return metadata
-                lines.append(line)
+        with path.open("rb") as file:
+            data = file.read(MAX_SKILL_BYTES + 1)
+        if len(data) > MAX_SKILL_BYTES:
+            raise ValueError(f"skill file exceeds {MAX_SKILL_BYTES} bytes")
+        lines = data.decode("utf-8").replace("\r\n", "\n").splitlines(keepends=True)
+        if not lines or lines[0].rstrip("\n") != "---":
+            raise ValueError("expected YAML frontmatter at the start of the file")
+        frontmatter_lines: list[str] = []
+        for line in lines[1:]:
+            if line.rstrip("\n") == "---":
+                metadata = yaml.safe_load("".join(frontmatter_lines))
+                if not isinstance(metadata, dict):
+                    raise ValueError("frontmatter must be a YAML mapping")
+                if any(not isinstance(key, str) for key in metadata):
+                    raise ValueError("frontmatter field names must be strings")
+                return metadata
+            frontmatter_lines.append(line)
         raise ValueError("missing closing frontmatter delimiter")
 
     def load_skill_instructions(self, name: str) -> str:

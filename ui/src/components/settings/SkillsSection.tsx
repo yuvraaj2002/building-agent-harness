@@ -92,17 +92,41 @@ export function SkillsSection({
 
   function renderSkillRow(skill: SkillSummary) {
     const key = skillRefKey(skill);
+    const isInvalid = Boolean(skill.invalid);
+    const isOversized = Boolean(skill.oversized);
     const isDisabled = disabledSkillKeySet.has(key);
-    const shadows = !isDisabled ? (skill.shadows ?? []) : [];
+    const shadows = !isDisabled && !isInvalid ? (skill.shadows ?? []) : [];
+    const invalidBadgeLabel = isOversized && skill.size_bytes != null && skill.max_bytes != null
+      ? `Oversized (${skill.size_bytes.toLocaleString("en-US")} / ${skill.max_bytes.toLocaleString("en-US")} B)`
+      : isOversized
+        ? "Oversized"
+        : "Invalid";
+    const invalidNotice = isOversized && skill.size_bytes != null && skill.max_bytes != null
+      ? `Excluded from agent catalog — ${skill.size_bytes.toLocaleString("en-US")} bytes exceeds ${skill.max_bytes.toLocaleString("en-US")} byte limit.`
+      : `Excluded from agent catalog${skill.reason ? ` — ${skill.reason}` : "."}`;
 
     return (
-      <div className="skills-row" key={key} data-disabled={isDisabled || undefined}>
+      <div
+        className="skills-row"
+        key={key}
+        data-disabled={isDisabled || undefined}
+        data-invalid={isInvalid || undefined}
+      >
         <div className="skills-row-main">
           <div className="skills-row-header">
             <code className="skills-row-name">{skill.name}</code>
             <span className="skills-row-origin">
               {skill.scope} · .{skill.source}
             </span>
+            {isInvalid && (
+              <span
+                className="workspace-skill-badge"
+                data-invalid="true"
+                title={skill.reason || invalidNotice}
+              >
+                {invalidBadgeLabel}
+              </span>
+            )}
             {shadows.length > 0 && (
               <span
                 className="workspace-skill-badge"
@@ -115,8 +139,12 @@ export function SkillsSection({
               </span>
             )}
           </div>
-          {skill.description && (
-            <p className="workspace-skill-desc" title={skill.description}>{skill.description}</p>
+          {isInvalid ? (
+            <p className="workspace-skill-warning-note" title={invalidNotice}>{invalidNotice}</p>
+          ) : (
+            skill.description && (
+              <p className="workspace-skill-desc" title={skill.description}>{skill.description}</p>
+            )
           )}
         </div>
         <div className="workspace-tool-controls">
@@ -125,8 +153,8 @@ export function SkillsSection({
               type="checkbox"
               role="switch"
               aria-label={`Enable skill ${skill.name} (${skill.scope}, ${skill.source})`}
-              checked={!isDisabled}
-              disabled={skillsLocked}
+              checked={!isDisabled && !isInvalid}
+              disabled={skillsLocked || isInvalid}
               onChange={() =>
                 onToggleSkill({
                   name: skill.name,

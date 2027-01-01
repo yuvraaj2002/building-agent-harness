@@ -792,3 +792,41 @@ it("allows overriding skill catalog budget settings in session settings", async 
     max_skill_catalog_chars: 1500,
   }));
 });
+
+it("shows warning badge and exclusion notice for oversized/invalid skills", async () => {
+  vi.mocked(listSkills).mockResolvedValue([
+    { name: "lint", description: "Run linter.", scope: "workspace", source: "agents", disabled: false },
+    {
+      name: "huge-skill",
+      description: "",
+      scope: "workspace",
+      source: "agents",
+      disabled: false,
+      invalid: true,
+      oversized: true,
+      reason: "skill file exceeds 50000 bytes (60000 bytes)",
+      size_bytes: 60000,
+      max_bytes: 50000,
+    },
+  ]);
+
+  render(
+    <WorkspaceSettingsPanel
+      workspacePath="/repo"
+      workspaceId="w"
+      sessionId="s"
+      section="skills"
+      onRegister={onRegister}
+    />,
+  );
+
+  expect(await screen.findByText("Oversized (60,000 / 50,000 B)")).toBeTruthy();
+  expect(
+    screen.getByText("Excluded from agent catalog — 60,000 bytes exceeds 50,000 byte limit."),
+  ).toBeTruthy();
+  const hugeToggle = screen.getByRole("switch", {
+    name: "Enable skill huge-skill (workspace, agents)",
+  }) as HTMLInputElement;
+  expect(hugeToggle.checked).toBe(false);
+  expect(hugeToggle.disabled).toBe(true);
+});

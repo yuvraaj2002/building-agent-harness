@@ -224,6 +224,11 @@ export interface SkillSummary {
   source: SkillSource;
   disabled?: boolean;
   shadows?: SkillShadowRef[];
+  invalid?: boolean;
+  oversized?: boolean;
+  reason?: string;
+  size_bytes?: number | null;
+  max_bytes?: number | null;
 }
 
 export async function listSkills(

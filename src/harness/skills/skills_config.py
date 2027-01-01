@@ -26,3 +26,21 @@ class Skill:
     source: SkillSource = SkillSource.AGENTS
     disable_model_invocation: bool = False
     user_invocable: bool = True
+
+
+@dataclass(frozen=True)
+class InvalidSkill:
+    name: str
+    scope: SkillScope
+    source: SkillSource
+    reason: str
+    size_bytes: int | None = None
+    max_bytes: int | None = None
+
+    @property
+    def oversized(self) -> bool:
+        return (
+            self.size_bytes is not None
+            and self.max_bytes is not None
+            and self.size_bytes > self.max_bytes
+        )
