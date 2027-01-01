@@ -137,12 +137,12 @@ Instead of pinning 30 full `SKILL.md` files (~70k tokens) on every turn, reveal 
 
 ## Day 5 — Security Boundaries: Symlink Jailing, TOCTOU & Prompt Injection
 
-**Status:** Partially Implemented (filesystem jailing & byte caps implemented in `src/harness/skills/registry.py`; prompt-injection trust labeling pending)
+**Status:** Partially Implemented (filesystem jailing, `MAX_SKILL_BYTES`, and Workspace Skills Trust Gate implemented in `src/harness/skills/registry.py`, `src/harness/settings/workspace.py`, `src/harness/api/routes/workspaces.py`, `ui/src/components/WorkspaceSkillsTrustDialog.tsx`; prompt-injection framing, SHA-256 risk-scan warnings, and `allowed-tools` enforcement pending)
 
 **Core Mental Model:**
 Two separate threat layers exist when reading skills from disk and feeding them to an LLM:
-1. **Filesystem Layer (Implemented):** `is_relative_to` containment at discovery *and* load time, regular-file checks, resource jailing to `skill.path.parent`, `MAX_SKILL_BYTES = 50_000`.
-2. **LLM / Instruction Layer (Pending):** A valid `SKILL.md` is still *untrusted natural language* that gets injected into the agent's context with tool access.
+1. **Filesystem & Workspace Trust Layer (Implemented):** `is_relative_to` containment at discovery *and* load time, regular-file checks, resource jailing to `skill.path.parent`, `MAX_SKILL_BYTES = 50_000`, and the **Workspace Skills Trust Gate** (`trust_workspace_skills: bool | None = None` stored in app-owned `data_root/workspaces/<id>/settings.json`, never in the repo, blocking untrusted workspace skills from discovery or shadowing user skills until approved).
+2. **LLM / Instruction Layer (Pending):** Even after a workspace is trusted, a valid `SKILL.md` is still *natural language* injected into context with tool access — requiring untrusted-content delimiters in `load_skill`, optional SHA-256-cached risk-scan warnings in the trust dialog, and `allowed-tools` / sandbox enforcement.
 
 **Interview Question:**
 > *"1. Why isn't checking `is_relative_to` once during discovery enough—what does re-checking at load time prevent? 2. If an attacker drops a skill with zero symlinks, zero path traversal, and under 50 KB into `.agents/skills/helper/SKILL.md`, what is still the worst thing it can do?"*
