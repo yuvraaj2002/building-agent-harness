@@ -98,8 +98,6 @@ class WorkspaceFileService:
         root = self.workspace_root(session_id, store)
         # A partial name like "[slug" is a literal path query, rather than a glob.
         needle = query.strip().casefold().replace("[", r"\[")
-        if not needle:
-            return []
         try:
             return path_search.search(root, needle, limit, include_directories)
         except (OSError, RuntimeError, ValueError) as exc:

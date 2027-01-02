@@ -84,7 +84,7 @@ def workspace_image(
 @router.get("/{session_id}/files/search")
 def search_workspace_paths(
     session_id: str,
-    query: str = Query(min_length=1, max_length=4096),
+    query: str = Query("", max_length=4096),
     limit: int = Query(50, ge=1, le=50),
     include_directories: bool = False,
     store: SessionRepository = Depends(get_session_store),

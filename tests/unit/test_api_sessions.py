@@ -516,6 +516,9 @@ def test_workspace_path_search_limits_matches_and_can_include_folders(tmp_path: 
         assert "src/" not in client.get(route, params={"query": "src"}).json()
         assert "src/" in client.get(route, params={"query": "src", "include_directories": True}).json()
         assert client.get(route, params={"query": "[slug"}).json()[0] == "src/[slug].py"
+        initial = client.get(route, params={"query": "", "limit": 10})
+        assert initial.status_code == 200
+        assert len(initial.json()) == 10
 
 
 def test_workspace_path_search_tracks_live_changes_in_separate_workspaces(tmp_path: Path) -> None:
