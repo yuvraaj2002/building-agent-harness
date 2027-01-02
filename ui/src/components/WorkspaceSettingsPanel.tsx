@@ -682,6 +682,7 @@ export function WorkspaceSettingsPanel({
                   overrideKeys.includes("max_skill_description_chars")
                   || overrideKeys.includes("max_skill_catalog_chars")
                 }
+                hasSearchModeOverride={overrideKeys.includes("skill_search_mode")}
                 locked={locked}
                 inheritance={inheritance}
                 onToggleSource={(id) => {

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Bot, Check, ChevronRight, Layers, Search, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Bot, Check, ChevronRight, Search, ShieldCheck, ShieldOff, SlidersHorizontal, X } from "lucide-react";
 import type { SkillSummary } from "../../api/client";
 import type { DisabledSkillRef, SkillSearchMode, SkillSearchStatus, SkillSource } from "../../api/types";
 import "./SkillsSection.css";
@@ -48,6 +48,7 @@ export interface SkillsSectionProps {
   maxSkillDescriptionValid: boolean;
   maxSkillCatalogValid: boolean;
   hasCatalogOverride: boolean;
+  hasSearchModeOverride?: boolean;
   locked: (key: string) => boolean;
   inheritance: (key: string) => ReactNode;
   onToggleSource: (source: SkillSource) => void;
@@ -77,6 +78,7 @@ export function SkillsSection({
   maxSkillDescriptionValid,
   maxSkillCatalogValid,
   hasCatalogOverride,
+  hasSearchModeOverride,
   locked,
   inheritance,
   onToggleSource,
@@ -88,7 +90,7 @@ export function SkillsSection({
   onTrustWorkspaceSkillsChange,
 }: SkillsSectionProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const forceAdvancedOpen = hasCatalogOverride || !maxSkillDescriptionValid || !maxSkillCatalogValid;
+  const forceAdvancedOpen = hasCatalogOverride || Boolean(hasSearchModeOverride) || !maxSkillDescriptionValid || !maxSkillCatalogValid;
   const isAdvancedOpen = advancedOpen || forceAdvancedOpen;
 
   const sourcesLocked = locked("skill_sources");
@@ -208,179 +210,98 @@ export function SkillsSection({
       : "undecided";
 
   return (
-    <>
-      {/* 0. Workspace skill trust gate */}
-      <section className="workspace-settings-section" aria-labelledby="workspace-skill-trust-heading">
-        <div className="workspace-section-header">
-          <div className="workspace-section-title">
-            <span className="workspace-section-icon" aria-hidden="true"><ShieldCheck size={15} /></span>
-            <div>
-              <h3 id="workspace-skill-trust-heading">Workspace skill trust</h3>
-              <p>Allow repository-level skills (.agents, .claude, .codex) to load in this workspace.</p>
-            </div>
-          </div>
-          <span className="workspace-trust-status-pill" data-status={trustStatus}>
-            {trustStatus === "trusted" ? "Trusted" : trustStatus === "disabled" ? "Disabled" : "Undecided"}
-          </span>
-        </div>
-
-        {!sessionId ? (
-          <div className="skills-trust-controls" role="group" aria-label="Workspace skill trust">
-            <button
-              type="button"
-              className="skills-trust-option"
-              aria-pressed={trustWorkspaceSkills === true}
-              data-active={trustWorkspaceSkills === true || undefined}
-              disabled={locked("trust_workspace_skills")}
-              onClick={() => onTrustWorkspaceSkillsChange?.(true)}
-            >
-              <ShieldCheck size={14} aria-hidden="true" />
-              <span>Trust workspace skills</span>
-            </button>
-            <button
-              type="button"
-              className="skills-trust-option"
-              aria-pressed={trustWorkspaceSkills === false}
-              data-active={trustWorkspaceSkills === false || undefined}
-              disabled={locked("trust_workspace_skills")}
-              onClick={() => onTrustWorkspaceSkillsChange?.(false)}
-            >
-              <ShieldOff size={14} aria-hidden="true" />
-              <span>Keep disabled</span>
-            </button>
-          </div>
-        ) : (
-          <p className="workspace-permissions-note">Managed at the workspace level.</p>
-        )}
-      </section>
-
-      {/* 1. Compact inline source chip bar */}
-      <section className="workspace-settings-section" aria-labelledby="skill-discovery-heading">
-        <div className="workspace-section-header">
-          <div className="workspace-section-title">
-            <span className="workspace-section-icon" aria-hidden="true"><Layers size={15} /></span>
-            <div>
-              <h3 id="skill-discovery-heading">Skill sources</h3>
-              <p>Choose which skill directories are discovered {sessionId ? "in this session" : "in this workspace"}.</p>
-            </div>
-          </div>
-          {inheritance("skill_sources")}
-        </div>
-
-        <div className="skills-source-bar" role="group" aria-label="Skill source directories">
-          {SKILL_SOURCE_OPTIONS.map(({ id, label, dir }) => {
-            const checked = skillSources.includes(id);
-            return (
-              <label
-                key={id}
-                className="skills-source-chip"
-                data-checked={checked || undefined}
-                data-disabled={sourcesLocked || undefined}
-              >
-                <input
-                  type="checkbox"
-                  aria-label={`${label} (${dir})`}
-                  checked={checked}
-                  disabled={sourcesLocked}
-                  onChange={() => onToggleSource(id)}
-                />
-                <SourceLogo source={id} />
-                <span className="skills-source-label">{label}</span>
-                <span className="skills-source-sep" aria-hidden="true">·</span>
-                <code className="skills-source-dir">{dir}</code>
-                <span className="skills-source-check" aria-hidden="true">
-                  {checked && <Check size={11} strokeWidth={2.5} />}
-                </span>
-              </label>
-            );
-          })}
-        </div>
-        <p className="workspace-permissions-note">Precedence: Workspace before User · Agents → Claude → Codex</p>
-      </section>
-
-      {/* 1b. Skill search mode & embedding index status */}
-      <section className="workspace-settings-section" aria-labelledby="skill-search-heading">
-        <div className="workspace-section-header">
-          <div className="workspace-section-title">
-            <span className="workspace-section-icon" aria-hidden="true"><Search size={15} /></span>
-            <div>
-              <h3 id="skill-search-heading">Skill search</h3>
-              <p>Choose how overflow or on-demand skills are retrieved via <code>search_skills</code>.</p>
-            </div>
-          </div>
-          <div className="workspace-section-actions">
-            {inheritance("skill_search_mode")}
+    <div className="skills-page">
+      {/* 1. Discovery: compact card merging workspace trust and skill sources */}
+      <section className="skills-section" aria-labelledby="skill-discovery-heading">
+        <div className="skills-section-header">
+          <h3 id="skill-discovery-heading" className="skills-section-title">Discovery</h3>
+          <div className="skills-section-meta">
+            {inheritance("skill_sources")}
           </div>
         </div>
 
         <div className="workspace-settings-card">
-          <div className="workspace-setting-row">
-            <div className="workspace-setting-meta">
-              <div className="workspace-setting-label-row">
-                <span id="settings-skill-search-mode-label">Skill search mode</span>
-              </div>
-              <p>Hybrid combines keyword matching with local semantic embeddings using Reciprocal Rank Fusion.</p>
-            </div>
-            <div className="workspace-setting-control">
-              <div
-                className="skills-search-segmented"
-                role="group"
-                aria-labelledby="settings-skill-search-mode-label"
-              >
-                <button
-                  type="button"
-                  className="skills-search-option"
-                  aria-pressed={skillSearchMode === "hybrid"}
-                  data-active={skillSearchMode === "hybrid" || undefined}
-                  disabled={searchModeLocked}
-                  onClick={() => onSkillSearchModeChange("hybrid")}
-                >
-                  Hybrid (RRF)
-                </button>
-                <button
-                  type="button"
-                  className="skills-search-option"
-                  aria-pressed={skillSearchMode === "keyword"}
-                  data-active={skillSearchMode === "keyword" || undefined}
-                  disabled={searchModeLocked}
-                  onClick={() => onSkillSearchModeChange("keyword")}
-                >
-                  Keyword Only
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {indexStatusPill && (
-            <div className="skills-index-status-row">
-              <span className="skills-index-status-label">Embedding index</span>
-              <span className="skills-index-status-pill" data-status={indexStatusPill.tone} role="status">
-                {indexStatusPill.label}
+          <div className="skills-compact-row">
+            <div className="skills-compact-meta">
+              <span className="skills-row-label">Workspace trust</span>
+              <span className="workspace-trust-status-pill" data-status={trustStatus}>
+                {trustStatus === "trusted" ? "Trusted" : trustStatus === "disabled" ? "Disabled" : "Undecided"}
               </span>
             </div>
-          )}
-        </div>
-
-        {sessionId && skillSearchStatus && skillSearchStatus.omitted_count > 0 && (
-          <p className="skills-overflow-notice" role="status">
-            {skillSearchStatus.omitted_count}{" "}
-            {skillSearchStatus.omitted_count === 1 ? "skill exceeds" : "skills exceed"} the Level-1 catalog budget and{" "}
-            {skillSearchStatus.omitted_count === 1 ? "is" : "are"} discovered via <code>search_skills</code>.
-          </p>
-        )}
-      </section>
-
-      {/* 2. Individual skills centerpiece */}
-      <section className="workspace-settings-section" aria-labelledby="individual-skills-heading">
-        <div className="workspace-section-header">
-          <div className="workspace-section-title">
-            <span className="workspace-section-icon" aria-hidden="true"><Sparkles size={15} /></span>
-            <div>
-              <h3 id="individual-skills-heading">Individual skills</h3>
-              <p>Disable specific skills without turning off an entire directory.</p>
+            <div className="skills-compact-control">
+              {!sessionId ? (
+                <div className="skills-segmented" role="group" aria-label="Workspace skill trust">
+                  <button
+                    type="button"
+                    className="skills-segment"
+                    aria-pressed={trustWorkspaceSkills === true}
+                    data-active={trustWorkspaceSkills === true || undefined}
+                    disabled={locked("trust_workspace_skills")}
+                    onClick={() => onTrustWorkspaceSkillsChange?.(true)}
+                  >
+                    <ShieldCheck size={13} aria-hidden="true" />
+                    <span>Trust workspace skills</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="skills-segment"
+                    aria-pressed={trustWorkspaceSkills === false}
+                    data-active={trustWorkspaceSkills === false || undefined}
+                    disabled={locked("trust_workspace_skills")}
+                    onClick={() => onTrustWorkspaceSkillsChange?.(false)}
+                  >
+                    <ShieldOff size={13} aria-hidden="true" />
+                    <span>Keep disabled</span>
+                  </button>
+                </div>
+              ) : (
+                <span className="skills-inline-note">Managed at the workspace level.</span>
+              )}
             </div>
           </div>
-          <div className="workspace-section-actions">
+
+          <div className="skills-compact-row skills-sources-row">
+            <div className="skills-compact-meta skills-compact-meta-stacked">
+              <span className="skills-row-label">Sources</span>
+              <span className="skills-precedence-note">Precedence: Workspace before User · Agents → Claude → Codex</span>
+            </div>
+            <div className="skills-source-bar" role="group" aria-label="Skill source directories">
+              {SKILL_SOURCE_OPTIONS.map(({ id, label, dir }) => {
+                const checked = skillSources.includes(id);
+                return (
+                  <label
+                    key={id}
+                    className="skills-source-chip"
+                    data-checked={checked || undefined}
+                    data-disabled={sourcesLocked || undefined}
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={`${label} (${dir})`}
+                      checked={checked}
+                      disabled={sourcesLocked}
+                      onChange={() => onToggleSource(id)}
+                    />
+                    <SourceLogo source={id} />
+                    <span className="skills-source-label">{label}</span>
+                    <span className="skills-source-sep" aria-hidden="true">·</span>
+                    <code className="skills-source-dir">{dir}</code>
+                    <span className="skills-source-check" aria-hidden="true">
+                      {checked && <Check size={11} strokeWidth={2.5} />}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Skills centerpiece */}
+      <section className="skills-section" aria-labelledby="individual-skills-heading">
+        <div className="skills-section-header">
+          <h3 id="individual-skills-heading" className="skills-section-title">Skills</h3>
+          <div className="skills-section-meta">
             {inheritance("disabled_skills")}
             <span className="workspace-tool-count">
               {disabledSkillCount > 0 ? `${disabledSkillCount} disabled` : "All enabled"}
@@ -404,6 +325,16 @@ export function SkillsSection({
                 value={skillQuery}
                 onChange={event => onSkillQueryChange(event.target.value)}
               />
+              {skillQuery && (
+                <button
+                  type="button"
+                  className="skills-search-clear"
+                  aria-label="Clear filter"
+                  onClick={() => onSkillQueryChange("")}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              )}
             </div>
           )}
 
@@ -438,11 +369,10 @@ export function SkillsSection({
             )}
           </div>
         </div>
-        <p className="workspace-permissions-note">Disabling a workspace skill falls back to a matching user skill if one exists.</p>
       </section>
 
-      {/* 3. Collapsible Advanced disclosure */}
-      <section className="workspace-settings-section" aria-label="Advanced prompt catalog limits">
+      {/* 3. Collapsible Advanced disclosure: search mode, index status, catalog limits */}
+      <section className="skills-section" aria-label="Advanced search and catalog limits">
         <details
           className="skills-advanced"
           open={isAdvancedOpen}
@@ -452,20 +382,84 @@ export function SkillsSection({
             <span className="skills-advanced-summary-left">
               <ChevronRight size={14} className="skills-advanced-chevron" aria-hidden="true" />
               <SlidersHorizontal size={14} className="skills-advanced-icon" aria-hidden="true" />
-              <span className="skills-advanced-title">Advanced · Prompt catalog limits</span>
+              <span className="skills-advanced-title">Advanced · Search & catalog</span>
             </span>
-            <span
-              className="skills-advanced-pill"
-              data-invalid={(!maxSkillDescriptionValid || !maxSkillCatalogValid) || undefined}
-            >
-              {formatCharCount(maxSkillDescriptionChars)} / {formatCharCount(maxSkillCatalogChars)} chars
+            <span className="skills-advanced-pills">
+              <span className="skills-advanced-pill">
+                {skillSearchMode === "hybrid" ? "Hybrid RRF" : "Keyword"}
+              </span>
+              {sessionId && skillSearchStatus && skillSearchStatus.omitted_count > 0 && (
+                <span className="skills-advanced-pill">
+                  +{skillSearchStatus.omitted_count} overflow
+                </span>
+              )}
+              <span
+                className="skills-advanced-pill"
+                data-invalid={(!maxSkillDescriptionValid || !maxSkillCatalogValid) || undefined}
+              >
+                {formatCharCount(maxSkillDescriptionChars)} / {formatCharCount(maxSkillCatalogChars)} chars
+              </span>
             </span>
           </summary>
 
           <div className="skills-advanced-body">
-            <p className="skills-advanced-intro">
-              Limit how much skill text is included in the system prompt. Extra skills remain searchable on demand.
-            </p>
+            <div className="workspace-setting-row">
+              <div className="workspace-setting-meta">
+                <div className="workspace-setting-label-row">
+                  <span id="settings-skill-search-mode-label">Skill search mode</span>
+                  {inheritance("skill_search_mode")}
+                </div>
+                <p>Hybrid combines keyword matching with local embeddings via RRF.</p>
+              </div>
+              <div className="workspace-setting-control">
+                <div
+                  className="skills-segmented"
+                  role="group"
+                  aria-labelledby="settings-skill-search-mode-label"
+                >
+                  <button
+                    type="button"
+                    className="skills-segment"
+                    aria-pressed={skillSearchMode === "hybrid"}
+                    data-active={skillSearchMode === "hybrid" || undefined}
+                    disabled={searchModeLocked}
+                    onClick={() => onSkillSearchModeChange("hybrid")}
+                  >
+                    Hybrid (RRF)
+                  </button>
+                  <button
+                    type="button"
+                    className="skills-segment"
+                    aria-pressed={skillSearchMode === "keyword"}
+                    data-active={skillSearchMode === "keyword" || undefined}
+                    disabled={searchModeLocked}
+                    onClick={() => onSkillSearchModeChange("keyword")}
+                  >
+                    Keyword Only
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {(indexStatusPill || (sessionId && skillSearchStatus && skillSearchStatus.omitted_count > 0)) && (
+              <div className="skills-index-status-block">
+                {indexStatusPill && (
+                  <div className="skills-index-status-row">
+                    <span className="skills-index-status-label">Embedding index</span>
+                    <span className="skills-index-status-pill" data-status={indexStatusPill.tone} role="status">
+                      {indexStatusPill.label}
+                    </span>
+                  </div>
+                )}
+                {sessionId && skillSearchStatus && skillSearchStatus.omitted_count > 0 && (
+                  <p className="skills-overflow-notice" role="status">
+                    {skillSearchStatus.omitted_count}{" "}
+                    {skillSearchStatus.omitted_count === 1 ? "skill exceeds" : "skills exceed"} the Level-1 catalog budget and{" "}
+                    {skillSearchStatus.omitted_count === 1 ? "is" : "are"} discovered via <code>search_skills</code>.
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="workspace-setting-row">
               <div className="workspace-setting-meta">
@@ -529,6 +523,6 @@ export function SkillsSection({
           </div>
         </details>
       </section>
-    </>
+    </div>
   );
 }
