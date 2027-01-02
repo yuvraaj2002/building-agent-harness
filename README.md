@@ -1,8 +1,8 @@
-# Building Agent Harness
+# Vire
 
-![Building Agent Harness banner](./assets/banner.png)
+![Vire banner](./assets/banner.png)
 
-Build a local, terminal-based coding agent harness from scratch — the runtime that turns a language model into an agent that can take actions, manage context, recover from errors, and verify its work.
+Open, model-agnostic coding agent harness — the local runtime that turns a language model into an agent that can take actions, manage context, recover from errors, and verify its work.
 
 This is a research and engineering project: study each subsystem, implement it, measure the effect of each design choice, and keep the underlying LLM interchangeable.
 
@@ -16,7 +16,7 @@ Early stage. The product requirements and engineering roadmap live in [`AGENT_HA
 - [x] `GET /workspaces/{workspace_id}/settings` — retrieve saved workspace settings.
 - [x] `PUT /workspaces/{workspace_id}/settings` — replace run limits, disabled tools, and tool-approval settings.
 - [x] `GET /workspaces/{workspace_id}/sessions?limit=20&cursor=...` — list lightweight session summaries, newest first, with stable cursor pagination.
-- [x] `DELETE /workspaces/{workspace_id}` — remove all Harness-owned workspace data, including settings and sessions, without touching project files; block deletion during active runs.
+- [x] `DELETE /workspaces/{workspace_id}` — remove all Vire-owned workspace data, including settings and sessions, without touching project files; block deletion during active runs.
 
 See [Workspace setup](#workspace-setup) for behavior and the [Scalar API reference](http://127.0.0.1:8000/scalar) to test the endpoints.
 
@@ -77,7 +77,7 @@ still takes `workspace_path` for now.
 
 `DELETE /workspaces/{workspace_id}` permanently removes the entire
 `<app-data>/workspaces/<workspace_id>/` namespace: settings, sessions (including
-artifacts), metadata, and any other Harness-owned workspace data. It **never
+artifacts), metadata, and any other Vire-owned workspace data. It **never
 removes the project folder or its files**, and works by ID even if the project
 was moved or is missing. A registered workspace with no chats can also be deleted
 (success returns `{"deleted_session_ids": []}`). Unknown or invalid IDs return
@@ -87,12 +87,20 @@ linked app-data namespaces/ancestors are rejected. The old
 `DELETE /workspaces?path=…` contract is removed. Deleting an individual session
 still preserves workspace settings.
 
+## Website
+
+Run the introductory website in `landing/` (served at `http://127.0.0.1:5174/`):
+
+```bash
+cd landing && npm ci && npm run dev -- --host 127.0.0.1 --port 5174
+```
+
 ## Docs
 
 Install [ripgrep (`rg`)](https://github.com/BurntSushi/ripgrep#installation) for the
 [`search_files` workspace tool](src/harness/tools/README.md) and its tests.
 
-Run `uv run harness` and open the [Scalar API reference](http://127.0.0.1:8000/scalar).
+Run `uv run vire` (or the `uv run harness` alias) and open the [Scalar API reference](http://127.0.0.1:8000/scalar).
 FastAPI generates the reference from the running backend's OpenAPI schema.
 
 | Document | Status | Description |

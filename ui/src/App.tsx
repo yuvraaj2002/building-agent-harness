@@ -1,5 +1,5 @@
-import { WorkspaceSettingsDialog } from "./components/WorkspaceSettingsDialog";
-import type { WorkspaceSettingsSection } from "./components/WorkspaceSettingsPanel";
+import { WorkspaceSettingsDialog } from "./components/settings/WorkspaceSettingsDialog";
+import type { WorkspaceSettingsSection } from "./components/settings/WorkspaceSettingsPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -20,26 +20,27 @@ import {
   Moon,
   X,
 } from "lucide-react";
-import { WelcomeScreen } from "./components/WelcomeScreen";
-import { Landscape } from "./components/Landscape";
-import { DeleteChatDialog } from "./components/DeleteChatDialog";
+import { WelcomeScreen } from "./components/common/WelcomeScreen";
+import { Landscape } from "./components/common/Landscape";
+import { DeleteChatDialog } from "./components/common/DeleteChatDialog";
 import type { Session } from "./types";
 import { SLASH_COMMANDS, type SlashCommandName } from "./lib/commands";
-import { ContextDialog } from "./components/ContextDialog";
-import { SettingsScreen } from "./components/SettingsScreen";
-import { ToolApprovalCard } from "./components/ToolApprovalCard";
-import { WorkspaceAgents } from "./components/WorkspaceAgents";
-import { WorkspaceFiles } from "./components/WorkspaceFiles";
+import { ContextDialog } from "./components/common/ContextDialog";
+import { SettingsScreen } from "./components/settings/SettingsScreen";
+import { ToolApprovalCard } from "./components/chat/ToolApprovalCard";
+import { WorkspaceAgents } from "./components/workspace/WorkspaceAgents";
+import { WorkspaceFiles } from "./components/workspace/WorkspaceFiles";
 import {
   WorkspaceInspectorPopover,
   prefetchWorkspaceInspector,
-} from "./components/WorkspaceInspectorPopover";
-import { WorkspaceSidePane } from "./components/WorkspaceSidePane";
-import { WorkspaceTerminal } from "./components/WorkspaceTerminal";
-import { WorkspaceList } from "./components/WorkspaceList";
+} from "./components/workspace/WorkspaceInspectorPopover";
+import { WorkspaceSidePane } from "./components/workspace/WorkspaceSidePane";
+import { WorkspaceTerminal } from "./components/workspace/WorkspaceTerminal";
+import { WorkspaceList } from "./components/workspace/WorkspaceList";
+import { WorkspaceSwitcher } from "./components/workspace/WorkspaceSwitcher";
 import { readCollapsedWorkspaces, saveCollapsedWorkspaces } from "./lib/workspaceCollapse";
-import { Composer } from "./components/Composer";
-import { Conversation } from "./components/Conversation";
+import { Composer } from "./components/chat/Composer";
+import { Conversation } from "./components/chat/Conversation";
 import { useHarness } from "./hooks/useHarness";
 import { useTheme } from "./hooks/useTheme";
 import { readPreferences, repoName, type ModelCatalog, type Preferences, type ProviderId } from "./config";
@@ -47,7 +48,7 @@ import { useModelCatalog } from "./hooks/useModelCatalog";
 import { isTauri, pickWorkspaceDirectory } from "./desktop";
 import { getWorkspaceSkillsTrust, patchWorkspaceSettings, type KeyProvider } from "./api/client";
 import type { WorkspaceTrustSkill } from "./api/types";
-import { WorkspaceSkillsTrustDialog } from "./components/WorkspaceSkillsTrustDialog";
+import { WorkspaceSkillsTrustDialog } from "./components/settings/WorkspaceSkillsTrustDialog";
 
 
 const suggestions = [
@@ -228,8 +229,8 @@ function WorkspaceDialog({
           </div>
           <small>
             {desktop
-              ? "Choose a folder on this Mac, or paste a path. The harness server must be running locally."
-              : "A local directory accessible to the harness server."}
+              ? "Choose a folder on this Mac, or paste a path. The Vire server must be running locally."
+              : "A local directory accessible to the Vire server."}
           </small>
         </div>
         {error && (
@@ -287,6 +288,14 @@ export default function App() {
   } | null>(null);
   const [creatingChat, setCreatingChat] = useState(false);
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(readCollapsedWorkspaces);
+  const [selectedWorkspace, setSelectedWorkspace] = useState<string | null>(() => {
+    try {
+      const saved = localStorage.getItem("harness.selectedWorkspace");
+      return !saved || saved === "__all__" ? null : saved;
+    } catch {
+      return null;
+    }
+  });
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] = useState<string | null>(null);
   const [trustPrompt, setTrustPrompt] = useState<{
@@ -376,6 +385,24 @@ export default function App() {
     saveCollapsedWorkspaces(collapsedWorkspaces);
   }, [collapsedWorkspaces]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("harness.selectedWorkspace", selectedWorkspace ?? "__all__");
+    } catch {
+      /* optional */
+    }
+  }, [selectedWorkspace]);
+
+  useEffect(() => {
+    if (!selectedWorkspace || booting) return;
+    if (
+      !harness.workspacePaths.includes(selectedWorkspace) &&
+      !sessions.some((item) => item.workspace === selectedWorkspace)
+    ) {
+      setSelectedWorkspace(null);
+    }
+  }, [selectedWorkspace, booting, harness.workspacePaths, sessions]);
+
   const expandWorkspace = useCallback((workspace?: string) => {
     if (!workspace) return;
     setCollapsedWorkspaces((current) => {
@@ -385,6 +412,20 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const handleSelectWorkspace = useCallback((workspace: string | null) => {
+    setSelectedWorkspace(workspace);
+    if (!workspace) return;
+    expandWorkspace(workspace);
+    if (session?.workspace !== workspace) {
+      let latest: Session | undefined;
+      for (const item of chatSessions) {
+        if (item.workspace !== workspace) continue;
+        if (!latest || item.updated_at > latest.updated_at) latest = item;
+      }
+      if (latest) harness.selectSession(latest.id);
+    }
+  }, [expandWorkspace, session?.workspace, chatSessions, harness]);
 
   const toggleWorkspace = useCallback((workspace: string) => {
     setCollapsedWorkspaces((current) => {
@@ -406,6 +447,7 @@ export default function App() {
     });
     const updated = { ...values, repo: path };
     expandWorkspace(path);
+    setSelectedWorkspace(path);
     setDrafts((current) => ({ ...current, new: "" }));
     setPreferences(updated);
     try {
@@ -446,7 +488,7 @@ export default function App() {
 
   const openNewChat = useCallback((workspace?: string) => {
     if (booting || pickingWorkspace || creatingChat) return;
-    const target = workspace ?? currentRepo;
+    const target = workspace ?? selectedWorkspace ?? currentRepo;
     setNavOpen(false);
     if (!target) {
       void chooseWorkspace();
@@ -469,7 +511,7 @@ export default function App() {
         /* Error state is surfaced via useHarness banner */
       })
       .finally(() => setCreatingChat(false));
-  }, [booting, pickingWorkspace, creatingChat, currentRepo, chooseWorkspace, expandWorkspace, session, sessions, preferences, modelCatalog, createWorkspace]);
+  }, [booting, pickingWorkspace, creatingChat, selectedWorkspace, currentRepo, chooseWorkspace, expandWorkspace, session, sessions, preferences, modelCatalog, createWorkspace]);
   const startNew = () => openNewChat();
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
@@ -548,7 +590,7 @@ export default function App() {
           <div className="brand">
             <img className="brand-mark" src="/mascot-icon.png" alt="" aria-hidden="true" />
             <span>
-              Harness
+              Vire
             </span>
           </div>
           <div className="sidebar-brand-actions">
@@ -605,8 +647,17 @@ export default function App() {
             </button>
           </div>
         )}
+        <WorkspaceSwitcher
+          workspacePaths={harness.workspacePaths}
+          sessions={chatSessions}
+          runs={runs}
+          selectedWorkspace={selectedWorkspace}
+          onSelectWorkspace={handleSelectWorkspace}
+          onAddWorkspace={() => void chooseWorkspace()}
+          disabled={pickingWorkspace}
+        />
         <div className="sidebar-section-heading">
-          <span>Workspaces</span>
+          <span>{selectedWorkspace ? "Sessions" : "Workspaces"}</span>
           <button
             className="icon-button"
             onClick={() => void chooseWorkspace()}
@@ -624,6 +675,7 @@ export default function App() {
             runs={runs}
             search={search}
             collapsed={collapsedWorkspaces}
+            selectedWorkspace={selectedWorkspace}
             deleteDisabled={pickingWorkspace}
             onSelect={(id) => {
               const picked = sessions.find((item) => item.id === id);

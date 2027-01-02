@@ -1,4 +1,4 @@
-"""CLI entry: `python -m harness.api` or the `harness` console script."""
+"""CLI entry: `python -m harness.api` or the `vire` (`harness` alias) console script."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from harness.api.local import is_loopback
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        prog="harness",
-        description="Building Agent Harness HTTP/SSE API (UI bridge).",
+        prog="vire",
+        description="Vire HTTP/SSE API (local coding-agent harness bridge).",
     )
     parser.add_argument(
         "--host",
@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.version:
-        print(package_version("building-agent-harness"))
+        print(package_version("virecode"))
         return
     if not is_loopback(args.host):
         parser.error("--host must be a loopback address")

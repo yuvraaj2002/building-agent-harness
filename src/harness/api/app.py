@@ -39,9 +39,9 @@ async def lifespan(application: FastAPI):
 def create_app() -> FastAPI:
     """Build the HTTP API that will bridge the React UI to AgentRuntime."""
     application = FastAPI(
-        title="Building Agent Harness",
+        title="Vire",
         version="0.1.0",
-        description="HTTP/SSE bridge for the local coding-agent harness UI.",
+        description="HTTP/SSE bridge for Vire, the local coding-agent harness.",
         docs_url=None,
         redoc_url=None,
         lifespan=lifespan,

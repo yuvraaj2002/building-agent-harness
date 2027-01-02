@@ -68,7 +68,7 @@ export async function saveProviderKey(input: {
 }): Promise<void> {
   const url = new URL(`${API_BASE}/providers/keys`, window.location.href);
   if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
-    throw new Error("API keys can only be saved through the local Harness backend.");
+    throw new Error("API keys can only be saved through the local Vire backend.");
   }
   const response = await fetch(url, {
     method: "POST",
@@ -76,12 +76,12 @@ export async function saveProviderKey(input: {
     body: JSON.stringify(input),
     redirect: "error",
   }).catch(() => {
-    throw new Error("Could not reach the Harness backend. Check that it is running and try again.");
+    throw new Error("Could not reach the Vire backend. Check that it is running and try again.");
   });
   if (!response.ok) throw await parseError(response);
   const result = await response.json().catch(() => null);
   if (result?.ok !== true || result.provider !== input.provider || typeof result.keyRef !== "string") {
-    throw new Error("The Harness backend did not confirm that the API key was saved.");
+    throw new Error("The Vire backend did not confirm that the API key was saved.");
   }
 }
 

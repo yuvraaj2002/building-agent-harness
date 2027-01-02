@@ -1,7 +1,7 @@
 [project]
-name = "building-agent-harness"
+name = "virecode"
 version = "0.1.0"
-description = "Add your description here"
+description = "Vire — open, model-agnostic local coding agent harness."
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -30,6 +30,7 @@ dev = [
 ]
 
 [project.scripts]
+vire = "harness.api.__main__:main"
 harness = "harness.api.__main__:main"
 
 [build-system]

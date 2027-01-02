@@ -6,7 +6,7 @@
     "react-dom": "^19.3.1",
     "vite": "^8.4.1"
   },
-  "name": "harness-landing",
+  "name": "vire-landing",
   "private": "true",
   "scripts": {
     "dev": "vite",

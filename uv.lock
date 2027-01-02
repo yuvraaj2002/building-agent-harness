@@ -48,62 +48,6 @@ wheels = [
 ]
 
 [[package]]
-name = "building-agent-harness"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "fastapi" },
-    { name = "fff-search" },
-    { name = "httpx" },
-    { name = "jsonschema" },
-    { name = "keyring" },
-    { name = "pydantic" },
-    { name = "pywinpty", marker = "sys_platform == 'win32'" },
-    { name = "pyyaml" },
-    { name = "scalar-fastapi" },
-    { name = "skills-ref" },
-    { name = "tokenizers" },
-    { name = "uvicorn" },
-    { name = "websockets" },
-]
-
-[package.optional-dependencies]
-semantic-skills = [
-    { name = "fastembed" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "httpx" },
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "fastapi", specifier = ">=0.165.2" },
-    { name = "fastembed", marker = "extra == 'semantic-skills'", specifier = ">=0.5" },
-    { name = "fff-search", specifier = ">=0.12,<0.13" },
-    { name = "httpx", specifier = ">=0.29.0" },
-    { name = "jsonschema", specifier = ">=4.23,<5" },
-    { name = "keyring", specifier = ">=25,<26" },
-    { name = "pydantic", specifier = ">=2.14.4" },
-    { name = "pywinpty", marker = "sys_platform == 'win32'", specifier = ">=2.0" },
-    { name = "pyyaml", specifier = ">=6,<7" },
-    { name = "scalar-fastapi", specifier = ">=1.14.0" },
-    { name = "skills-ref", git = "https://github.com/agentskills/agentskills.git?subdirectory=skills-ref&rev=83021e2be457a9b6679148719c1f6074f0ad975e" },
-    { name = "tokenizers", specifier = ">=0.22,<1" },
-    { name = "uvicorn", specifier = ">=0.55.0" },
-    { name = "websockets", specifier = ">=17.4" },
-]
-provides-extras = ["semantic-skills"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "httpx", specifier = ">=0.29.0" },
-    { name = "pytest", specifier = ">=9.2.0" },
-]
-
-[[package]]
 name = "certifi"
 version = "2026.11.20"
 source = { registry = "https://pypi.org/simple" }
@@ -1383,6 +1327,62 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/60/32/ed1b49f4eca183639f1048bc48494c8e24386c865dce1357cd108d5871ea/uvicorn-0.55.0.tar.gz", hash = "sha256:b65ae5f0f30cdcbc26a104b93d7d19723aa5f46fec3915a6c247d5795449331c", size = 114540, upload-time = "2026-11-28T13:03:51.048Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d2/05/3f8e143f2180eb21ed5e28b3c319143960c797c68852744c4d9116480928/uvicorn-0.55.0-py3-none-any.whl", hash = "sha256:bee604c5af6e15fb0584913c632b222c09db1048c26fc05053203207c4b9e37d", size = 87457, upload-time = "2026-11-28T13:03:49.635Z" },
+]
+
+[[package]]
+name = "virecode"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "fastapi" },
+    { name = "fff-search" },
+    { name = "httpx" },
+    { name = "jsonschema" },
+    { name = "keyring" },
+    { name = "pydantic" },
+    { name = "pywinpty", marker = "sys_platform == 'win32'" },
+    { name = "pyyaml" },
+    { name = "scalar-fastapi" },
+    { name = "skills-ref" },
+    { name = "tokenizers" },
+    { name = "uvicorn" },
+    { name = "websockets" },
+]
+
+[package.optional-dependencies]
+semantic-skills = [
+    { name = "fastembed" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "httpx" },
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.165.2" },
+    { name = "fastembed", marker = "extra == 'semantic-skills'", specifier = ">=0.5" },
+    { name = "fff-search", specifier = ">=0.12,<0.13" },
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "jsonschema", specifier = ">=4.23,<5" },
+    { name = "keyring", specifier = ">=25,<26" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pywinpty", marker = "sys_platform == 'win32'", specifier = ">=2.0" },
+    { name = "pyyaml", specifier = ">=6,<7" },
+    { name = "scalar-fastapi", specifier = ">=1.14.0" },
+    { name = "skills-ref", git = "https://github.com/agentskills/agentskills.git?subdirectory=skills-ref&rev=83021e2be457a9b6679148719c1f6074f0ad975e" },
+    { name = "tokenizers", specifier = ">=0.22,<1" },
+    { name = "uvicorn", specifier = ">=0.55.0" },
+    { name = "websockets", specifier = ">=17.4" },
+]
+provides-extras = ["semantic-skills"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "pytest", specifier = ">=9.2.0" },
 ]
 
 [[package]]

@@ -29,7 +29,7 @@ export function installZoomShortcuts() {
       await getCurrentWebview().setZoom(percent / 100);
       window.dispatchEvent(new CustomEvent("harness:zoom", { detail: percent }));
     } catch (error) {
-      console.error("Could not adjust Harness zoom", error);
+      console.error("Could not adjust Vire zoom", error);
     }
   };
   window.addEventListener("keydown", handleKey, true);
