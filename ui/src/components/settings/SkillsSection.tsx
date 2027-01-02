@@ -317,22 +317,37 @@ export function SkillsSection({
           <div className="workspace-setting-row">
             <div className="workspace-setting-meta">
               <div className="workspace-setting-label-row">
-                <label htmlFor="settings-skill-search-mode">Skill search mode</label>
+                <span id="settings-skill-search-mode-label">Skill search mode</span>
               </div>
               <p>Hybrid combines keyword matching with local semantic embeddings using Reciprocal Rank Fusion.</p>
             </div>
             <div className="workspace-setting-control">
-              <select
-                id="settings-skill-search-mode"
-                aria-label="Skill search mode"
-                className="skills-search-select"
-                value={skillSearchMode}
-                disabled={searchModeLocked}
-                onChange={event => onSkillSearchModeChange(event.target.value as SkillSearchMode)}
+              <div
+                className="skills-search-segmented"
+                role="group"
+                aria-labelledby="settings-skill-search-mode-label"
               >
-                <option value="hybrid">Hybrid (Keyword + Semantic RRF)</option>
-                <option value="keyword">Keyword Only</option>
-              </select>
+                <button
+                  type="button"
+                  className="skills-search-option"
+                  aria-pressed={skillSearchMode === "hybrid"}
+                  data-active={skillSearchMode === "hybrid" || undefined}
+                  disabled={searchModeLocked}
+                  onClick={() => onSkillSearchModeChange("hybrid")}
+                >
+                  Hybrid (RRF)
+                </button>
+                <button
+                  type="button"
+                  className="skills-search-option"
+                  aria-pressed={skillSearchMode === "keyword"}
+                  data-active={skillSearchMode === "keyword" || undefined}
+                  disabled={searchModeLocked}
+                  onClick={() => onSkillSearchModeChange("keyword")}
+                >
+                  Keyword Only
+                </button>
+              </div>
             </div>
           </div>
 

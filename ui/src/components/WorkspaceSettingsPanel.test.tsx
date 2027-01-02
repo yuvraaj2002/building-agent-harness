@@ -903,11 +903,13 @@ it("shows workspace skill trust as read-only in session settings", async () => {
 
 it("displays and saves skill_search_mode in workspace and session settings", async () => {
   render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" initialSection="skills" onRegister={onRegister} />);
-  const select = await screen.findByRole("combobox", { name: "Skill search mode" }) as HTMLSelectElement;
-  expect(select.value).toBe("hybrid");
+  const hybridBtn = await screen.findByRole("button", { name: "Hybrid (RRF)" });
+  const keywordBtn = screen.getByRole("button", { name: "Keyword Only" });
+  expect(hybridBtn.getAttribute("aria-pressed")).toBe("true");
+  expect(keywordBtn.getAttribute("aria-pressed")).toBe("false");
 
-  fireEvent.change(select, { target: { value: "keyword" } });
-  expect(select.value).toBe("keyword");
+  fireEvent.click(keywordBtn);
+  expect(keywordBtn.getAttribute("aria-pressed")).toBe("true");
 
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() => expect(saveWorkspaceSettings).toHaveBeenCalledWith("w", expect.objectContaining({
@@ -918,12 +920,14 @@ it("displays and saves skill_search_mode in workspace and session settings", asy
 it("allows overriding and restoring skill_search_mode in session settings", async () => {
   render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" initialSection="skills" onRegister={onRegister} />);
   const overrideCheckbox = await screen.findByRole("checkbox", { name: "Override skill_search_mode" }) as HTMLInputElement;
-  const select = screen.getByRole("combobox", { name: "Skill search mode" }) as HTMLSelectElement;
+  const hybridBtn = screen.getByRole("button", { name: "Hybrid (RRF)" });
+  const keywordBtn = screen.getByRole("button", { name: "Keyword Only" });
   expect(overrideCheckbox.checked).toBe(false);
-  expect(select.value).toBe("hybrid");
+  expect(hybridBtn.getAttribute("aria-pressed")).toBe("true");
 
-  fireEvent.change(select, { target: { value: "keyword" } });
+  fireEvent.click(keywordBtn);
   expect(overrideCheckbox.checked).toBe(true);
+  expect(keywordBtn.getAttribute("aria-pressed")).toBe("true");
 
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() => expect(saveSessionSettings).toHaveBeenCalledWith("s", {
@@ -935,7 +939,7 @@ it("allows overriding and restoring skill_search_mode in session settings", asyn
 
   fireEvent.click(overrideCheckbox);
   expect(overrideCheckbox.checked).toBe(false);
-  expect(select.value).toBe("hybrid");
+  expect(hybridBtn.getAttribute("aria-pressed")).toBe("true");
 });
 
 it("renders embedding index status pills and catalog overflow notice when sessionId is present", async () => {
