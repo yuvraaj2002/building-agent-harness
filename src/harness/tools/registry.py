@@ -2,13 +2,16 @@ import subprocess
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Self
+from typing import TYPE_CHECKING, Self
 
 from jsonschema import Draft202012Validator, validators
 
 from harness.tools.tool_limits import ToolLimits
 from harness.types import ToolCall, ToolResult, ToolSpec
 from harness.types.tool_result import ToolError
+
+if TYPE_CHECKING:
+    from harness.skills.registry import SkillRegistry
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,7 @@ class ToolRegistry:
 
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
+        self.skills_registry: SkillRegistry | None = None
 
     def register(self, spec: ToolSpec) -> None:
         if spec.name in self._tools:

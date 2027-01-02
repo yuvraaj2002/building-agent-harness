@@ -14,6 +14,7 @@ from fastapi import HTTPException, status
 from starlette.concurrency import run_in_threadpool
 
 from harness.tools.approvals import ApprovalOutcome
+from harness.tools.run_skill_script import build_skill_script_approval_metadata
 from harness.api.runtime_factory import build_runtime_for_session
 from harness.api.schemas.sessions import CompactSessionResponse, CreateMessageRequest
 from harness.api.store import SessionRepository
@@ -215,7 +216,7 @@ class SessionExecutionService:
             run_session = session.model_copy(update={"provider": provider, "model": model_id})
             limits = settings.agent
             approval_policy = settings.tool_approval
-            runtime, resources, _registry = build_runtime_for_session(
+            runtime, resources, tool_registry = build_runtime_for_session(
                 run_session, max_steps=limits.max_steps, max_run_seconds=limits.max_run_seconds,
                 skill_names=body.skill_names,
                 disabled_tools=tuple(settings.disabled_tools),
@@ -285,10 +286,22 @@ class SessionExecutionService:
                 return "approved"
 
             scope = {"session_id": session_id, "run_id": run_id, "tool_call_id": call.id}
+            approval_data: dict[str, object] = {
+                **scope,
+                "name": call.name,
+                "arguments": call.arguments,
+            }
+            if call.name == "run_skill_script":
+                approval_data.update(
+                    build_skill_script_approval_metadata(
+                        getattr(tool_registry, "skills_registry", None),
+                        call.arguments,
+                    )
+                )
 
             def announce(approval_id: str) -> None:
                 handler.emit(RuntimeEvent(type=SessionEventType.TOOL_APPROVAL_REQUESTED, data={
-                    **scope, "approval_id": approval_id, "name": call.name, "arguments": call.arguments,
+                    **approval_data, "approval_id": approval_id,
                 }))
 
             approval_id, decision = store.approvals.wait_for_decision(

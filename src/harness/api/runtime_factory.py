@@ -22,6 +22,7 @@ from harness.skills import (
 from harness.skills.embeddings import SkillEmbeddingIndex, get_embedding_index
 from harness.tools import ToolRegistry, from_workspace
 from harness.tools.load_skill import LOAD_SKILL_PARAMETERS, make_load_skill
+from harness.tools.run_skill_script import RUN_SKILL_SCRIPT_PARAMETERS, make_run_skill_script
 from harness.tools.search_skills import SEARCH_SKILLS_PARAMETERS, make_search_skills
 from harness.types import Session, ToolSpec
 from harness.types.tool_result import ToolError
@@ -126,6 +127,7 @@ def build_runtime_for_session(
         (entry.name, entry.description, entry.scope)
         for entry in catalog.entries
     ]
+    registry.skills_registry = skills_registry
     if catalog.total_available > 0 and "load_skill" not in disabled_tools:
         registry.register(ToolSpec(
             name="load_skill",
@@ -135,6 +137,13 @@ def build_runtime_for_session(
                 skills_registry,
                 already_loaded=[name for name, _ in selected_skills],
             ),
+        ))
+    if catalog.total_available > 0 and workspace is not None and "run_skill_script" not in disabled_tools:
+        registry.register(ToolSpec(
+            name="run_skill_script",
+            description="Run a bundled script from an available skill inside a sandbox.",
+            parameters=RUN_SKILL_SCRIPT_PARAMETERS,
+            handler=make_run_skill_script(skills_registry, workspace),
         ))
     if catalog.omitted and "search_skills" not in disabled_tools:
         registry.register(ToolSpec(

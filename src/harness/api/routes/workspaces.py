@@ -149,9 +149,12 @@ class WorkspaceSettingsPatch(BaseModel):
     skill_search_mode: Literal["hybrid", "keyword"] | None = None
 
 
+_SKILL_TOOL_NAMES = frozenset({"load_skill", "search_skills", "run_skill_script"})
+
+
 def _validate_unknown_tools(updated: WorkspaceSettings, current: WorkspaceSettings) -> None:
     # Obsolete names may round-trip in the same field, but not be newly added.
-    catalog = ToolRegistry.builtin_tool_names()
+    catalog = ToolRegistry.builtin_tool_names() | _SKILL_TOOL_NAMES
     unknown = set(updated.disabled_tools) - catalog - set(current.disabled_tools)
     unknown |= set(updated.tool_approval.tools) - catalog - set(current.tool_approval.tools)
     if unknown:

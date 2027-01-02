@@ -273,7 +273,7 @@ Two scaling/UX cracks appear once power users install 50–150 skills across rep
 
 ## Day 10 — Trigger Recall Evals & Sandboxed Script Execution
 
-**Status:** Pending (design doc in `src/harness/skills/SANDBOXED_EXECUTION.md`; eval harness & sandbox runner pending)
+**Status:** Partially Implemented — Sandboxed Script Execution is implemented (`src/harness/skills/sandbox.py`, `src/harness/tools/run_skill_script.py`, `src/harness/api/runtime_factory.py`, `src/harness/api/services/session_execution.py`, `tests/unit/test_run_skill_script.py`); Trigger Recall Evals are still pending (design doc in `src/harness/skills/SANDBOXED_EXECUTION.md`).
 
 **Core Mental Model:**
 Building discovery and loading is only half of a production skill engine. The two hardest *runtime* problems are:
@@ -348,4 +348,4 @@ LLM calls search_skills(query)
 
 - **Format per day:** Pick one day's **Content Hook** as the opening line → explain the **Core Mental Model** with one concrete example from `building-agent-harness` → drop the **Interview Question** and the **1–2 non-obvious tradeoffs** from the Strong Answer → end with the codebase status ("Built / Next up").
 - **Study loop:** Cover the *Strong Answer* section, answer the *Interview Question* out loud in 90 seconds, then compare what you missed.
-- **Next build candidates:** Day 5 (LLM-layer untrusted skill framing & skill-level tool restrictions) and Day 10 (trigger recall eval harness + sandboxed script execution per `src/harness/skills/SANDBOXED_EXECUTION.md`).
+- **Next build candidates:** Day 5 (LLM-layer untrusted skill framing & skill-level tool restrictions) and Day 10 (trigger recall eval harness; sandboxed script execution is implemented).

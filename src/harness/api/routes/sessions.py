@@ -160,7 +160,7 @@ def update_session_settings(session_id: str, body: SessionSettings, request: Req
                             max_output = max(1, candidate["context_window"] // 8)
                         candidate["max_output_tokens"] = max_output
             previous = current.model_dump(exclude_unset=True, exclude_none=True)
-            catalog = ToolRegistry.builtin_tool_names()
+            catalog = ToolRegistry.builtin_tool_names() | {"load_skill", "search_skills", "run_skill_script"}
             unknown = set(candidate.get("disabled_tools", [])) - catalog - set(previous.get("disabled_tools", []))
             old_approval = (previous.get("tool_approval") or {}).get("tools", [])
             new_approval = (candidate.get("tool_approval") or {}).get("tools", [])
