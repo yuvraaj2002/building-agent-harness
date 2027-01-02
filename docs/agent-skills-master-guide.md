@@ -1,6 +1,7 @@
 # Agent Skills — Master Guide, Interview Bank & 10-Day Content Factory
 
 > Single source of truth for **Agent Skills** in `building-agent-harness`. Combines engineering foundations, real codebase status, **$100k–$200k remote engineering interview questions + model answers**, and a **10-day content strategy** (one concept per day).
+> **Last Updated:** 2027-01-02
 
 ---
 
@@ -17,7 +18,7 @@
 | 7 | Scoped Disabling (`{name, scope, source}` & Pre-Precedence Fallback) | Implemented |
 | 8 | Single Source of Truth Across API, Autonomous Loop & `$skill` | Implemented |
 | 9 | Collision Observability & Level-1 Catalog Budgeting | Implemented |
-| 10 | Trigger Recall Evals & Sandboxed Script Execution | Pending |
+| 10 | Trigger Recall Evals & Sandboxed Script Execution | Partially Implemented (Sandboxing Done; Evals Pending) |
 | 11 | Hybrid Skill Search (FastEmbed + SQLite + RRF) | Implemented |
 
 ---
@@ -273,7 +274,7 @@ Two scaling/UX cracks appear once power users install 50–150 skills across rep
 
 ## Day 10 — Trigger Recall Evals & Sandboxed Script Execution
 
-**Status:** Partially Implemented — Sandboxed Script Execution is implemented (`src/harness/skills/sandbox.py`, `src/harness/tools/run_skill_script.py`, `src/harness/api/runtime_factory.py`, `src/harness/api/services/session_execution.py`, `tests/unit/test_run_skill_script.py`); Trigger Recall Evals are still pending (design doc in `src/harness/skills/SANDBOXED_EXECUTION.md`).
+**Status:** Partially Implemented — Sandboxed Script Execution implemented on 2027-01-02 (`src/harness/skills/sandbox.py`, `src/harness/tools/run_skill_script.py`, `src/harness/api/runtime_factory.py`, `src/harness/api/services/session_execution.py`, `tests/unit/test_run_skill_script.py`); Trigger Recall Evals are still pending (design doc in `src/harness/skills/SANDBOXED_EXECUTION.md`).
 
 **Core Mental Model:**
 Building discovery and loading is only half of a production skill engine. The two hardest *runtime* problems are:
