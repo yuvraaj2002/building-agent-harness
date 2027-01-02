@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -11,6 +12,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from harness.api.deps import get_session_store
 from harness.api.local import require_local_settings_write
+from harness.api.services.workspace_inspector import (
+    checkout_branch,
+    commit_and_push,
+    detect_editors,
+    get_machine_name,
+    inspect_git,
+    open_workspace_target,
+)
 from harness.api.store import SessionInUseError, SessionRepository
 from harness.enums import SkillSource
 from harness.settings.models import AgentSettings
@@ -69,6 +78,55 @@ class WorkspaceSkillTrustItem(BaseModel):
 class WorkspaceSkillsTrustResponse(BaseModel):
     trust_workspace_skills: bool | None
     workspace_skills: list[WorkspaceSkillTrustItem]
+
+
+class EditorOption(BaseModel):
+    id: str
+    label: str
+
+
+class WorkspaceGitStatus(BaseModel):
+    is_git_repo: bool
+    branch: str | None
+    detached: bool
+    upstream: str | None
+    branches: list[str]
+    ahead: int
+    behind: int
+    changed_files: int
+    insertions: int
+    deletions: int
+    has_uncommitted_changes: bool
+
+
+class WorkspaceInspectorResponse(BaseModel):
+    machine_name: str
+    workspace_path: str
+    editors: list[EditorOption]
+    git: WorkspaceGitStatus
+
+
+class OpenWorkspaceRequest(BaseModel):
+    target: Literal["finder", "vscode", "cursor", "zed", "windsurf"]
+
+
+class CheckoutBranchRequest(BaseModel):
+    branch: str = Field(min_length=1, max_length=1024)
+
+
+class CommitPushRequest(BaseModel):
+    message: str = ""
+    stage_all: bool = True
+    push: bool = True
+
+
+class CommitPushResponse(BaseModel):
+    committed: bool
+    pushed: bool
+    commit_sha: str | None
+    branch: str | None
+    error: str | None
+    git: WorkspaceGitStatus
 
 
 class WorkspaceSettingsPatch(BaseModel):
@@ -286,6 +344,84 @@ def get_workspace_skills_trust(
             )
             for item in previews
         ],
+    )
+
+
+def _resolve_workspace_path(workspace_id: str, store: SessionRepository) -> Path:
+    try:
+        return WorkspaceSettingsStore(store.data_root).resolve_by_id(workspace_id)
+    except WorkspaceSettingsNotFoundError:
+        raise HTTPException(404, "Workspace not found.") from None
+    except WorkspaceSettingsError as exc:
+        raise HTTPException(500, detail=str(exc)) from exc
+
+
+@router.get("/{workspace_id}/inspector", response_model=WorkspaceInspectorResponse)
+def get_workspace_inspector(
+    workspace_id: str,
+    store: SessionRepository = Depends(get_session_store),
+) -> WorkspaceInspectorResponse:
+    """Return host metadata, available editors, and Git status for a workspace."""
+    workspace_path = _resolve_workspace_path(workspace_id, store)
+    return WorkspaceInspectorResponse(
+        machine_name=get_machine_name(),
+        workspace_path=str(workspace_path),
+        editors=[EditorOption(**editor) for editor in detect_editors()],
+        git=WorkspaceGitStatus(**inspect_git(workspace_path)),
+    )
+
+
+@router.post("/{workspace_id}/open")
+def open_workspace(
+    workspace_id: str,
+    body: OpenWorkspaceRequest,
+    request: Request,
+    store: SessionRepository = Depends(get_session_store),
+) -> dict[str, bool | str]:
+    """Open a registered workspace in Finder or a supported local editor."""
+    require_local_settings_write(request)
+    workspace_path = _resolve_workspace_path(workspace_id, store)
+    open_workspace_target(workspace_path, body.target)
+    return {"opened": True, "target": body.target}
+
+
+@router.post("/{workspace_id}/git/checkout")
+def checkout_workspace_branch(
+    workspace_id: str,
+    body: CheckoutBranchRequest,
+    request: Request,
+    store: SessionRepository = Depends(get_session_store),
+) -> dict[str, str | None | WorkspaceGitStatus]:
+    """Switch a workspace Git repository to an existing local branch."""
+    require_local_settings_write(request)
+    workspace_path = _resolve_workspace_path(workspace_id, store)
+    updated = checkout_branch(workspace_path, body.branch)
+    return {"branch": updated["branch"], "git": WorkspaceGitStatus(**updated)}
+
+
+@router.post("/{workspace_id}/git/commit-push", response_model=CommitPushResponse)
+def commit_and_push_workspace(
+    workspace_id: str,
+    body: CommitPushRequest,
+    request: Request,
+    store: SessionRepository = Depends(get_session_store),
+) -> CommitPushResponse:
+    """Commit uncommitted changes and optionally push commits for a workspace."""
+    require_local_settings_write(request)
+    workspace_path = _resolve_workspace_path(workspace_id, store)
+    result = commit_and_push(
+        workspace_path,
+        message=body.message,
+        stage_all=body.stage_all,
+        push=body.push,
+    )
+    return CommitPushResponse(
+        committed=result["committed"],
+        pushed=result["pushed"],
+        commit_sha=result["commit_sha"],
+        branch=result["branch"],
+        error=result["error"],
+        git=WorkspaceGitStatus(**result["git"]),
     )
 
 

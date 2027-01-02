@@ -31,7 +31,7 @@ for (const [saved, systemDark, expected] of [
     vm.runInNewContext(bootstrap, env);
     assert.equal(env.document.documentElement.dataset.theme, expected);
     assert.equal(env.document.documentElement.style.colorScheme, expected);
-    assert.equal(env.document.querySelector().content, expected === "dark" ? "#111111" : "#ffffff");
+    assert.equal(env.document.querySelector().content, expected === "dark" ? "#000000" : "#ffffff");
   });
 }
 

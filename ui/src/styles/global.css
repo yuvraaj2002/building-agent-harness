@@ -34,15 +34,15 @@
   -webkit-font-smoothing: antialiased;
 }
 :root[data-theme="dark"] {
-  --bg: #111111;
-  --panel: #1b1b1b;
-  --sidebar: #171717;
-  --hover: #292929;
+  --bg: #000000;
+  --panel: #121215;
+  --sidebar: #0a0a0c;
+  --hover: #1c1c21;
   --text: #f0f0f0;
   --secondary: #c5c5c5;
   --muted: #a0a0a0;
-  --line: #2d2d2d;
-  --border: #383838;
+  --line: #1e1e22;
+  --border: #28282e;
   --accent: #f29b6d;
   --accent-soft: #35261f;
   --action: var(--accent);
@@ -51,8 +51,8 @@
   --success: #6ad3a5;
   --warning: #e5bf74;
   --error: #ff97a1;
-  --shadow: 0 10px 26px #00000040;
-  --scrim: #00000088;
+  --shadow: 0 10px 26px #00000080;
+  --scrim: #000000b3;
   color-scheme: dark;
 }
 
@@ -322,7 +322,7 @@ a { color: var(--accent); }
 .topbar-left { min-width: 0; gap: 10px; font-size: var(--text-control); }
 .breadcrumb-workspace { font-weight: 550; }
 .breadcrumb-chat { color: var(--secondary); flex-shrink: 2; }
-.topbar-right { gap: 5px; flex: none; }
+.topbar-right { position: relative; gap: 5px; flex: none; }
 .workspace-files-toggle { height: 32px; padding: 0 9px; color: var(--secondary); }
 .workspace-files-toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
 .workspace-panel-toggle {

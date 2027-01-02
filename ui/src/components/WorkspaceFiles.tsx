@@ -21,6 +21,7 @@ interface Location {
 
 interface Props {
   sessionId: string;
+  initialMode?: "files" | "changes";
   onClose: () => void;
   onBack?: () => void;
 }
@@ -29,10 +30,10 @@ function fileName(path: string) {
   return path.split("/").filter(Boolean).at(-1) ?? path;
 }
 
-export function WorkspaceFiles({ sessionId, onClose, onBack }: Props) {
+export function WorkspaceFiles({ sessionId, initialMode, onClose, onBack }: Props) {
   const [folders, setFolders] = useState<Location[]>([{ path: ".", offset: 0 }]);
   const [file, setFile] = useState<string>();
-  const [browserMode, setBrowserMode] = useState<"files" | "changes">("files");
+  const [browserMode, setBrowserMode] = useState<"files" | "changes">(initialMode ?? "files");
   const [change, setChange] = useState<string>();
   const [tabs, setTabs] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(true);
@@ -44,6 +45,12 @@ export function WorkspaceFiles({ sessionId, onClose, onBack }: Props) {
   const searchInput = useRef<HTMLInputElement>(null);
   const tabMenuRef = useRef<HTMLDivElement>(null);
   const folder = folders[folders.length - 1];
+
+  useEffect(() => {
+    if (initialMode) {
+      setBrowserMode(initialMode);
+    }
+  }, [initialMode]);
 
   useLayoutEffect(() => {
     const panel = dialog.current;

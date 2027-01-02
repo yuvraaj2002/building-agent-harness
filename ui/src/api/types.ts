@@ -179,3 +179,40 @@ export interface SessionSettings {
 export interface WorkspaceSummary { id: string; path: string }
 export interface SessionSummary { id: string; title: string; created_at: string; updated_at: string }
 export interface SessionPage { items: SessionSummary[]; next_cursor: string | null }
+
+export type EditorTarget = "finder" | "vscode" | "cursor" | "zed" | "windsurf";
+
+export interface EditorOption {
+  id: Exclude<EditorTarget, "finder">;
+  label: string;
+}
+
+export interface WorkspaceGitStatus {
+  is_git_repo: boolean;
+  branch: string | null;
+  detached: boolean;
+  upstream: string | null;
+  branches: string[];
+  ahead: number;
+  behind: number;
+  changed_files: number;
+  insertions: number;
+  deletions: number;
+  has_uncommitted_changes: boolean;
+}
+
+export interface WorkspaceInspectorResponse {
+  machine_name: string;
+  workspace_path: string;
+  editors: EditorOption[];
+  git: WorkspaceGitStatus;
+}
+
+export interface CommitPushResponse {
+  committed: boolean;
+  pushed: boolean;
+  commit_sha: string | null;
+  branch: string | null;
+  error: string | null;
+  git: WorkspaceGitStatus;
+}

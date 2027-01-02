@@ -57,12 +57,12 @@ const LIGHT_THEME: ITheme = {
 };
 
 const DARK_THEME: ITheme = {
-  background: "#1b1b1b",
+  background: "#121215",
   foreground: "#f0f0f0",
   cursor: "#f29b6d",
-  cursorAccent: "#1b1b1b",
+  cursorAccent: "#121215",
   selectionBackground: "#f29b6d38",
-  black: "#292929",
+  black: "#1c1c21",
   red: "#ff97a1",
   green: "#6ad3a5",
   yellow: "#e5bf74",

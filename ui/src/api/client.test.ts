@@ -1,5 +1,16 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
-import {postMessageStream, updateSessionModel, listWorkspaceSessions, getWorkspaceSkillsTrust, patchWorkspaceSettings, getSkillSearchStatus} from "./client";
+import {
+  checkoutWorkspaceBranch,
+  commitAndPushWorkspace,
+  getSkillSearchStatus,
+  getWorkspaceInspector,
+  getWorkspaceSkillsTrust,
+  listWorkspaceSessions,
+  openWorkspaceTarget,
+  patchWorkspaceSettings,
+  postMessageStream,
+  updateSessionModel,
+} from "./client";
 afterEach(() => vi.unstubAllGlobals());
 const json = (value: unknown) => new Response(JSON.stringify(value));
 describe("session API contracts", () => {
@@ -67,5 +78,109 @@ describe("session API contracts", () => {
     const status = await getSkillSearchStatus("sess-1");
     expect(status).toEqual(statusPayload);
     expect(fetcher.mock.calls[0][0]).toBe("/api/skills/search-status?session_id=sess-1");
+  });
+  it("fetches workspace inspector data with no-store cache", async () => {
+    const payload = {
+      machine_name: "MacBook Pro",
+      workspace_path: "/repos/harness",
+      editors: [{id: "vscode", label: "VS Code"}],
+      git: {
+        is_git_repo: true,
+        branch: "main",
+        detached: false,
+        upstream: "origin/main",
+        branches: ["main"],
+        ahead: 1,
+        behind: 0,
+        changed_files: 2,
+        insertions: 10,
+        deletions: 3,
+        has_uncommitted_changes: true,
+      },
+    };
+    const fetcher = vi.fn().mockResolvedValueOnce(json(payload));
+    vi.stubGlobal("fetch", fetcher);
+
+    const controller = new AbortController();
+    const res = await getWorkspaceInspector("ws/1", controller.signal);
+    expect(res).toEqual(payload);
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/workspaces/ws%2F1/inspector",
+      {signal: controller.signal, cache: "no-store"},
+    );
+  });
+  it("opens a workspace target via POST", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(json({opened: true, target: "cursor"}));
+    vi.stubGlobal("fetch", fetcher);
+
+    const res = await openWorkspaceTarget("ws/1", "cursor");
+    expect(res).toEqual({opened: true, target: "cursor"});
+    expect(fetcher.mock.calls[0][0]).toBe("/api/workspaces/ws%2F1/open");
+    expect(fetcher.mock.calls[0][1].method).toBe("POST");
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({target: "cursor"});
+  });
+  it("checks out a workspace branch via POST", async () => {
+    const payload = {
+      branch: "feature/inspector",
+      git: {
+        is_git_repo: true,
+        branch: "feature/inspector",
+        detached: false,
+        upstream: null,
+        branches: ["main", "feature/inspector"],
+        ahead: 0,
+        behind: 0,
+        changed_files: 0,
+        insertions: 0,
+        deletions: 0,
+        has_uncommitted_changes: false,
+      },
+    };
+    const fetcher = vi.fn().mockResolvedValueOnce(json(payload));
+    vi.stubGlobal("fetch", fetcher);
+
+    const res = await checkoutWorkspaceBranch("ws-1", "feature/inspector");
+    expect(res).toEqual(payload);
+    expect(fetcher.mock.calls[0][0]).toBe("/api/workspaces/ws-1/git/checkout");
+    expect(fetcher.mock.calls[0][1].method).toBe("POST");
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({branch: "feature/inspector"});
+  });
+  it("commits and pushes workspace changes via POST", async () => {
+    const payload = {
+      committed: true,
+      pushed: false,
+      commit_sha: "abc1234567890",
+      branch: "main",
+      error: "rejected (non-fast-forward)",
+      git: {
+        is_git_repo: true,
+        branch: "main",
+        detached: false,
+        upstream: "origin/main",
+        branches: ["main"],
+        ahead: 1,
+        behind: 0,
+        changed_files: 0,
+        insertions: 0,
+        deletions: 0,
+        has_uncommitted_changes: false,
+      },
+    };
+    const fetcher = vi.fn().mockResolvedValueOnce(json(payload));
+    vi.stubGlobal("fetch", fetcher);
+
+    const res = await commitAndPushWorkspace("ws-1", {
+      message: "feat: inspector",
+      stage_all: true,
+      push: true,
+    });
+    expect(res).toEqual(payload);
+    expect(fetcher.mock.calls[0][0]).toBe("/api/workspaces/ws-1/git/commit-push");
+    expect(fetcher.mock.calls[0][1].method).toBe("POST");
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({
+      message: "feat: inspector",
+      stage_all: true,
+      push: true,
+    });
   });
 });

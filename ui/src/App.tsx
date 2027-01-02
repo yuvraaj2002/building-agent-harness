@@ -8,6 +8,7 @@ import {
   CircleCheck,
   FileSearch,
   Folder,
+  FolderGit2,
   FolderOpen,
   GitBranch,
   PanelLeft,
@@ -29,6 +30,10 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { ToolApprovalCard } from "./components/ToolApprovalCard";
 import { WorkspaceAgents } from "./components/WorkspaceAgents";
 import { WorkspaceFiles } from "./components/WorkspaceFiles";
+import {
+  WorkspaceInspectorPopover,
+  prefetchWorkspaceInspector,
+} from "./components/WorkspaceInspectorPopover";
 import { WorkspaceSidePane } from "./components/WorkspaceSidePane";
 import { WorkspaceTerminal } from "./components/WorkspaceTerminal";
 import { WorkspaceList } from "./components/WorkspaceList";
@@ -268,8 +273,11 @@ export default function App() {
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [rightPane, setRightPane] = useState<"home" | "files" | "terminal" | null>(null);
+  const [filesInitialMode, setFilesInitialMode] = useState<"files" | "changes">("files");
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const rightPaneToggle = useRef<HTMLButtonElement>(null);
+  const inspectorToggle = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSession, setSettingsSession] = useState<{ session: Session; section: WorkspaceSettingsSection } | null>(null);
   const [workspaceSettingsPath, setWorkspaceSettingsPath] = useState<string | null>(null);
@@ -331,6 +339,13 @@ export default function App() {
   const activeWorkspaceId = activeWorkspacePath ? harness.workspaceIds.get(activeWorkspacePath) : undefined;
   const currentModel = session?.model || preferences.model;
   const chatSessions = sessions.filter((item) => item.workspace || item.messages.length);
+
+  useEffect(() => {
+    setInspectorOpen(false);
+    if (activeWorkspaceId) {
+      prefetchWorkspaceInspector(activeWorkspaceId);
+    }
+  }, [activeWorkspaceId]);
 
   useEffect(() => {
     if (!activeWorkspaceId || !activeWorkspacePath) {
@@ -672,6 +687,20 @@ export default function App() {
           </div>
           <div className="topbar-right">
             {zoomPercent !== undefined && <div className="zoom-indicator" role="status">{zoomPercent}%</div>}
+            {session?.workspace && activeWorkspaceId && (
+              <button
+                ref={inspectorToggle}
+                type="button"
+                className={`workspace-panel-toggle${inspectorOpen ? " is-active" : ""}`}
+                aria-expanded={inspectorOpen}
+                aria-haspopup="dialog"
+                aria-label="Workspace inspector"
+                title="Workspace inspector"
+                onClick={() => setInspectorOpen((current) => !current)}
+              >
+                <FolderGit2 size={16} />
+              </button>
+            )}
             {session?.workspace && (
               <button
                 ref={rightPaneToggle}
@@ -684,6 +713,19 @@ export default function App() {
               >
                 <PanelRight size={16} />
               </button>
+            )}
+            {inspectorOpen && session?.workspace && activeWorkspaceId && (
+              <WorkspaceInspectorPopover
+                key={activeWorkspaceId}
+                workspaceId={activeWorkspaceId}
+                anchorRef={inspectorToggle}
+                onClose={() => setInspectorOpen(false)}
+                onOpenChanges={() => {
+                  setFilesInitialMode("changes");
+                  setRightPane("files");
+                  setInspectorOpen(false);
+                }}
+              />
             )}
           </div>
         </header>
@@ -856,7 +898,10 @@ export default function App() {
           {rightPane === "home" && session?.workspace && (
             <WorkspaceSidePane
               key={`side-pane-${session.id}`}
-              onOpenFiles={() => setRightPane("files")}
+              onOpenFiles={() => {
+                setFilesInitialMode("files");
+                setRightPane("files");
+              }}
               onOpenTerminal={() => setRightPane("terminal")}
               onOpenAgents={() => setAgentsOpen(true)}
               onOpenSettings={(section) => setSettingsSession({ session, section })}
@@ -870,6 +915,7 @@ export default function App() {
             <WorkspaceFiles
               key={session.id}
               sessionId={session.id}
+              initialMode={filesInitialMode}
               onBack={() => setRightPane("home")}
               onClose={() => {
                 setRightPane(null);

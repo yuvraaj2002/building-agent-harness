@@ -1,7 +1,9 @@
 import { readSseStream } from "./sse";
 import type {
-  ApiSession, CompactSessionResponse, ModelContext, RegisteredWorkspace,
-  SessionContextResponse, SkillScope, SkillSearchStatus, SkillSource, SseEvent, ToolApprovalDecision, WorkspaceSettings, WorkspaceSkillsTrustResponse, SessionSettings, WorkspaceSummary, SessionPage,
+  ApiSession, CommitPushResponse, CompactSessionResponse, EditorTarget, ModelContext, RegisteredWorkspace,
+  SessionContextResponse, SkillScope, SkillSearchStatus, SkillSource, SseEvent, ToolApprovalDecision,
+  WorkspaceGitStatus, WorkspaceInspectorResponse, WorkspaceSettings, WorkspaceSkillsTrustResponse,
+  SessionSettings, WorkspaceSummary, SessionPage,
 } from "./types";
 import { isTauri } from "../desktop";
 import type { ModelCatalog, ProviderId } from "../config";
@@ -469,4 +471,64 @@ export async function searchWorkspacePaths(
   const response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/files/search?${params}`, { signal });
   if (!response.ok) throw await parseError(response);
   return response.json();
+}
+
+export async function getWorkspaceInspector(
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<WorkspaceInspectorResponse> {
+  const response = await fetch(
+    `${API_BASE}/workspaces/${encodeURIComponent(workspaceId)}/inspector`,
+    { signal, cache: "no-store" },
+  );
+  if (!response.ok) throw await parseError(response);
+  return response.json() as Promise<WorkspaceInspectorResponse>;
+}
+
+export async function openWorkspaceTarget(
+  workspaceId: string,
+  target: EditorTarget,
+): Promise<{ opened: boolean; target: EditorTarget }> {
+  const response = await fetch(
+    `${API_BASE}/workspaces/${encodeURIComponent(workspaceId)}/open`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ target }),
+    },
+  );
+  if (!response.ok) throw await parseError(response);
+  return response.json() as Promise<{ opened: boolean; target: EditorTarget }>;
+}
+
+export async function checkoutWorkspaceBranch(
+  workspaceId: string,
+  branch: string,
+): Promise<{ branch: string; git: WorkspaceGitStatus }> {
+  const response = await fetch(
+    `${API_BASE}/workspaces/${encodeURIComponent(workspaceId)}/git/checkout`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ branch }),
+    },
+  );
+  if (!response.ok) throw await parseError(response);
+  return response.json() as Promise<{ branch: string; git: WorkspaceGitStatus }>;
+}
+
+export async function commitAndPushWorkspace(
+  workspaceId: string,
+  payload: { message: string; stage_all?: boolean; push?: boolean },
+): Promise<CommitPushResponse> {
+  const response = await fetch(
+    `${API_BASE}/workspaces/${encodeURIComponent(workspaceId)}/git/commit-push`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) throw await parseError(response);
+  return response.json() as Promise<CommitPushResponse>;
 }
