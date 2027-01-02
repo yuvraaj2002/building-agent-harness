@@ -104,27 +104,47 @@ export function WorkspaceSkillsTrustDialog({
       )}
 
       <ul className="workspace-trust-skill-list" aria-label="Discovered workspace skills">
-        {skills.map((skill) => (
-          <li
-            key={`${skill.source}:${skill.name}`}
-            className="workspace-trust-skill-item"
-            data-overrides={skill.overrides_user_skill || undefined}
-          >
-            <div className="workspace-trust-skill-header">
-              <code className="workspace-trust-skill-name">{skill.name}</code>
-              <span className="workspace-trust-skill-source">.{skill.source}</span>
-              {skill.overrides_user_skill && (
-                <span className="workspace-trust-override-badge">
-                  <AlertTriangle size={11} aria-hidden="true" />
-                  Overrides your personal skill
-                </span>
+        {skills.map((skill) => {
+          const hasRisk = skill.risk_level === "medium" || skill.risk_level === "high";
+          const findings = hasRisk ? (skill.risk_findings ?? []) : [];
+          return (
+            <li
+              key={`${skill.source}:${skill.name}`}
+              className="workspace-trust-skill-item"
+              data-overrides={skill.overrides_user_skill || undefined}
+              data-risk={hasRisk ? skill.risk_level : undefined}
+            >
+              <div className="workspace-trust-skill-header">
+                <code className="workspace-trust-skill-name">{skill.name}</code>
+                <span className="workspace-trust-skill-source">.{skill.source}</span>
+                {hasRisk && (
+                  <span
+                    className={`workspace-trust-risk-badge workspace-trust-risk-badge--${skill.risk_level}`}
+                  >
+                    <ShieldAlert size={11} aria-hidden="true" />
+                    {skill.risk_level === "high" ? "High risk" : "Medium risk"}
+                  </span>
+                )}
+                {skill.overrides_user_skill && (
+                  <span className="workspace-trust-override-badge">
+                    <AlertTriangle size={11} aria-hidden="true" />
+                    Overrides your personal skill
+                  </span>
+                )}
+              </div>
+              {skill.description && (
+                <p className="workspace-trust-skill-desc">{skill.description}</p>
               )}
-            </div>
-            {skill.description && (
-              <p className="workspace-trust-skill-desc">{skill.description}</p>
-            )}
-          </li>
-        ))}
+              {findings.length > 0 && (
+                <ul className="workspace-trust-risk-findings" aria-label={`Risk findings for ${skill.name}`}>
+                  {findings.map((finding, index) => (
+                    <li key={index}>{finding}</li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          );
+        })}
       </ul>
 
       {error && (

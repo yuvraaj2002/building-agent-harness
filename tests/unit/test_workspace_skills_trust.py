@@ -160,23 +160,37 @@ def test_skills_trust_endpoint_and_patch_settings(
         # Initially undecided (null): skills-trust previews workspace skills, /skills excludes them
         trust_resp = client.get(f"/workspaces/{ws_id}/skills-trust")
         assert trust_resp.status_code == 200
-        assert trust_resp.json() == {
-            "trust_workspace_skills": None,
-            "workspace_skills": [
-                {
-                    "name": "deploy",
-                    "description": "Workspace deploy.",
-                    "source": "agents",
-                    "overrides_user_skill": True,
-                },
-                {
-                    "name": "repo-lint",
-                    "description": "Repo lint.",
-                    "source": "codex",
-                    "overrides_user_skill": False,
-                },
-            ],
-        }
+        trust_payload = trust_resp.json()
+        assert trust_payload["trust_workspace_skills"] is None
+        assert [
+            {
+                "name": item["name"],
+                "description": item["description"],
+                "source": item["source"],
+                "overrides_user_skill": item["overrides_user_skill"],
+                "risk_level": item["risk_level"],
+                "risk_findings": item["risk_findings"],
+            }
+            for item in trust_payload["workspace_skills"]
+        ] == [
+            {
+                "name": "deploy",
+                "description": "Workspace deploy.",
+                "source": "agents",
+                "overrides_user_skill": True,
+                "risk_level": "low",
+                "risk_findings": [],
+            },
+            {
+                "name": "repo-lint",
+                "description": "Repo lint.",
+                "source": "codex",
+                "overrides_user_skill": False,
+                "risk_level": "low",
+                "risk_findings": [],
+            },
+        ]
+        assert all(item["content_sha256"] for item in trust_payload["workspace_skills"])
         skills_before = client.get("/skills", params={"session_id": session.id})
         assert skills_before.status_code == 200
         assert skills_before.json() == [{

@@ -21,7 +21,7 @@ from harness.skills import (
 )
 from harness.skills.embeddings import SkillEmbeddingIndex, get_embedding_index
 from harness.tools import ToolRegistry, from_workspace
-from harness.tools.load_skill import LOAD_SKILL_PARAMETERS, make_load_skill
+from harness.tools.load_skill import LOAD_SKILL_PARAMETERS, frame_skill_instructions, make_load_skill
 from harness.tools.run_skill_script import RUN_SKILL_SCRIPT_PARAMETERS, make_run_skill_script
 from harness.tools.search_skills import SEARCH_SKILLS_PARAMETERS, make_search_skills
 from harness.types import Session, ToolSpec
@@ -136,6 +136,7 @@ def build_runtime_for_session(
             handler=make_load_skill(
                 skills_registry,
                 already_loaded=[name for name, _ in selected_skills],
+                tool_registry=registry,
             ),
         ))
     if catalog.total_available > 0 and workspace is not None and "run_skill_script" not in disabled_tools:
@@ -255,5 +256,8 @@ def _load_selected_skills(
             raise ToolError("not_found", f"skill is no longer available: {name}") from exc
         except (OSError, UnicodeError) as exc:
             raise ToolError("io_error", f"could not read skill: {name}") from exc
+        skill = skills._skills.get(name)
+        if skill is not None:
+            instructions = frame_skill_instructions(skill, instructions)
         selected.append((name, instructions))
     return selected

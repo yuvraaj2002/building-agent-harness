@@ -129,6 +129,9 @@ export interface WorkspaceTrustSkill {
   description: string;
   source: SkillSource;
   overrides_user_skill: boolean;
+  risk_level?: "low" | "medium" | "high";
+  risk_findings?: string[];
+  content_sha256?: string | null;
 }
 
 export interface WorkspaceSkillsTrustResponse {

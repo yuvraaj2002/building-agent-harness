@@ -109,6 +109,16 @@ def normalize_disabled_skills(entries: object) -> list[DisabledSkillRef]:
     ]
 
 
+class SkillRiskCacheEntry(BaseModel):
+    """Cached static risk-scan result keyed by skill content SHA-256."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, revalidate_instances="always")
+
+    content_sha256: str
+    risk_level: Literal["low", "medium", "high"]
+    findings: list[str] = Field(default_factory=list)
+
+
 class WorkspaceSettings(BaseModel):
     """Workspace agent limits and tool policy; the API checks tool catalog membership."""
 
@@ -118,6 +128,7 @@ class WorkspaceSettings(BaseModel):
     skill_sources: list[SkillSource] = Field(default_factory=lambda: list(DEFAULT_SKILL_SOURCES))
     disabled_skills: list[DisabledSkillRef] = Field(default_factory=list)
     trust_workspace_skills: bool | None = None
+    skill_risk_cache: dict[str, SkillRiskCacheEntry] = Field(default_factory=dict)
     tool_approval: ToolApprovalPolicy = Field(default_factory=ToolApprovalPolicy)
     agent: AgentSettings = Field(default_factory=AgentSettings)
     compaction_threshold_ratio: float = Field(

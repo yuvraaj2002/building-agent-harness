@@ -442,7 +442,9 @@ def test_build_runtime_for_session_applies_disabled_skills_and_fallback(
         assert loaded["name"] == "deploy"
         assert loaded["scope"] == "user"
         assert loaded["source"] == "agents"
-        assert loaded["instructions"] == "User deploy body."
+        assert "<untrusted_skill_instructions name=\"deploy\" scope=\"user\" source=\"agents\">" in str(loaded["instructions"])
+        assert "User deploy body." in str(loaded["instructions"])
+        assert "</untrusted_skill_instructions>" in str(loaded["instructions"])
     finally:
         resources.close()
 

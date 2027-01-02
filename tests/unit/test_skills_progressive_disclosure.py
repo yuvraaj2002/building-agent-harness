@@ -191,16 +191,16 @@ def test_load_skill_instructions_resources_and_deduplication(
     registry = SkillRegistry()
     registry.discover_skills(workspace)
 
-    # Not yet loaded: returns instructions + sorted resources
+    # Not yet loaded: returns framed instructions + sorted resources
     loader = make_load_skill(registry, already_loaded=["already-skill"])
     result = loader(name="ws-skill")
-    assert result == {
-        "name": "ws-skill",
-        "scope": "workspace",
-        "source": "agents",
-        "instructions": "Full workspace instructions.",
-        "resources": ["references/guide.md", "scripts/run.sh"],
-    }
+    assert result["name"] == "ws-skill"
+    assert result["scope"] == "workspace"
+    assert result["source"] == "agents"
+    assert result["resources"] == ["references/guide.md", "scripts/run.sh"]
+    assert "<untrusted_skill_instructions name=\"ws-skill\" scope=\"workspace\" source=\"agents\">" in str(result["instructions"])
+    assert "Full workspace instructions." in str(result["instructions"])
+    assert "</untrusted_skill_instructions>" in str(result["instructions"])
 
     # Already loaded in selected_skills: deduplicates instructions, still lists resources
     _write_skill(workspace, ".agents", "already-skill", resources={"notes.md": "Notes"})

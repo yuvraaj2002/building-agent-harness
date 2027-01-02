@@ -33,9 +33,20 @@ class ToolRegistry:
         ),
     )
 
+    _SKILL_META_TOOLS = frozenset({"load_skill", "search_skills"})
+
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
         self.skills_registry: SkillRegistry | None = None
+        self._active_allowed_tools: set[str] | None = None
+
+    def restrict_allowed_tools(self, tools: Collection[str]) -> None:
+        """Restrict tool execution to the given tool names plus skill meta-tools."""
+        self._active_allowed_tools = set(tools)
+
+    def reset_skill_tool_restrictions(self) -> None:
+        """Clear any active skill allowed-tools restriction."""
+        self._active_allowed_tools = None
 
     def register(self, spec: ToolSpec) -> None:
         if spec.name in self._tools:
@@ -82,6 +93,17 @@ class ToolRegistry:
                 tool_call_id=tool_call.id,
                 error_code="unknown_tool",
                 error=f"unknown tool '{tool_call.name}'",
+            )
+
+        if (
+            self._active_allowed_tools is not None
+            and tool_call.name not in self._active_allowed_tools
+            and tool_call.name not in self._SKILL_META_TOOLS
+        ):
+            return ToolResult(
+                tool_call_id=tool_call.id,
+                error_code="permission_denied",
+                error=f"tool '{tool_call.name}' is not permitted by the active skill's allowed-tools policy",
             )
 
         errors = list(self._argument_validator(spec.parameters).iter_errors(tool_call.arguments))

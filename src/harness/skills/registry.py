@@ -3,6 +3,7 @@
 from collections.abc import Collection
 from pathlib import Path
 import logging
+import re
 import threading
 from typing import cast
 
@@ -20,9 +21,10 @@ from harness.skills.skills_config import (
 from harness.types.tool_result import ToolError
 
 CLAUDE_FRONTMATTER_FIELDS = frozenset({
-    "disable-model-invocation", "user-invocable", "argument-hint", "context",
-    "agent", "model", "hooks", "effort", "shell",
+    "disable-model-invocation", "user-invocable", "allowed-tools", "argument-hint",
+    "context", "agent", "model", "hooks", "effort", "shell",
 })
+_ALLOWED_TOOL_TOKEN_RE = re.compile(r"[^,\s()]+(?:\([^)]*\))?")
 logger = logging.getLogger(__name__)
 
 _CacheKey = tuple[Path, SkillScope, SkillSource]
@@ -308,6 +310,7 @@ class SkillRegistry:
                 description = cast(str, metadata["description"]).strip()
                 disable_model_invocation = bool(metadata.get("disable-model-invocation", False))
                 user_invocable = bool(metadata.get("user-invocable", True))
+                allowed_tools = self._parse_allowed_tools(metadata.get("allowed-tools"))
             except (ValueError, OSError, yaml.YAMLError) as exc:
                 if skip_invalid:
                     logger.warning("Skipping invalid skill %s: %s", path, exc)
@@ -332,9 +335,33 @@ class SkillRegistry:
                 source,
                 disable_model_invocation=disable_model_invocation,
                 user_invocable=user_invocable,
+                allowed_tools=allowed_tools,
             )
         self._invalid_skills = scan_invalid
         return skills
+
+    @staticmethod
+    def _parse_allowed_tools(raw: object) -> tuple[str, ...]:
+        """Parse frontmatter allowed-tools into a deduplicated tuple of base tool names."""
+        if raw is None:
+            return ()
+        if isinstance(raw, str):
+            tokens = _ALLOWED_TOOL_TOKEN_RE.findall(raw)
+        elif isinstance(raw, list):
+            tokens = []
+            for item in raw:
+                if not isinstance(item, str):
+                    raise ValueError("allowed-tools entries must be strings")
+                tokens.extend(_ALLOWED_TOOL_TOKEN_RE.findall(item))
+        else:
+            raise ValueError("allowed-tools must be a string or list of strings")
+
+        normalized: list[str] = []
+        for token in tokens:
+            base = token.split("(", 1)[0].strip()
+            if base:
+                normalized.append(base)
+        return tuple(dict.fromkeys(normalized))
 
     @staticmethod
     def _read_frontmatter(path: Path) -> dict[str, object]:

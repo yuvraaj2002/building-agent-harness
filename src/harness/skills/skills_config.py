@@ -26,6 +26,7 @@ class Skill:
     source: SkillSource = SkillSource.AGENTS
     disable_model_invocation: bool = False
     user_invocable: bool = True
+    allowed_tools: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

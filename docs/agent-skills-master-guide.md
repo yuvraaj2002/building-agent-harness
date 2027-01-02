@@ -13,7 +13,7 @@
 | 2 | Anatomy of a Skill & Multi-Ecosystem Discovery | Implemented |
 | 3 | 3-Level Progressive Disclosure & Token Economics | Implemented |
 | 4 | Precedence Rules, Skill Shadowing & Strict-Core Validation | Implemented |
-| 5 | Security Boundaries: Symlink Jailing, TOCTOU & Prompt Injection | Partially Implemented |
+| 5 | Security Boundaries: Symlink Jailing, TOCTOU & Prompt Injection | Implemented |
 | 6 | Registry Caching & `mtime_ns` Invalidation | Implemented |
 | 7 | Scoped Disabling (`{name, scope, source}` & Pre-Precedence Fallback) | Implemented |
 | 8 | Single Source of Truth Across API, Autonomous Loop & `$skill` | Implemented |
@@ -139,7 +139,7 @@ Instead of pinning 30 full `SKILL.md` files (~70k tokens) on every turn, reveal 
 
 ## Day 5 — Security Boundaries: Symlink Jailing, TOCTOU & Prompt Injection
 
-**Status:** Partially Implemented (filesystem jailing, `MAX_SKILL_BYTES`, and Workspace Skills Trust Gate implemented in `src/harness/skills/registry.py`, `src/harness/settings/workspace.py`, `src/harness/api/routes/workspaces.py`, `ui/src/components/WorkspaceSkillsTrustDialog.tsx`; prompt-injection framing, SHA-256 risk-scan warnings, and `allowed-tools` enforcement pending)
+**Status:** Implemented (completed 2027-01-02: filesystem jailing, `MAX_SKILL_BYTES`, Workspace Skills Trust Gate, `<untrusted_skill_instructions>` framing in `load_skill` / `$skill`, SHA-256-cached static risk-scan warnings in `src/harness/skills/risk_scan.py` + `WorkspaceSkillsTrustDialog.tsx`, and `allowed-tools` enforcement in `src/harness/tools/registry.py`)
 
 **Core Mental Model:**
 Two separate threat layers exist when reading skills from disk and feeding them to an LLM:

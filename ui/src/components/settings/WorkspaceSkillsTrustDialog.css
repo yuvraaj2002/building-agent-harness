@@ -139,3 +139,45 @@
   color: var(--secondary);
   line-height: 1.45;
 }
+
+.workspace-trust-skill-item[data-risk="high"] {
+  background: color-mix(in srgb, var(--danger, #dc2626) 6%, var(--panel));
+}
+
+.workspace-trust-skill-item[data-risk="medium"] {
+  background: color-mix(in srgb, var(--warning, #d97706) 6%, var(--panel));
+}
+
+.workspace-trust-risk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.workspace-trust-risk-badge--high {
+  border: 1px solid color-mix(in srgb, var(--danger, #dc2626) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger, #dc2626) 14%, transparent);
+  color: var(--danger, #dc2626);
+}
+
+.workspace-trust-risk-badge--medium {
+  border: 1px solid color-mix(in srgb, var(--warning, #d97706) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning, #d97706) 14%, transparent);
+  color: var(--warning, #d97706);
+}
+
+.workspace-trust-risk-findings {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  line-height: 1.4;
+}
+
+.workspace-trust-risk-findings li + li {
+  margin-top: 2px;
+}

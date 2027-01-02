@@ -25,6 +25,7 @@ from harness.enums import SkillSource
 from harness.settings.models import AgentSettings
 from harness.settings.workspace import (
     DisabledSkillRef,
+    SkillRiskCacheEntry,
     ToolApprovalPolicy,
     WorkspaceSettings,
     WorkspaceSettingsError,
@@ -32,6 +33,7 @@ from harness.settings.workspace import (
     WorkspaceSettingsStore,
 )
 from harness.skills import SkillRegistry
+from harness.skills.risk_scan import compute_skill_sha256, scan_skill_risks
 from harness.tools import ToolRegistry
 from harness.workspaces.inspection import WorkspaceInspection, WorkspaceInspector
 
@@ -73,6 +75,9 @@ class WorkspaceSkillTrustItem(BaseModel):
     description: str
     source: SkillSource
     overrides_user_skill: bool
+    risk_level: Literal["low", "medium", "high"] = "low"
+    risk_findings: list[str] = Field(default_factory=list)
+    content_sha256: str | None = None
 
 
 class WorkspaceSkillsTrustResponse(BaseModel):
@@ -336,17 +341,50 @@ def get_workspace_skills_trust(
         workspace_path,
         sources=settings.skill_sources,
     )
-    return WorkspaceSkillsTrustResponse(
-        trust_workspace_skills=settings.trust_workspace_skills,
-        workspace_skills=[
+    items: list[WorkspaceSkillTrustItem] = []
+    cache_changed = False
+    for item in previews:
+        skill_path = workspace_path / f".{item.source.value}" / "skills" / item.name / "SKILL.md"
+        risk_level: Literal["low", "medium", "high"] = "low"
+        risk_findings: list[str] = []
+        content_sha256: str | None = None
+        if skill_path.is_file():
+            content_sha256 = compute_skill_sha256(skill_path)
+            cache_key = f"{item.source.value}:{item.name}"
+            cached = settings.skill_risk_cache.get(cache_key)
+            if cached is not None and cached.content_sha256 == content_sha256:
+                risk_level = cached.risk_level
+                risk_findings = list(cached.findings)
+            else:
+                report = scan_skill_risks(skill_path)
+                content_sha256 = report.content_sha256
+                risk_level = report.risk_level
+                risk_findings = list(report.findings)
+                settings.skill_risk_cache[cache_key] = SkillRiskCacheEntry(
+                    content_sha256=content_sha256,
+                    risk_level=risk_level,
+                    findings=risk_findings,
+                )
+                cache_changed = True
+        items.append(
             WorkspaceSkillTrustItem(
                 name=item.name,
                 description=item.description,
                 source=item.source,
                 overrides_user_skill=item.overrides_user_skill,
+                risk_level=risk_level,
+                risk_findings=risk_findings,
+                content_sha256=content_sha256,
             )
-            for item in previews
-        ],
+        )
+    if cache_changed:
+        try:
+            settings_store.save(workspace_path, settings)
+        except WorkspaceSettingsError as exc:
+            raise HTTPException(500, detail=str(exc)) from exc
+    return WorkspaceSkillsTrustResponse(
+        trust_workspace_skills=settings.trust_workspace_skills,
+        workspace_skills=items,
     )
 
 
