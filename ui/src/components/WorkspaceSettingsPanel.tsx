@@ -3,8 +3,8 @@ import {
   AlertCircle, Check, Gauge, Layers,
   RotateCcw, ShieldCheck, SlidersHorizontal, Sparkles,
 } from "lucide-react";
-import { ApiError, getWorkspaceSettings, registerWorkspace, saveWorkspaceSettings, getSessionSettings, saveSessionSettings, listSkills, type SkillSummary } from "../api/client";
-import type { WorkspaceSettings, SessionSettings, SkillSource, DisabledSkillRef } from "../api/types";
+import { ApiError, getWorkspaceSettings, registerWorkspace, saveWorkspaceSettings, getSessionSettings, saveSessionSettings, listSkills, getSkillSearchStatus, type SkillSummary } from "../api/client";
+import type { WorkspaceSettings, SessionSettings, SkillSearchMode, SkillSearchStatus, SkillSource, DisabledSkillRef } from "../api/types";
 import { BUILTIN_TOOL_NAMES } from "../config";
 import { RunLimitsSection } from "./settings/RunLimitsSection";
 import { ContextCompactionSection } from "./settings/ContextCompactionSection";
@@ -29,7 +29,7 @@ const SETTINGS_SECTIONS: ReadonlyArray<{
     keys: ["compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages"],
   },
   { id: "tools", label: "Tools & Approvals", icon: ShieldCheck, keys: ["tool_approval", "disabled_tools"] },
-  { id: "skills", label: "Skills", icon: Sparkles, keys: ["skill_sources", "disabled_skills", "max_skill_description_chars", "max_skill_catalog_chars"] },
+  { id: "skills", label: "Skills", icon: Sparkles, keys: ["skill_sources", "disabled_skills", "skill_search_mode", "max_skill_description_chars", "max_skill_catalog_chars"] },
 ];
 
 const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8;
@@ -42,6 +42,11 @@ const MIN_SKILL_DESCRIPTION_CHARS = 40;
 const DEFAULT_MAX_SKILL_CATALOG_CHARS = 4000;
 const MIN_SKILL_CATALOG_CHARS = 200;
 const DEFAULT_SKILL_SOURCES: SkillSource[] = ["agents", "claude", "codex"];
+const DEFAULT_SKILL_SEARCH_MODE: SkillSearchMode = "hybrid";
+
+function normalizeSkillSearchMode(mode: SkillSearchMode | undefined | null): SkillSearchMode {
+  return mode === "keyword" ? "keyword" : "hybrid";
+}
 
 function normalizeSkillSources(sources: readonly SkillSource[] | undefined | null): SkillSource[] {
   if (!sources) return [...DEFAULT_SKILL_SOURCES];
@@ -134,6 +139,8 @@ export function WorkspaceSettingsPanel({
   const [disabledTools, setDisabledTools] = useState<string[]>([]);
   const [skillSources, setSkillSources] = useState<SkillSource[]>(DEFAULT_SKILL_SOURCES);
   const [disabledSkills, setDisabledSkills] = useState<DisabledSkillRef[]>([]);
+  const [skillSearchMode, setSkillSearchMode] = useState<SkillSearchMode>(DEFAULT_SKILL_SEARCH_MODE);
+  const [skillSearchStatus, setSkillSearchStatus] = useState<SkillSearchStatus | null>(null);
   const [maxSkillDescriptionChars, setMaxSkillDescriptionChars] = useState("");
   const [maxSkillCatalogChars, setMaxSkillCatalogChars] = useState("");
   const [trustWorkspaceSkills, setTrustWorkspaceSkills] = useState<boolean | null | undefined>(undefined);
@@ -160,6 +167,7 @@ export function WorkspaceSettingsPanel({
     setDisabledTools(settings.disabled_tools);
     setSkillSources(normalizeSkillSources(settings.skill_sources));
     setDisabledSkills(normalizeDisabledSkills(settings.disabled_skills));
+    setSkillSearchMode(normalizeSkillSearchMode(settings.skill_search_mode));
     setMaxSkillDescriptionChars(String(settings.max_skill_description_chars ?? DEFAULT_MAX_SKILL_DESCRIPTION_CHARS));
     setMaxSkillCatalogChars(String(settings.max_skill_catalog_chars ?? DEFAULT_MAX_SKILL_CATALOG_CHARS));
     setTrustWorkspaceSkills(settings.trust_workspace_skills);
@@ -195,7 +203,7 @@ export function WorkspaceSettingsPanel({
           setOverrides(result.overrides);
           const keys = [
             ...Object.keys(result.overrides.agent ?? {}),
-            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages", "skill_sources", "disabled_skills", "max_skill_description_chars", "max_skill_catalog_chars"] as const)
+            ...(["disabled_tools", "tool_approval", "compaction_threshold_ratio", "tail_preservation_ratio", "max_tool_output_chars", "hot_tail_messages", "skill_sources", "disabled_skills", "skill_search_mode", "max_skill_description_chars", "max_skill_catalog_chars"] as const)
               .filter(key => result.overrides[key] != null),
           ];
           setOverrideKeys(keys);
@@ -218,6 +226,7 @@ export function WorkspaceSettingsPanel({
       setSkillCatalog([]);
       setSkillCatalogError("");
       setSkillCatalogLoading(false);
+      setSkillSearchStatus(null);
       return;
     }
     const controller = new AbortController();
@@ -225,13 +234,18 @@ export function WorkspaceSettingsPanel({
     setSkillCatalogError("");
     void (async () => {
       try {
-        const items = await listSkills(sessionId, controller.signal, { includeDisabled: true });
+        const [items, searchStatus] = await Promise.all([
+          listSkills(sessionId, controller.signal, { includeDisabled: true }),
+          getSkillSearchStatus(sessionId, controller.signal).catch(() => null),
+        ]);
         if (!controller.signal.aborted) {
           setSkillCatalog(items);
+          setSkillSearchStatus(searchStatus ?? null);
         }
       } catch (cause) {
         if (!controller.signal.aborted) {
           setSkillCatalog([]);
+          setSkillSearchStatus(null);
           setSkillCatalogError(cause instanceof Error ? cause.message : "Could not load discovered skills.");
         }
       } finally {
@@ -273,6 +287,7 @@ export function WorkspaceSettingsPanel({
   const savedMaxSkillCatalog = saved?.max_skill_catalog_chars ?? DEFAULT_MAX_SKILL_CATALOG_CHARS;
   const savedSkillSources = normalizeSkillSources(saved?.skill_sources);
   const savedDisabledSkills = normalizeDisabledSkills(saved?.disabled_skills);
+  const savedSkillSearchMode = normalizeSkillSearchMode(saved?.skill_search_mode);
   const dirty = Boolean(saved && (!sameTools(overrideKeys, savedKeys)
     || stepValue !== saved.agent.max_steps
     || secondValue !== saved.agent.max_run_seconds
@@ -287,6 +302,7 @@ export function WorkspaceSettingsPanel({
     || !sameTools(disabledTools, saved.disabled_tools)
     || !sameTools(normalizedSkillSources, savedSkillSources)
     || !sameSkillRefs(normalizedDisabledSkills, savedDisabledSkills)
+    || skillSearchMode !== savedSkillSearchMode
     || trustWorkspaceSkills !== saved.trust_workspace_skills));
   const disabledSkillKeySet = new Set(normalizedDisabledSkills.map(skillRefKey));
   const mergedSkillsMap = new Map<string, SkillSummary>();
@@ -359,6 +375,7 @@ export function WorkspaceSettingsPanel({
               if (key === "disabled_tools") setDisabledTools(defaults.disabled_tools);
               if (key === "skill_sources") setSkillSources(normalizeSkillSources(defaults.skill_sources));
               if (key === "disabled_skills") setDisabledSkills(normalizeDisabledSkills(defaults.disabled_skills));
+              if (key === "skill_search_mode") setSkillSearchMode(normalizeSkillSearchMode(defaults.skill_search_mode));
               if (key === "max_skill_description_chars") {
                 setMaxSkillDescriptionChars(String(defaults.max_skill_description_chars ?? DEFAULT_MAX_SKILL_DESCRIPTION_CHARS));
               }
@@ -402,6 +419,7 @@ export function WorkspaceSettingsPanel({
         hot_tail_messages: hotTailValue,
         skill_sources: normalizedSkillSources,
         disabled_skills: normalizedDisabledSkills,
+        skill_search_mode: skillSearchMode,
         max_skill_description_chars: maxSkillDescriptionValue,
         max_skill_catalog_chars: maxSkillCatalogValue,
         ...(trustWorkspaceSkills !== undefined ? { trust_workspace_skills: trustWorkspaceSkills } : {}),
@@ -418,6 +436,7 @@ export function WorkspaceSettingsPanel({
         delete next.hot_tail_messages;
         delete next.skill_sources;
         delete next.disabled_skills;
+        delete next.skill_search_mode;
         delete next.max_skill_description_chars;
         delete next.max_skill_catalog_chars;
         const agent: Partial<WorkspaceSettings["agent"]> = {};
@@ -433,6 +452,7 @@ export function WorkspaceSettingsPanel({
         if (overrideKeys.includes("hot_tail_messages")) next.hot_tail_messages = hotTailValue;
         if (overrideKeys.includes("skill_sources")) next.skill_sources = normalizedSkillSources;
         if (overrideKeys.includes("disabled_skills")) next.disabled_skills = normalizedDisabledSkills;
+        if (overrideKeys.includes("skill_search_mode")) next.skill_search_mode = skillSearchMode;
         if (overrideKeys.includes("max_skill_description_chars")) next.max_skill_description_chars = maxSkillDescriptionValue;
         if (overrideKeys.includes("max_skill_catalog_chars")) next.max_skill_catalog_chars = maxSkillCatalogValue;
         const stored = await saveSessionSettings(sessionId, next);
@@ -652,6 +672,8 @@ export function WorkspaceSettingsPanel({
                 skillCatalogLoading={skillCatalogLoading}
                 skillCatalogError={skillCatalogError}
                 skillQuery={skillQuery}
+                skillSearchMode={skillSearchMode}
+                skillSearchStatus={skillSearchStatus}
                 maxSkillDescriptionChars={maxSkillDescriptionChars}
                 maxSkillCatalogChars={maxSkillCatalogChars}
                 maxSkillDescriptionValid={maxSkillDescriptionValid}
@@ -677,6 +699,10 @@ export function WorkspaceSettingsPanel({
                   setDisabledSkills(current => toggleDisabledSkill(current, ref));
                 }}
                 onSkillQueryChange={setSkillQuery}
+                onSkillSearchModeChange={(nextMode) => {
+                  markOverridden("skill_search_mode");
+                  setSkillSearchMode(nextMode);
+                }}
                 onMaxSkillDescriptionChange={(value) => {
                   markOverridden("max_skill_description_chars");
                   setMaxSkillDescriptionChars(value);

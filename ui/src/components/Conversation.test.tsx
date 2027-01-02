@@ -300,6 +300,47 @@ describe("Conversation inline activity UI", () => {
     expect(screen.getByTitle("explain-concept: references/examples.md")).toBeTruthy();
   });
 
+  it("renders search_skills mode pills for hybrid and keyword results", () => {
+    const session = makeSession([
+      makeMessage({ id: "u1", role: "user", content: "Find relevant skills" }),
+      makeMessage({
+        id: "a1",
+        role: "assistant",
+        tool_calls: [
+          {
+            id: "c-hybrid",
+            name: "search_skills",
+            arguments: { query: "deploy kubernetes" },
+          },
+          {
+            id: "c-keyword",
+            name: "search_skills",
+            arguments: { query: "lint" },
+          },
+        ],
+      }),
+      makeMessage({
+        id: "t1",
+        role: "tool",
+        content: JSON.stringify({ search_mode: "hybrid", matches: [] }),
+        tool_result: { tool_call_id: "c-hybrid" },
+      }),
+      makeMessage({
+        id: "t2",
+        role: "tool",
+        content: JSON.stringify({ search_mode: "keyword", matches: [] }),
+        tool_result: { tool_call_id: "c-keyword" },
+      }),
+      makeMessage({ id: "a2", role: "assistant", content: "Done searching." }),
+    ]);
+
+    render(<Conversation session={session} />);
+    fireEvent.click(screen.getByRole("button", { name: /Activity/i }));
+
+    expect(screen.getByText("Hybrid RRF")).toBeTruthy();
+    expect(screen.getByText("Keyword")).toBeTruthy();
+  });
+
   it("collapses long user messages with a Show full message / Show less toggle and omits it for short messages", () => {
     const longContent = Array.from({ length: 12 }, (_, i) => `Line ${i + 1}: detailed user prompt context.`).join("\n");
     const session = makeSession([

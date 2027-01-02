@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Bot, Check, ChevronRight, Layers, Search, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles } from "lucide-react";
 import type { SkillSummary } from "../../api/client";
-import type { DisabledSkillRef, SkillSource } from "../../api/types";
+import type { DisabledSkillRef, SkillSearchMode, SkillSearchStatus, SkillSource } from "../../api/types";
 import "./SkillsSection.css";
 
 const SKILL_SOURCE_OPTIONS: ReadonlyArray<{ id: SkillSource; label: string; dir: string }> = [
@@ -41,6 +41,8 @@ export interface SkillsSectionProps {
   skillCatalogLoading: boolean;
   skillCatalogError: string;
   skillQuery: string;
+  skillSearchMode: SkillSearchMode;
+  skillSearchStatus?: SkillSearchStatus | null;
   maxSkillDescriptionChars: string;
   maxSkillCatalogChars: string;
   maxSkillDescriptionValid: boolean;
@@ -51,6 +53,7 @@ export interface SkillsSectionProps {
   onToggleSource: (source: SkillSource) => void;
   onToggleSkill: (ref: DisabledSkillRef) => void;
   onSkillQueryChange: (query: string) => void;
+  onSkillSearchModeChange: (mode: SkillSearchMode) => void;
   onMaxSkillDescriptionChange: (value: string) => void;
   onMaxSkillCatalogChange: (value: string) => void;
   onTrustWorkspaceSkillsChange?: (trust: boolean) => void;
@@ -67,6 +70,8 @@ export function SkillsSection({
   skillCatalogLoading,
   skillCatalogError,
   skillQuery,
+  skillSearchMode,
+  skillSearchStatus,
   maxSkillDescriptionChars,
   maxSkillCatalogChars,
   maxSkillDescriptionValid,
@@ -77,6 +82,7 @@ export function SkillsSection({
   onToggleSource,
   onToggleSkill,
   onSkillQueryChange,
+  onSkillSearchModeChange,
   onMaxSkillDescriptionChange,
   onMaxSkillCatalogChange,
   onTrustWorkspaceSkillsChange,
@@ -87,8 +93,29 @@ export function SkillsSection({
 
   const sourcesLocked = locked("skill_sources");
   const skillsLocked = locked("disabled_skills");
+  const searchModeLocked = locked("skill_search_mode");
   const descLocked = locked("max_skill_description_chars");
   const catalogLocked = locked("max_skill_catalog_chars");
+
+  const indexStatusPill = (() => {
+    if (!sessionId || !skillSearchStatus) return null;
+    if (!skillSearchStatus.fastembed_available) {
+      return {
+        tone: "fallback" as const,
+        label: "Keyword fallback active (fastembed not installed)",
+      };
+    }
+    if (skillSearchStatus.pending_count > 0) {
+      return {
+        tone: "indexing" as const,
+        label: `Indexing in background (${skillSearchStatus.indexed_count}/${skillSearchStatus.total_model_invocable})...`,
+      };
+    }
+    return {
+      tone: "ready" as const,
+      label: `Ready · ${skillSearchStatus.indexed_count}/${skillSearchStatus.total_model_invocable} indexed (${skillSearchStatus.model_id})`,
+    };
+  })();
 
   const workspaceSkills = filteredSkills.filter(skill => skill.scope === "workspace");
   const userSkills = filteredSkills.filter(skill => skill.scope === "user");
@@ -269,6 +296,63 @@ export function SkillsSection({
           })}
         </div>
         <p className="workspace-permissions-note">Precedence: Workspace before User · Agents → Claude → Codex</p>
+      </section>
+
+      {/* 1b. Skill search mode & embedding index status */}
+      <section className="workspace-settings-section" aria-labelledby="skill-search-heading">
+        <div className="workspace-section-header">
+          <div className="workspace-section-title">
+            <span className="workspace-section-icon" aria-hidden="true"><Search size={15} /></span>
+            <div>
+              <h3 id="skill-search-heading">Skill search</h3>
+              <p>Choose how overflow or on-demand skills are retrieved via <code>search_skills</code>.</p>
+            </div>
+          </div>
+          <div className="workspace-section-actions">
+            {inheritance("skill_search_mode")}
+          </div>
+        </div>
+
+        <div className="workspace-settings-card">
+          <div className="workspace-setting-row">
+            <div className="workspace-setting-meta">
+              <div className="workspace-setting-label-row">
+                <label htmlFor="settings-skill-search-mode">Skill search mode</label>
+              </div>
+              <p>Hybrid combines keyword matching with local semantic embeddings using Reciprocal Rank Fusion.</p>
+            </div>
+            <div className="workspace-setting-control">
+              <select
+                id="settings-skill-search-mode"
+                aria-label="Skill search mode"
+                className="skills-search-select"
+                value={skillSearchMode}
+                disabled={searchModeLocked}
+                onChange={event => onSkillSearchModeChange(event.target.value as SkillSearchMode)}
+              >
+                <option value="hybrid">Hybrid (Keyword + Semantic RRF)</option>
+                <option value="keyword">Keyword Only</option>
+              </select>
+            </div>
+          </div>
+
+          {indexStatusPill && (
+            <div className="skills-index-status-row">
+              <span className="skills-index-status-label">Embedding index</span>
+              <span className="skills-index-status-pill" data-status={indexStatusPill.tone} role="status">
+                {indexStatusPill.label}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {sessionId && skillSearchStatus && skillSearchStatus.omitted_count > 0 && (
+          <p className="skills-overflow-notice" role="status">
+            {skillSearchStatus.omitted_count}{" "}
+            {skillSearchStatus.omitted_count === 1 ? "skill exceeds" : "skills exceed"} the Level-1 catalog budget and{" "}
+            {skillSearchStatus.omitted_count === 1 ? "is" : "are"} discovered via <code>search_skills</code>.
+          </p>
+        )}
       </section>
 
       {/* 2. Individual skills centerpiece */}

@@ -1,7 +1,7 @@
 import { readSseStream } from "./sse";
 import type {
   ApiSession, CompactSessionResponse, ModelContext, RegisteredWorkspace,
-  SessionContextResponse, SkillScope, SkillSource, SseEvent, ToolApprovalDecision, WorkspaceSettings, WorkspaceSkillsTrustResponse, SessionSettings, WorkspaceSummary, SessionPage,
+  SessionContextResponse, SkillScope, SkillSearchStatus, SkillSource, SseEvent, ToolApprovalDecision, WorkspaceSettings, WorkspaceSkillsTrustResponse, SessionSettings, WorkspaceSummary, SessionPage,
 } from "./types";
 import { isTauri } from "../desktop";
 import type { ModelCatalog, ProviderId } from "../config";
@@ -266,6 +266,19 @@ export async function listSkills(
   const response = await fetch(`${API_BASE}/skills?${params}`, { signal });
   if (!response.ok) throw await parseError(response);
   return response.json() as Promise<SkillSummary[]>;
+}
+
+export async function getSkillSearchStatus(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<SkillSearchStatus> {
+  const params = new URLSearchParams({ session_id: sessionId });
+  const response = await fetch(`${API_BASE}/skills/search-status?${params}`, {
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw await parseError(response);
+  return response.json() as Promise<SkillSearchStatus>;
 }
 
 function steerUrl(sessionId: string, runId: string, steerId?: string) {

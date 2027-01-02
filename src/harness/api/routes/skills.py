@@ -6,7 +6,9 @@ from harness.api.deps import get_session_store
 from harness.api.store import SessionRepository
 from harness.settings.session import SessionSettingsStore
 from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsStore
-from harness.skills import SkillRegistry
+from harness.skills import SkillRegistry, build_skill_catalog
+from harness.skills.embeddings import fastembed_available, get_embedding_index
+from harness.skills.skills_config import Skill
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
@@ -18,14 +20,10 @@ def _serialize_shadows(registry: SkillRegistry, name: str) -> list[dict[str, str
     ]
 
 
-@router.get("")
-def list_skills(
+def _discover_session_skills(
     session_id: str,
-    include_disabled: bool = False,
-    store: SessionRepository = Depends(get_session_store),
-) -> list[dict[str, object]]:
-    """List user and active workspace skills."""
-    # Find the session given the session id
+    store: SessionRepository,
+) -> tuple[WorkspaceSettings, SkillRegistry, dict[str, Skill]]:
     session = store.get(session_id)
     if session is None:
         raise HTTPException(404, "session not found")
@@ -50,6 +48,43 @@ def list_skills(
         disabled_skills=disabled_set,
         include_workspace_skills=(effective.trust_workspace_skills is True),
     )
+    return effective, registry, skills
+
+
+@router.get("/search-status")
+def get_skill_search_status(
+    session_id: str,
+    store: SessionRepository = Depends(get_session_store),
+) -> dict[str, int | str | bool]:
+    """Return skill search mode, embedding index progress, and catalog truncation counts."""
+    effective, _, skills = _discover_session_skills(session_id, store)
+    invocable_skills = [skill for skill in skills.values() if not skill.disable_model_invocation]
+    catalog = build_skill_catalog(
+        invocable_skills,
+        max_description_chars=effective.max_skill_description_chars,
+        max_catalog_chars=effective.max_skill_catalog_chars,
+    )
+    status = get_embedding_index(store.data_root).status_for(invocable_skills)
+    return {
+        "search_mode": effective.skill_search_mode,
+        "model_id": status["model_id"],
+        "fastembed_available": fastembed_available(),
+        "total_model_invocable": len(invocable_skills),
+        "indexed_count": status["indexed_count"],
+        "pending_count": status["pending_count"],
+        "catalog_count": len(catalog.entries),
+        "omitted_count": len(catalog.omitted),
+    }
+
+
+@router.get("")
+def list_skills(
+    session_id: str,
+    include_disabled: bool = False,
+    store: SessionRepository = Depends(get_session_store),
+) -> list[dict[str, object]]:
+    """List user and active workspace skills."""
+    _, registry, skills = _discover_session_skills(session_id, store)
     if include_disabled:
         active_items: list[dict[str, object]] = [
             {

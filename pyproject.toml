@@ -20,6 +20,9 @@ dependencies = [
     "websockets>=17.4",
 ]
 
+[project.optional-dependencies]
+semantic-skills = ["fastembed>=0.5"]
+
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",

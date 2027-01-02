@@ -18,6 +18,7 @@
 | 8 | Single Source of Truth Across API, Autonomous Loop & `$skill` | Implemented |
 | 9 | Collision Observability & Level-1 Catalog Budgeting | Implemented |
 | 10 | Trigger Recall Evals & Sandboxed Script Execution | Pending |
+| 11 | Hybrid Skill Search (FastEmbed + SQLite + RRF) | Implemented |
 
 ---
 
@@ -291,6 +292,55 @@ Building discovery and loading is only half of a production skill engine. The tw
 - **Sandboxed script execution:** Never auto-execute bundled scripts directly with ambient host privileges. Treat execution like a high-risk tool: require explicit `ToolApprovalPolicy` confirmation (especially for workspace-scoped skills from untrusted repos), run with bounded timeout/output limits, and isolate filesystem/network access where possible.
 
 **Content Hook:** *"Your skill loader passes 100% of unit tests—here's why your skills still fail in production (trigger recall evals + script sandboxing)."*
+
+---
+
+## Day 11 — Hybrid Skill Search (FastEmbed, SQLite WAL & Reciprocal Rank Fusion)
+
+**Status:** Implemented (`src/harness/skills/embeddings.py`, `src/harness/tools/search_skills.py`, `src/harness/api/runtime_factory.py`, `pyproject.toml`)
+
+**Core Mental Model:**
+When a workspace overflows `max_skill_catalog_chars`, pure lexical search can miss synonyms (e.g., querying `"clean git history"` when the skill is named `branch-hygiene`). Combining **lexical ranking** + **lightweight local embeddings** via **Reciprocal Rank Fusion (RRF)** solves synonym recall while keeping zero-latency startup and automatic keyword fallback:
+
+- **Model & Runtime:** `fastembed` (`BAAI/bge-small-en-v1.5`, 384-d quantized ONNX, ~67 MB disk, ~150–300 MB RAM, cross-platform Win/Mac/Linux CPU, lazy-imported only on first embed).
+- **Shared Storage (`data_root`):** WAL-mode SQLite at `<data_dir>/cache/skill_embeddings/embeddings.sqlite` keyed by `(model_id, content_hash)` where `content_hash = sha256(f"{name}\n{description}")` — so body-only `SKILL.md` edits don't re-trigger embedding, and model upgrades never mix incompatible vector spaces.
+- **2-Layer Deduplication + Background Queue:**
+  - Layer 1 (Disk): skip hashes already in SQLite.
+  - Layer 2 (In-Memory): skip hashes in `_pending_hashes` before pushing to `queue.Queue`.
+  - Daemon `skill-embedding-worker` batches up to 32 items in the background; `search_skills` falls back to `"search_mode": "keyword"` whenever vectors aren't ready or `fastembed` isn't installed.
+
+```text
+Session starts (runtime_factory.py)
+  │
+  ▼  content_hash = sha256(name + "\n" + description)
+enqueue_missing(skills)
+  ├──► Layer 1: hash in SQLite cache? ──YES──► SKIP (cached / body-only edit)
+  ├──► Layer 2: hash in _pending_hashes? ──YES──► SKIP (queued / in-flight)
+  └──► NEW hash: add to _pending_hashes + push to queue.Queue (non-blocking)
+                                                        │
+                                                        ▼ (daemon worker, batch <= 32)
+                                            FastEmbedder.embed() -> SQLite WAL write
+                                            Discard hashes from _pending_hashes
+
+LLM calls search_skills(query)
+  ├──► Always run lexical scorer (_score_skill) -> lexical_ranks
+  ├──► Cached vectors ready?
+  │      ├── NO (or fastembed missing) ──► return keyword-only ("search_mode": "keyword")
+  │      └── YES ──► embed query -> cosine sim -> semantic_ranks
+  │                    └──► Merge with RRF: 1/(60+rank_lex) + 1/(60+rank_sem)
+  │                         return merged ("search_mode": "hybrid")
+```
+
+**Interview Question:**
+> *"Why use Reciprocal Rank Fusion (RRF) instead of averaging keyword scores and cosine similarities—and why key your embedding cache by `(model_id, sha256(name + description))` instead of `(workspace_id, skill_name)`?"*
+
+**Strong Answer ($100k–$200k Bar):**
+- **Why RRF:** Lexical scores (`10,000` for exact match) and cosine similarity (`0.0–1.0`) have incompatible scales. `1/(60 + rank_lex) + 1/(60 + rank_sem)` merges purely by rank with zero calibration fragility.
+- **Why `(model_id, content_hash)`:**
+  1. `model_id` prevents mixing incompatible vector spaces when upgrading embedding models.
+  2. Hashing `name + description` lets identical user skills share embeddings across all workspaces/sessions and prevents body-only `SKILL.md` edits from triggering redundant embedding work.
+
+**Content Hook:** *"How to add local semantic skill search that runs on an 8 GB laptop, never blocks startup, and degrades gracefully to keyword search."*
 
 ---
 

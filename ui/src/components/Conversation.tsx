@@ -360,11 +360,25 @@ function ToolInlineTarget({ desc, compact = false }: { desc: ToolDescription; co
   );
 }
 
+function getSearchSkillsMode(call: ToolCall, result?: Message): "hybrid" | "keyword" | null {
+  if (call.name !== "search_skills" || !result?.content) return null;
+  try {
+    const parsed = JSON.parse(result.content) as { search_mode?: unknown } | null;
+    if (parsed && (parsed.search_mode === "hybrid" || parsed.search_mode === "keyword")) {
+      return parsed.search_mode;
+    }
+  } catch {
+    // Ignore non-JSON tool results.
+  }
+  return null;
+}
+
 function ToolRow({ call, result, live, skipped }: ToolEntry & { live: boolean }) {
   const failed = isToolError(result);
   const running = live && !result && !skipped;
   const interrupted = !live && !result && !skipped;
   const desc = describeToolCall(call);
+  const searchSkillsMode = !failed ? getSearchSkillsMode(call, result) : null;
   const rowClass = [
     "tool-trace",
     failed ? "failed" : "",
@@ -380,6 +394,11 @@ function ToolRow({ call, result, live, skipped }: ToolEntry & { live: boolean })
         <span className="tool-verb">{running ? desc.liveVerb : desc.verb}</span>
         <ToolInlineTarget desc={desc} />
         <span className="tool-trailing">
+          {searchSkillsMode && (
+            <span className="tool-skill-mode-pill" data-mode={searchSkillsMode}>
+              {searchSkillsMode === "hybrid" ? "Hybrid RRF" : "Keyword"}
+            </span>
+          )}
           {skipped ? (
             <span className="tool-outcome">Skipped</span>
           ) : failed ? (

@@ -340,6 +340,90 @@
   border-bottom: 1px solid var(--line);
 }
 
+/* Skill search mode & embedding index status */
+.skills-search-select {
+  min-width: 240px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--text-control);
+  cursor: pointer;
+}
+
+.skills-search-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.skills-search-select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.skills-index-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.skills-index-status-label {
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.skills-index-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--secondary);
+}
+
+.skills-index-status-pill[data-status="ready"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.skills-index-status-pill[data-status="indexing"] {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  color: var(--text);
+}
+
+.skills-index-status-pill[data-status="fallback"] {
+  border-color: color-mix(in srgb, var(--warning, #d97706) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning, #d97706) 10%, transparent);
+  color: var(--warning, #d97706);
+}
+
+.skills-overflow-notice {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--panel));
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  line-height: 1.45;
+}
+
+.skills-overflow-notice code {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skills-source-chip,
   .skills-source-check,

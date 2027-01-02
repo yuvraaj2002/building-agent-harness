@@ -2,11 +2,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WorkspaceSettingsPanel } from "./WorkspaceSettingsPanel";
-import { getWorkspaceSettings, getSessionSettings, saveSessionSettings, saveWorkspaceSettings, listSkills } from "../api/client";
+import { getWorkspaceSettings, getSessionSettings, saveSessionSettings, saveWorkspaceSettings, listSkills, getSkillSearchStatus } from "../api/client";
 
 vi.mock("../api/client", () => ({
   getWorkspaceSettings: vi.fn(), getSessionSettings: vi.fn(), saveSessionSettings: vi.fn(),
-  registerWorkspace: vi.fn(), saveWorkspaceSettings: vi.fn(), listSkills: vi.fn(),
+  registerWorkspace: vi.fn(), saveWorkspaceSettings: vi.fn(), listSkills: vi.fn(), getSkillSearchStatus: vi.fn(),
 }));
 const defaults = {
   agent: { max_steps: 20, max_run_seconds: 120 },
@@ -26,6 +26,16 @@ beforeEach(() => {
   vi.mocked(saveSessionSettings).mockImplementation(async (_id, value) => value);
   vi.mocked(saveWorkspaceSettings).mockImplementation(async (_id, value) => value);
   vi.mocked(listSkills).mockResolvedValue([]);
+  vi.mocked(getSkillSearchStatus).mockResolvedValue({
+    search_mode: "hybrid",
+    model_id: "BAAI/bge-small-en-v1.5",
+    fastembed_available: true,
+    total_model_invocable: 0,
+    indexed_count: 0,
+    pending_count: 0,
+    catalog_count: 0,
+    omitted_count: 0,
+  });
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -93,6 +103,7 @@ it("displays, validates, resets, and saves compaction ratios in workspace settin
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude", "codex"],
     disabled_skills: [],
+    skill_search_mode: "hybrid",
     max_skill_description_chars: 160,
     max_skill_catalog_chars: 4000,
   }));
@@ -150,6 +161,7 @@ it("displays, validates, resets, and saves max_tool_output_chars in workspace se
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude", "codex"],
     disabled_skills: [],
+    skill_search_mode: "hybrid",
     max_skill_description_chars: 160,
     max_skill_catalog_chars: 4000,
   }));
@@ -215,6 +227,7 @@ it("displays, validates, resets, and saves hot_tail_messages in workspace settin
     hot_tail_messages: 12,
     skill_sources: ["agents", "claude", "codex"],
     disabled_skills: [],
+    skill_search_mode: "hybrid",
     max_skill_description_chars: 160,
     max_skill_catalog_chars: 4000,
   }));
@@ -323,6 +336,7 @@ it("preserves unsaved edits across section switches and saves them together", as
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude"],
     disabled_skills: [],
+    skill_search_mode: "hybrid",
     max_skill_description_chars: 160,
     max_skill_catalog_chars: 4000,
   }));
@@ -373,6 +387,7 @@ it("displays skill discovery sources, validates non-empty selection, and saves a
     hot_tail_messages: 8,
     skill_sources: ["agents"],
     disabled_skills: [],
+    skill_search_mode: "hybrid",
     max_skill_description_chars: 160,
     max_skill_catalog_chars: 4000,
   }));
@@ -481,6 +496,7 @@ it("preserves unsaved edits across section switches and saves them together", as
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude"],
     disabled_skills: [],
+    skill_search_mode: "hybrid",
     max_skill_description_chars: 160,
     max_skill_catalog_chars: 4000,
   }));
@@ -632,6 +648,7 @@ it("allows re-enabling a saved disabled skill in workspace mode even without a s
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude", "codex"],
     disabled_skills: [],
+    skill_search_mode: "hybrid",
     max_skill_description_chars: 160,
     max_skill_catalog_chars: 4000,
   }));
@@ -764,6 +781,7 @@ it("displays, validates, resets, and saves skill catalog budget settings in work
     hot_tail_messages: 8,
     skill_sources: ["agents", "claude", "codex"],
     disabled_skills: [],
+    skill_search_mode: "hybrid",
     max_skill_description_chars: 100,
     max_skill_catalog_chars: 2500,
   }));
@@ -881,4 +899,93 @@ it("shows workspace skill trust as read-only in session settings", async () => {
   expect(await screen.findByText("Disabled")).toBeTruthy();
   expect(screen.getByText("Managed at the workspace level.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Trust workspace skills" })).toBeNull();
+});
+
+it("displays and saves skill_search_mode in workspace and session settings", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" initialSection="skills" onRegister={onRegister} />);
+  const select = await screen.findByRole("combobox", { name: "Skill search mode" }) as HTMLSelectElement;
+  expect(select.value).toBe("hybrid");
+
+  fireEvent.change(select, { target: { value: "keyword" } });
+  expect(select.value).toBe("keyword");
+
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(saveWorkspaceSettings).toHaveBeenCalledWith("w", expect.objectContaining({
+    skill_search_mode: "keyword",
+  })));
+});
+
+it("allows overriding and restoring skill_search_mode in session settings", async () => {
+  render(<WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" initialSection="skills" onRegister={onRegister} />);
+  const overrideCheckbox = await screen.findByRole("checkbox", { name: "Override skill_search_mode" }) as HTMLInputElement;
+  const select = screen.getByRole("combobox", { name: "Skill search mode" }) as HTMLSelectElement;
+  expect(overrideCheckbox.checked).toBe(false);
+  expect(select.value).toBe("hybrid");
+
+  fireEvent.change(select, { target: { value: "keyword" } });
+  expect(overrideCheckbox.checked).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(saveSessionSettings).toHaveBeenCalledWith("s", {
+    provider: "ollama",
+    model: "example",
+    agent: { max_steps: 5 },
+    skill_search_mode: "keyword",
+  }));
+
+  fireEvent.click(overrideCheckbox);
+  expect(overrideCheckbox.checked).toBe(false);
+  expect(select.value).toBe("hybrid");
+});
+
+it("renders embedding index status pills and catalog overflow notice when sessionId is present", async () => {
+  vi.mocked(getSkillSearchStatus).mockResolvedValueOnce({
+    search_mode: "hybrid",
+    model_id: "BAAI/bge-small-en-v1.5",
+    fastembed_available: true,
+    total_model_invocable: 12,
+    indexed_count: 12,
+    pending_count: 0,
+    catalog_count: 9,
+    omitted_count: 3,
+  });
+
+  const { rerender } = render(
+    <WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s" initialSection="skills" onRegister={onRegister} />,
+  );
+
+  expect(await screen.findByText("Ready · 12/12 indexed (BAAI/bge-small-en-v1.5)")).toBeTruthy();
+  expect(screen.getByText(/3 skills exceed the Level-1 catalog budget/i)).toBeTruthy();
+
+  vi.mocked(getSkillSearchStatus).mockResolvedValueOnce({
+    search_mode: "hybrid",
+    model_id: "BAAI/bge-small-en-v1.5",
+    fastembed_available: true,
+    total_model_invocable: 12,
+    indexed_count: 4,
+    pending_count: 8,
+    catalog_count: 12,
+    omitted_count: 0,
+  });
+
+  rerender(
+    <WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s-2" initialSection="skills" onRegister={onRegister} />,
+  );
+  expect(await screen.findByText("Indexing in background (4/12)...")).toBeTruthy();
+
+  vi.mocked(getSkillSearchStatus).mockResolvedValueOnce({
+    search_mode: "keyword",
+    model_id: "BAAI/bge-small-en-v1.5",
+    fastembed_available: false,
+    total_model_invocable: 5,
+    indexed_count: 0,
+    pending_count: 0,
+    catalog_count: 5,
+    omitted_count: 0,
+  });
+
+  rerender(
+    <WorkspaceSettingsPanel workspacePath="/repo" workspaceId="w" sessionId="s-3" initialSection="skills" onRegister={onRegister} />,
+  );
+  expect(await screen.findByText("Keyword fallback active (fastembed not installed)")).toBeTruthy();
 });

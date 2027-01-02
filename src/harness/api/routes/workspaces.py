@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -87,6 +88,7 @@ class WorkspaceSettingsPatch(BaseModel):
     hot_tail_messages: int | None = None
     max_skill_description_chars: int | None = None
     max_skill_catalog_chars: int | None = None
+    skill_search_mode: Literal["hybrid", "keyword"] | None = None
 
 
 def _validate_unknown_tools(updated: WorkspaceSettings, current: WorkspaceSettings) -> None:

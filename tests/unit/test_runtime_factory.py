@@ -242,3 +242,101 @@ def test_runtime_factory_passes_effective_hot_tail_messages_to_runtime(monkeypat
         assert built_override.hot_tail_messages == 0
     finally:
         res_override.close()
+
+
+def test_runtime_factory_respects_skill_search_mode(tmp_path, monkeypatch):
+    from pathlib import Path
+    from harness.settings.session import SessionSettings
+    from harness.settings.workspace import WorkspaceSettings
+    from harness.skills import SkillRegistry
+
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path / 'home')
+    SkillRegistry.clear_cache()
+
+    workspace = tmp_path / 'workspace'
+    for idx in range(4):
+        skill_dir = workspace / '.agents' / 'skills' / f'skill-{idx}'
+        skill_dir.mkdir(parents=True)
+        (skill_dir / 'SKILL.md').write_text(
+            f'---\nname: skill-{idx}\ndescription: Skill {idx} description that is long enough to exceed the catalog budget.\n---\nBody.\n',
+            encoding='utf-8',
+        )
+
+    monkeypatch.setattr(runtime_factory, '_build_tool_registry', lambda *args, **kwargs: ToolRegistry())
+    monkeypatch.setattr(
+        runtime_factory.provider_registry,
+        'create_model',
+        lambda *args, **kwargs: SimpleNamespace(metadata=ModelMetadata(), close=lambda: None),
+    )
+
+    enqueued_batches = []
+
+    class _FakeIndex:
+        def enqueue_missing(self, skills):
+            enqueued_batches.append([s.name for s in skills])
+            return len(enqueued_batches[-1])
+
+    fake_index = _FakeIndex()
+    index_calls = []
+    monkeypatch.setattr(
+        runtime_factory,
+        'get_embedding_index',
+        lambda data_dir: (index_calls.append(data_dir), fake_index)[1],
+    )
+
+    search_kwargs = []
+    real_make_search_skills = runtime_factory.make_search_skills
+
+    def _capture_search_skills(*args, **kwargs):
+        search_kwargs.append(kwargs)
+        return real_make_search_skills(*args, **kwargs)
+
+    monkeypatch.setattr(runtime_factory, 'make_search_skills', _capture_search_skills)
+
+    data_dir = tmp_path / 'data'
+    session = Session(id='skill-mode', provider='deepseek', model='test', workspace=str(workspace))
+
+    # 1. WorkspaceSettings skill_search_mode="keyword" skips embedding index lookup.
+    ws_keyword = WorkspaceSettings(
+        trust_workspace_skills=True,
+        max_skill_catalog_chars=200,
+        skill_search_mode='keyword',
+    )
+    _, res_kw, _ = runtime_factory.build_runtime_for_session(
+        session,
+        workspace_settings=ws_keyword,
+        data_dir=data_dir,
+    )
+    res_kw.close()
+    assert index_calls == []
+    assert enqueued_batches == []
+    assert search_kwargs[-1]['embedding_index'] is None
+
+    # 2. SessionSettings override to "hybrid" enables embedding index lookup and enqueue.
+    _, res_hyb, _ = runtime_factory.build_runtime_for_session(
+        session,
+        session_settings=SessionSettings(skill_search_mode='hybrid'),
+        workspace_settings=ws_keyword,
+        data_dir=data_dir,
+    )
+    res_hyb.close()
+    assert len(index_calls) == 1
+    assert len(enqueued_batches) == 1
+    assert search_kwargs[-1]['embedding_index'] is fake_index
+
+    # 3. SessionSettings override to "keyword" disables embedding index even when workspace is "hybrid".
+    ws_hybrid = WorkspaceSettings(
+        trust_workspace_skills=True,
+        max_skill_catalog_chars=200,
+        skill_search_mode='hybrid',
+    )
+    _, res_sess_kw, _ = runtime_factory.build_runtime_for_session(
+        session,
+        session_settings=SessionSettings(skill_search_mode='keyword'),
+        workspace_settings=ws_hybrid,
+        data_dir=data_dir,
+    )
+    res_sess_kw.close()
+    assert len(index_calls) == 1
+    assert len(enqueued_batches) == 1
+    assert search_kwargs[-1]['embedding_index'] is None

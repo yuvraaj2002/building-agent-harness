@@ -19,6 +19,7 @@ from harness.skills import (
     SkillRegistry,
     build_skill_catalog,
 )
+from harness.skills.embeddings import SkillEmbeddingIndex, get_embedding_index
 from harness.tools import ToolRegistry, from_workspace
 from harness.tools.load_skill import LOAD_SKILL_PARAMETERS, make_load_skill
 from harness.tools.search_skills import SEARCH_SKILLS_PARAMETERS, make_search_skills
@@ -94,6 +95,17 @@ def build_runtime_for_session(
         disabled_skills=disabled_skill_keys,
         include_workspace_skills=include_workspace_skills,
     )
+    skill_search_mode = (
+        effective_settings.skill_search_mode
+        if effective_settings is not None
+        else "hybrid"
+    )
+    embedding_index: SkillEmbeddingIndex | None = None
+    if data_dir is not None and discovered and skill_search_mode == "hybrid":
+        embedding_index = get_embedding_index(Path(data_dir))
+        embedding_index.enqueue_missing(
+            s for s in discovered.values() if not s.disable_model_invocation
+        )
     selected_skills = _load_selected_skills(session, skill_names, registry=skills_registry)
     max_skill_description_chars = (
         effective_settings.max_skill_description_chars
@@ -132,6 +144,7 @@ def build_runtime_for_session(
             handler=make_search_skills(
                 skills_registry,
                 catalog_names=[entry.name for entry in catalog.entries],
+                embedding_index=embedding_index,
             ),
         ))
     saved_metadata = _resolve_session_metadata(session, session_settings)

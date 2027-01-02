@@ -90,3 +90,86 @@ def test_skills_include_disabled_surfaces_oversized_skill_warning(
         assert huge["size_bytes"] == expected_size
         assert huge["max_bytes"] == MAX_SKILL_BYTES
         assert str(MAX_SKILL_BYTES) in huge["reason"]
+
+
+def test_skills_search_status_returns_counts_and_mode(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    import importlib.util
+    import time
+    from harness.settings.session import SessionSettings, SessionSettingsStore
+    from harness.settings.workspace import WorkspaceSettings, WorkspaceSettingsStore
+    from harness.skills import SkillRegistry
+    from harness.skills.embeddings import (
+        DEFAULT_EMBEDDING_MODEL_ID,
+        _pack_vector,
+        get_embedding_index,
+        skill_content_hash,
+    )
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    SkillRegistry.clear_cache()
+
+    project = tmp_path / "project"
+    skills_spec = [
+        ("alpha-skill", "First skill description that is long enough to consume catalog budget.", False),
+        ("beta-skill", "Second skill description that is long enough to consume catalog budget.", False),
+        ("gamma-skill", "Third skill description that is long enough to consume catalog budget.", False),
+        ("hidden-skill", "Model invocation disabled skill.", True),
+    ]
+    for name, desc, disabled in skills_spec:
+        skill_dir = project / ".agents" / "skills" / name
+        skill_dir.mkdir(parents=True)
+        extra = "disable-model-invocation: true\n" if disabled else ""
+        (skill_dir / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: {desc}\n{extra}---\nBody.\n",
+            encoding="utf-8",
+        )
+
+    with TestClient(create_app()) as client:
+        data_root = client.app.state.sessions.data_root
+        WorkspaceSettingsStore(data_root).save(
+            project,
+            WorkspaceSettings(trust_workspace_skills=True, max_skill_catalog_chars=200),
+        )
+        session = client.app.state.sessions.create(workspace=str(project))
+
+        # Pre-populate one embedding row in SQLite without calling enqueue_missing.
+        index = get_embedding_index(data_root)
+        h = skill_content_hash("alpha-skill", "First skill description that is long enough to consume catalog budget.")
+        with index._db_lock:
+            assert index._conn is not None
+            index._conn.execute(
+                "INSERT OR REPLACE INTO skill_embeddings "
+                "(model_id, content_hash, dims, vector, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (DEFAULT_EMBEDDING_MODEL_ID, h, 2, _pack_vector([1.0, 0.0]), time.time()),
+            )
+            index._conn.commit()
+
+        monkeypatch.setattr(importlib.util, "find_spec", lambda name: object() if name == "fastembed" else None)
+        resp = client.get("/skills/search-status", params={"session_id": session.id})
+        assert resp.status_code == 200
+        payload = resp.json()
+        assert payload["search_mode"] == "hybrid"
+        assert payload["model_id"] == DEFAULT_EMBEDDING_MODEL_ID
+        assert payload["fastembed_available"] is True
+        assert payload["total_model_invocable"] == 3
+        assert payload["indexed_count"] == 1
+        assert payload["pending_count"] == 0
+        assert payload["catalog_count"] > 0
+        assert payload["omitted_count"] > 0
+        assert payload["catalog_count"] + payload["omitted_count"] == 3
+
+        # Session override to keyword + fastembed unavailable.
+        transcript = client.app.state.sessions.open_transcript(session.id)
+        SessionSettingsStore(data_root).save(transcript, SessionSettings(skill_search_mode="keyword"))
+        monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+
+        resp2 = client.get("/skills/search-status", params={"session_id": session.id})
+        assert resp2.status_code == 200
+        payload2 = resp2.json()
+        assert payload2["search_mode"] == "keyword"
+        assert payload2["fastembed_available"] is False
+
+        # Missing session returns 404.
+        assert client.get("/skills/search-status", params={"session_id": "nonexistent"}).status_code == 404

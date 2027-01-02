@@ -1,13 +1,25 @@
 """Overflow discovery tool for searching model-invocable skills."""
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 import re
+from typing import Protocol
 
 from harness.skills.registry import SkillRegistry
 from harness.skills.skills_config import Skill
 from harness.types.tool_result import ToolError
 
 _TOKEN_RE = re.compile(r"[^\W_]+")
+RRF_K = 60
+
+
+class _SkillEmbeddingIndex(Protocol):
+    def rank_skills(
+        self,
+        query: str,
+        skills: Sequence[Skill],
+        *,
+        min_similarity: float = 0.25,
+    ) -> dict[str, int]: ...
 
 SEARCH_SKILLS_PARAMETERS: dict[str, object] = {
     "type": "object",
@@ -73,6 +85,7 @@ def make_search_skills(
     registry: SkillRegistry,
     *,
     catalog_names: Collection[str] = (),
+    embedding_index: _SkillEmbeddingIndex | None = None,
 ) -> Callable[..., dict[str, object]]:
     """Create the search_skills tool handler bound to a discovered SkillRegistry."""
     catalog_set = frozenset(catalog_names)
@@ -85,19 +98,60 @@ def make_search_skills(
         bounded_limit = max(1, min(limit, 25))
         query_tokens = tuple(dict.fromkeys(_tokenize(normalized_query)))
 
-        scored: list[tuple[int, int, Skill]] = []
-        for idx, skill in enumerate(registry._skills.values()):
-            if skill.disable_model_invocation:
-                continue
+        candidates = [
+            skill for skill in registry._skills.values()
+            if not skill.disable_model_invocation
+        ]
+        discovery_idx = {skill.name: idx for idx, skill in enumerate(candidates)}
+        skill_by_name = {skill.name: skill for skill in candidates}
+
+        lexical_scored: list[tuple[int, int, Skill]] = []
+        for idx, skill in enumerate(candidates):
             score = _score_skill(skill, normalized_query, query_tokens)
             if score > 0:
-                scored.append((score, idx, skill))
+                lexical_scored.append((score, idx, skill))
 
-        scored.sort(key=lambda item: (-item[0], item[1]))
-        matches = [skill for _, _, skill in scored]
+        lexical_scored.sort(key=lambda item: (-item[0], item[1]))
+        lexical_ranks: dict[str, int] = {
+            skill.name: rank
+            for rank, (_, _, skill) in enumerate(lexical_scored, start=1)
+        }
+
+        semantic_ranks = (
+            embedding_index.rank_skills(normalized_query, candidates)
+            if embedding_index is not None
+            else {}
+        )
+
+        if semantic_ranks:
+            candidate_names = [
+                name for name in (lexical_ranks.keys() | semantic_ranks.keys())
+                if name in skill_by_name
+            ]
+            fused: list[tuple[float, float, int, Skill]] = []
+            for name in candidate_names:
+                lex_rank = lexical_ranks.get(name)
+                sem_rank = semantic_ranks.get(name)
+                rrf_score = (
+                    (1.0 / (RRF_K + lex_rank) if lex_rank is not None else 0.0)
+                    + (1.0 / (RRF_K + sem_rank) if sem_rank is not None else 0.0)
+                )
+                fused.append((
+                    -rrf_score,
+                    float(lex_rank) if lex_rank is not None else float("inf"),
+                    discovery_idx[name],
+                    skill_by_name[name],
+                ))
+            fused.sort(key=lambda item: (item[0], item[1], item[2]))
+            matches = [item[3] for item in fused]
+            search_mode = "hybrid"
+        else:
+            matches = [skill for _, _, skill in lexical_scored]
+            search_mode = "keyword"
 
         return {
             "query": query,
+            "search_mode": search_mode,
             "total_matches": len(matches),
             "skills": [
                 {

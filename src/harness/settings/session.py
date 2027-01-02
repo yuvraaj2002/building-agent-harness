@@ -77,11 +77,13 @@ class SessionSettings(BaseModel):
     hot_tail_messages: int | None = Field(default=None, ge=0)
     max_skill_description_chars: int | None = Field(default=None, ge=MIN_SKILL_DESCRIPTION_CHARS)
     max_skill_catalog_chars: int | None = Field(default=None, ge=MIN_SKILL_CATALOG_CHARS)
+    skill_search_mode: Literal["hybrid", "keyword"] | None = None
 
     @field_validator(
         "agent", "disabled_tools", "skill_sources", "disabled_skills", "tool_approval", "provider", "model",
         "context_window", "max_output_tokens", "compaction_threshold_ratio", "tail_preservation_ratio",
         "max_tool_output_chars", "hot_tail_messages", "max_skill_description_chars", "max_skill_catalog_chars",
+        "skill_search_mode",
         mode="before",
     )
     @classmethod
@@ -135,6 +137,7 @@ class SessionSettings(BaseModel):
             "hot_tail_messages",
             "max_skill_description_chars",
             "max_skill_catalog_chars",
+            "skill_search_mode",
         ):
             if key in override:
                 data[key] = override[key]

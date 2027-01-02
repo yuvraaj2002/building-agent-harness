@@ -138,6 +138,7 @@ class WorkspaceSettings(BaseModel):
     max_skill_catalog_chars: int = Field(
         default=DEFAULT_MAX_SKILL_CATALOG_CHARS, ge=MIN_SKILL_CATALOG_CHARS,
     )
+    skill_search_mode: Literal["hybrid", "keyword"] = "hybrid"
 
     @field_validator("disabled_tools")
     @classmethod

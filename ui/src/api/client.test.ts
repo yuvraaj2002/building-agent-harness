@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
-import {postMessageStream, updateSessionModel, listWorkspaceSessions, getWorkspaceSkillsTrust, patchWorkspaceSettings} from "./client";
+import {postMessageStream, updateSessionModel, listWorkspaceSessions, getWorkspaceSkillsTrust, patchWorkspaceSettings, getSkillSearchStatus} from "./client";
 afterEach(() => vi.unstubAllGlobals());
 const json = (value: unknown) => new Response(JSON.stringify(value));
 describe("session API contracts", () => {
@@ -49,5 +49,23 @@ describe("session API contracts", () => {
     expect(fetcher.mock.calls[1][0]).toBe("/api/workspaces/ws-1/settings");
     expect(fetcher.mock.calls[1][1].method).toBe("PATCH");
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({trust_workspace_skills: true});
+  });
+  it("fetches skill search status for a session", async () => {
+    const statusPayload = {
+      search_mode: "hybrid",
+      model_id: "BAAI/bge-small-en-v1.5",
+      fastembed_available: true,
+      total_model_invocable: 12,
+      indexed_count: 10,
+      pending_count: 2,
+      catalog_count: 5,
+      omitted_count: 7,
+    };
+    const fetcher = vi.fn().mockResolvedValueOnce(json(statusPayload));
+    vi.stubGlobal("fetch", fetcher);
+
+    const status = await getSkillSearchStatus("sess-1");
+    expect(status).toEqual(statusPayload);
+    expect(fetcher.mock.calls[0][0]).toBe("/api/skills/search-status?session_id=sess-1");
   });
 });

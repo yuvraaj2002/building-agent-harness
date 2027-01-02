@@ -83,6 +83,19 @@ export type SkillScope = "workspace" | "user";
 
 export type SkillSource = "agents" | "claude" | "codex";
 
+export type SkillSearchMode = "hybrid" | "keyword";
+
+export interface SkillSearchStatus {
+  search_mode: SkillSearchMode;
+  model_id: string;
+  fastembed_available: boolean;
+  total_model_invocable: number;
+  indexed_count: number;
+  pending_count: number;
+  catalog_count: number;
+  omitted_count: number;
+}
+
 export interface DisabledSkillRef {
   name: string;
   scope: SkillScope;
@@ -105,6 +118,7 @@ export interface WorkspaceSettings {
   hot_tail_messages?: number;
   skill_sources?: SkillSource[];
   disabled_skills?: DisabledSkillRef[];
+  skill_search_mode?: SkillSearchMode | null;
   max_skill_description_chars?: number;
   max_skill_catalog_chars?: number;
   trust_workspace_skills?: boolean | null;
@@ -158,6 +172,7 @@ export interface SessionSettings {
   hot_tail_messages?: number | null;
   skill_sources?: SkillSource[] | null;
   disabled_skills?: DisabledSkillRef[] | null;
+  skill_search_mode?: SkillSearchMode | null;
   max_skill_description_chars?: number | null;
   max_skill_catalog_chars?: number | null;
 }
